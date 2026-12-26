@@ -5,6 +5,7 @@ import { rgbaTable } from "../raster/palette";
 import { EMPTY, type Raster } from "../raster/raster";
 import { type Bounds, drawShape, drawsEmoji, shapeBounds } from "../raster/shape";
 import { getSticker, STICKER_FPS } from "../raster/stickers";
+import { LASER_MS, type LaserStroke } from "../sync/presence";
 import { type Camera, clampZoom, DEFAULT_ZOOM, settle } from "./camera";
 import { TILE, TileIndex, tileKey } from "./tiles";
 
@@ -27,6 +28,12 @@ type TileRange = { tx0: number; ty0: number; tx1: number; ty1: number };
 
 /** Another person's pointer: world position, name tag, and CSS color. */
 export type RemoteCursor = { x: number; y: number; name: string; color: string };
+
+/** A person's laser strokes in their CSS color; each point fades out over LASER_MS. */
+export type Laser = { color: string; strokes: readonly Readonly<LaserStroke>[] };
+
+/** Chat text shown beside a world point (a cursor's tip) in the person's CSS color. */
+export type Bubble = { x: number; y: number; text: string; color: string };
 
 /** Windows' arrow, 12 × 17: outline `k`, fill `c` in the person's color. */
 const ARROW = [
@@ -108,6 +115,8 @@ export class Renderer {
   /** Drafts by owner: the local tool, other people. */
   private readonly drafts = new Map<string, readonly Shape[]>();
   private cursors: readonly RemoteCursor[] = [];
+  private lasers: readonly Laser[] = [];
+  private bubbles: readonly Bubble[] = [];
   private overlay: readonly Bounds[] = [];
   private reactions: ShownReaction[] = [];
   private readonly reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
@@ -223,6 +232,20 @@ export class Renderer {
   setCursors(cursors: readonly RemoteCursor[]): void {
     if (!cursors.length && !this.cursors.length) return;
     this.cursors = cursors;
+    this.invalidate();
+  }
+
+  /** Laser strokes, drawn on the overlay until their points fade. */
+  setLasers(lasers: readonly Laser[]): void {
+    if (!lasers.length && !this.lasers.length) return;
+    this.lasers = lasers;
+    this.invalidate();
+  }
+
+  /** Chat bubbles, drawn as text on the overlay. */
+  setBubbles(bubbles: readonly Bubble[]): void {
+    if (!bubbles.length && !this.bubbles.length) return;
+    this.bubbles = bubbles;
     this.invalidate();
   }
 
@@ -451,7 +474,9 @@ export class Renderer {
       ctx.drawImage(this.draftCanvas, 0, 0, w, h, dx(x0), dy(y0), dx(x1) - dx(x0), dy(y1) - dy(y0));
     }
     this.drawOverlay(dx, dy);
+    this.drawLasers(dx, dy);
     this.drawCursors(dx, dy);
+    this.drawBubbles(dx, dy);
     this.drawReactions(dx, dy);
     this.stats.draws++;
     const animated = stickers.some(animates) || draft?.animated;
@@ -536,8 +561,6 @@ export class Renderer {
     if (!this.cursors.length) return;
     const { ctx } = this;
     const s = Math.max(1, Math.round(this.dpr));
-    ctx.font = `${12 * s}px "Pixelify Sans", sans-serif`;
-    ctx.textBaseline = "middle";
     for (const cursor of this.cursors) {
       const x = dx(cursor.x);
       const y = dy(cursor.y);
@@ -549,17 +572,67 @@ export class Renderer {
           ctx.fillRect(x + i * s, y + j * s, s, s);
         }
       });
-      const tx = x + 8 * s;
-      const ty = y + 18 * s;
-      const w = Math.ceil(ctx.measureText(cursor.name).width) + 6 * s;
-      const h = 15 * s;
-      ctx.fillStyle = "#000000";
-      ctx.fillRect(tx - s, ty - s, w + 2 * s, h + 2 * s);
-      ctx.fillStyle = cursor.color;
-      ctx.fillRect(tx, ty, w, h);
-      ctx.fillStyle = LIGHT.has(cursor.color) ? "#000000" : "#ffffff";
-      ctx.fillText(cursor.name, tx + 3 * s, ty + h / 2);
+      this.drawTag(cursor.name, cursor.color, x + 8 * s, y + 18 * s, s);
     }
+  }
+
+  /** `text` on a black-edged tag in `color` with its top-left at device px (x, y). */
+  private drawTag(text: string, color: string, x: number, y: number, s: number): void {
+    const { ctx } = this;
+    ctx.font = `${12 * s}px "Pixelify Sans", sans-serif`;
+    ctx.textBaseline = "middle";
+    const w = Math.ceil(ctx.measureText(text).width) + 6 * s;
+    const h = 15 * s;
+    ctx.fillStyle = "#000000";
+    ctx.fillRect(x - s, y - s, w + 2 * s, h + 2 * s);
+    ctx.fillStyle = color;
+    ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = LIGHT.has(color) ? "#000000" : "#ffffff";
+    ctx.fillText(text, x + 3 * s, y + h / 2);
+  }
+
+  /** Each bubble beside its point, right of where a cursor's arrow ends. Text only, never markup. */
+  private drawBubbles(dx: (wx: number) => number, dy: (wy: number) => number): void {
+    const s = Math.max(1, Math.round(this.dpr));
+    for (const b of this.bubbles) this.drawTag(b.text, b.color, dx(b.x) + 14 * s, dy(b.y), s);
+  }
+
+  /**
+   * Each laser stroke as a line through its points, every segment fading with its older point.
+   * Keeps drawing frames while any point is showing.
+   */
+  private drawLasers(dx: (wx: number) => number, dy: (wy: number) => number): void {
+    if (!this.lasers.length) return;
+    const { ctx } = this;
+    const now = performance.now();
+    const s = Math.max(1, Math.round(this.dpr));
+    const fade = (t: number | undefined) => 1 - (now - (t ?? 0)) / LASER_MS;
+    let showing = false;
+    ctx.lineWidth = 3 * s;
+    ctx.lineCap = "butt";
+    for (const { color, strokes } of this.lasers) {
+      ctx.strokeStyle = ctx.fillStyle = color;
+      for (const { points, times } of strokes) {
+        const x = (i: number) => dx((points[2 * i] as number) + 0.5);
+        const y = (i: number) => dy((points[2 * i + 1] as number) + 0.5);
+        for (let i = 0; i < times.length; i++) {
+          const alpha = fade(times[i]);
+          if (alpha <= 0) continue;
+          showing = true;
+          ctx.globalAlpha = alpha;
+          if (i + 1 < times.length) {
+            ctx.beginPath();
+            ctx.moveTo(x(i), y(i));
+            ctx.lineTo(x(i + 1), y(i + 1));
+            ctx.stroke();
+          } else if (i === 0) {
+            ctx.fillRect(x(i) - 1.5 * s, y(i) - 1.5 * s, 3 * s, 3 * s);
+          }
+        }
+      }
+    }
+    ctx.globalAlpha = 1;
+    if (showing) this.invalidate();
   }
 
   /**

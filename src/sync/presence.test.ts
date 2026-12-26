@@ -2,7 +2,10 @@ import { afterEach, expect, test } from "bun:test";
 import * as Y from "yjs";
 import { PaintDoc, type Shape } from "../doc";
 import {
+  LASER_MS,
   type Live,
+  MAX_CHAT,
+  MAX_LASER,
   MAX_REACTIONS,
   Presence,
   type PresenceTransport,
@@ -152,4 +155,67 @@ test("malformed or hostile messages are ignored or clamped", () => {
   expect(b.presence.people()[0]?.cursor).toEqual([1, 2]);
   b.link.deliver({ a: [Number.NaN, 0] });
   expect(b.presence.remoteDrafts()[0]?.points).toEqual([0, 0, 3, 3]);
+});
+
+test("laser and chat reach the peer within the send budget and leave both documents alone", async () => {
+  const { a, b } = pair();
+  const before = [a.doc, b.doc].map((d) => Y.encodeStateAsUpdate(d.ydoc).length);
+  a.presence.laser([[1, 2]], true);
+  a.presence.setChat("h");
+  for (let i = 1; i < 20; i++) {
+    a.presence.laser([[1 + i, 2]], false);
+    a.presence.setChat("hello".slice(0, (i % 5) + 1));
+  }
+  await tick();
+  // The first change goes at once; the rest wait for the next slot and go together.
+  expect(a.link.sent.length).toBeLessThanOrEqual(2);
+  const points = b.presence.lasers()[0]?.strokes.map((s) => s.points);
+  expect(points).toEqual([Array.from({ length: 20 }, (_, i) => [1 + i, 2]).flat()]);
+  expect(b.presence.people()[0]?.chat).toBe("hello");
+  a.presence.setChat(null);
+  await tick();
+  expect(b.presence.people()[0]?.chat).toBeUndefined();
+  expect([a.doc, b.doc].map((d) => Y.encodeStateAsUpdate(d.ydoc).length)).toEqual(before);
+});
+
+test("received chat is one line of at most 80 characters, kept as literal text", () => {
+  const { b } = pair();
+  b.link.deliver({ c: [0, 0], t: `<img src=x onerror=alert(1)>\n${"x".repeat(200)}` });
+  const chat = b.presence.people()[0]?.chat;
+  expect(chat).toHaveLength(MAX_CHAT);
+  expect(chat?.startsWith("<img src=x onerror=alert(1)> x")).toBe(true);
+  for (const t of [5, {}, "   "]) {
+    b.link.deliver({ t });
+    expect(b.presence.people()[0]?.chat).toBeUndefined();
+  }
+});
+
+test("a received laser keeps at most 512 points and fades", async () => {
+  const { b } = pair();
+  const flood = Array.from({ length: 2 * MAX_LASER }, (_, i) => i);
+  b.link.deliver({ L: flood });
+  b.link.deliver({ l: flood });
+  b.link.deliver({ l: [...flood, 0, 0] });
+  const strokes = b.presence.lasers()[0]?.strokes ?? [];
+  expect(strokes.reduce((n, s) => n + s.times.length, 0)).toBe(MAX_LASER);
+  b.link.deliver({ L: [1, Number.NaN] });
+  expect(b.presence.lasers()[0]?.strokes).toHaveLength(1);
+  await Bun.sleep(LASER_MS + 10);
+  expect(b.presence.lasers()).toEqual([]);
+});
+
+test("with chat off (the lobby) chat is neither sent nor shown, and the laser still works", async () => {
+  const { a, b } = pair();
+  b.link.deliver({ c: [0, 0], t: "hi" });
+  expect(b.presence.people()[0]?.chat).toBe("hi");
+  b.presence.setChatAllowed(false);
+  expect(b.presence.people()[0]?.chat).toBeUndefined();
+  b.link.deliver({ t: "hi again" });
+  expect(b.presence.people()[0]?.chat).toBeUndefined();
+  b.presence.setChat("from the lobby");
+  b.presence.laser([[3, 3]], true);
+  await tick();
+  expect(b.link.sent.some((m) => m.t)).toBe(false);
+  expect(a.presence.people()[0]?.chat).toBeUndefined();
+  expect(a.presence.lasers()).toHaveLength(1);
 });

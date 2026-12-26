@@ -2,7 +2,7 @@ import { registerCommand, unregisterCommand } from "../commands/registry";
 import type { Shape } from "../doc";
 import { PALETTE } from "../palette";
 import { type Camera, screenToWorld } from "../render/camera";
-import type { RemoteCursor } from "../render/renderer";
+import type { Bubble, Laser, RemoteCursor } from "../render/renderer";
 import {
   type Identity,
   identityOf,
@@ -23,6 +23,8 @@ export type PresenceView = {
   onCamera(fn: (camera: Camera) => void): void;
   setDrafts(shapes: readonly Shape[], owner: string): void;
   setCursors(cursors: readonly RemoteCursor[]): void;
+  setLasers(lasers: readonly Laser[]): void;
+  setBubbles(bubbles: readonly Bubble[]): void;
   addReaction(emoji: string, x: number, y: number): void;
 };
 
@@ -194,15 +196,21 @@ export function bindPresence(canvas: HTMLElement, view: PresenceView): Presence 
     count.title = `${n} people here`;
   };
 
+  const hex = (color: number) => PALETTE[color]?.hex ?? "#000080";
   presence.onChange(() => {
     const people = presence.people();
     view.setDrafts(presence.remoteDrafts(), "remote");
     view.setCursors(
       people.flatMap(({ cursor, name, color }) =>
-        cursor
-          ? [{ x: cursor[0], y: cursor[1], name, color: PALETTE[color]?.hex ?? "#000080" }]
-          : [],
+        cursor ? [{ x: cursor[0], y: cursor[1], name, color: hex(color) }] : [],
       ),
+    );
+    view.setLasers(presence.lasers().map(({ color, strokes }) => ({ color: hex(color), strokes })));
+    view.setBubbles(
+      people.flatMap(({ cursor, last, chat, color }) => {
+        const at = cursor ?? last;
+        return chat && at ? [{ x: at[0], y: at[1], text: chat, color: hex(color) }] : [];
+      }),
     );
     list(people);
   });

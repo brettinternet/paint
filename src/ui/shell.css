@@ -491,6 +491,15 @@ button[aria-disabled="true"] .icon {
   touch-action: none;
 }
 
+/* Cursor chat, docked at the bottom of the canvas; chat.ts lifts it above a keyboard. 16px keeps
+   iOS from zooming in on focus. */
+.chat {
+  position: absolute;
+  left: 6px;
+  width: min(320px, calc(100% - 12px));
+  font-size: 16px;
+}
+
 /* Glyphs and caret sit on the bitmap font's cells; the rasterizer draws the visible text. */
 .text-editor {
   position: absolute;

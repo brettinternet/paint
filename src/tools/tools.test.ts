@@ -7,12 +7,11 @@ import type { Bounds } from "../raster/shape";
 import { TileIndex } from "../render/tiles";
 import { getState, setState, setToolOption } from "../ui/store";
 import { brushTool } from "./brush";
-import type { DrawHost } from "./draw";
 import { eraserTool } from "./eraser";
 import { fillTool } from "./fill";
 import { hitTest } from "./hit";
 import { lineTool } from "./line";
-import { pencilTool } from "./pencil";
+import { type PencilHost, pencilTool } from "./pencil";
 import {
   getActiveTool,
   getTools,
@@ -29,9 +28,11 @@ import { type TextEdit, textTool } from "./text";
 
 function setup() {
   const doc = new PaintDoc();
-  const host: DrawHost & { drafts: readonly Shape[] } = {
+  const host: PencilHost & { drafts: readonly Shape[]; lasers: [Point[], boolean][] } = {
     doc,
     drafts: [],
+    lasers: [],
+    laser: (points, start) => host.lasers.push([[...points], start]),
     setDrafts(shapes) {
       host.drafts = shapes.map((s) => (s.points ? { ...s, points: [...s.points] } : { ...s }));
     },
@@ -68,7 +69,7 @@ beforeEach(() => {
 });
 
 describe("commit", () => {
-  const cases: [string, (h: DrawHost) => Tool, Point[], NewShape][] = [
+  const cases: [string, (h: PencilHost) => Tool, Point[], NewShape][] = [
     [
       "pencil",
       pencilTool,
@@ -160,6 +161,25 @@ describe("commit", () => {
     }
     expect(doc.shapes()).toHaveLength(1);
     expect(host.drafts).toEqual([]);
+  });
+
+  test("a laser stroke streams its points and commits nothing", () => {
+    const { doc, host } = setup();
+    setToolOption("pencil", "mode", "laser");
+    drag(pencilTool(host), [
+      [3, 4],
+      [5, 6],
+      [7, 8],
+    ]);
+    expect(host.lasers.flatMap(([points]) => points)).toEqual([
+      [3, 4],
+      [5, 6],
+      [7, 8],
+    ]);
+    expect(host.lasers.map(([, start]) => start)[0]).toBe(true);
+    expect(host.drafts).toEqual([]);
+    expect(doc.shapes()).toHaveLength(0);
+    expect(doc.undoManager.undoStack).toHaveLength(0);
   });
 
   test("a stroke past 4,096 points commits and continues joined as a new shape", () => {

@@ -9,6 +9,7 @@ import { Renderer } from "./render/renderer";
 import { currentRoom, onRoomClose, onRoomOpen, startRooms } from "./room";
 import { registerTools } from "./tools";
 import { getActiveTool, getTools } from "./tools/registry";
+import { bindChat } from "./ui/chat";
 import { bindConnection } from "./ui/connection";
 import { bindPresence } from "./ui/people";
 import { registerShareCommands } from "./ui/share";
@@ -43,6 +44,7 @@ const tools = registerTools({
   },
   setEditor: (edit) => editor.show(edit),
   react: (emoji, x, y) => presence.react(emoji, x, y),
+  laser: (points, start) => presence.laser(points, start),
   showMessage,
 });
 mountShell(document.getElementById("app") as HTMLElement);
@@ -52,6 +54,7 @@ document.querySelector('[data-slot="canvas"]')?.append(canvas);
 const renderer = new Renderer(canvas);
 const presence = bindPresence(canvas, renderer);
 const editor = createTextEditor(canvas, renderer, tools.text);
+bindChat(canvas, presence);
 onRoomClose(() => tools.text.commit());
 const showConnection = bindConnection();
 let detachSelect = () => {};
