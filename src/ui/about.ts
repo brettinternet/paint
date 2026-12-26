@@ -7,7 +7,7 @@ let dialog: HTMLDialogElement | undefined;
 let okButton: HTMLButtonElement;
 
 function buildDialog(): HTMLDialogElement {
-  const { dialog: node, body } = createDialog("About Paint");
+  const { dialog: node, body } = createDialog("About");
 
   const content = document.createElement("div");
   content.className = "about";
@@ -64,7 +64,7 @@ function openAbout(): void {
 export function registerHelpCommands(): void {
   registerCommand({
     id: "help.about",
-    label: "About Paint",
+    label: "About",
     hint: "Shows information about Paint.",
     menu: "Help",
     run: openAbout,
