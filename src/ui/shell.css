@@ -460,6 +460,11 @@ button[aria-disabled="true"] .icon {
   box-shadow: var(--sunken);
 }
 
+.viewport.drop-target {
+  outline: 2px dashed var(--navy);
+  outline-offset: -4px;
+}
+
 .notice {
   position: absolute;
   z-index: 1;

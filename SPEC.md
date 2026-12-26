@@ -7,7 +7,7 @@
 3. **Feel like 1998 MS Paint, work like a modern whiteboard.**
 4. **Phone and desktop are equal targets.** Every feature works by touch alone and by mouse and keyboard alone.
 
-Not in scope: accounts, permissions, anti-aliased rendering, SVG export, image import (deferred, see Whiteboard extras), pressure sensitivity, resizing or rotating shapes.
+Not in scope: accounts, permissions, anti-aliased rendering, image import (deferred, see Whiteboard extras), pressure sensitivity, resizing or rotating shapes.
 
 ## How it differs from Paint
 
@@ -124,7 +124,7 @@ There is one renderer and no anti-aliased mode.
 - **Camera:** `{x, y, zoom}`, zoom 25%–1600%. At rest, zoom ≥ 100% settles where zoom × DPR is an integer, so world pixels are uniform blocks.
 - **Overlay:** selection marquee, remote cursors, and the text editor sit on a separate screen-space layer.
 - **Fill bucket:** computed once at the click. Rasterize a 2048×2048 world-pixel window around the seed, flood-fill (4-connected) over cells that show the seed's color (empty background counts as white), and store the region as a `fill` shape. A flood that reaches the window edge is an unclosed area: nothing is written and the user is told. Peers render the stored region and never re-flood, so the result cannot differ between peers or app versions. A fill does not follow shapes that move later, same as Paint.
-- **Export:** PNG is rendered from the rasterizer, not from the screen, at an integer scale.
+- **Export & archiving:** PNG is rendered from the rasterizer, not from the screen, at an integer scale. Vector archiving saves a standalone `.paint.svg` (semantic SVG with `shape-rendering="crispEdges"` and the lossless `{ v: 1, shapes }` scene embedded in `<metadata>`), with no pixel ceiling.
 
 ## Input
 
@@ -207,7 +207,7 @@ Phone portrait:
 - **Targets on coarse pointers:** tools and commands at least 32×44 CSS px, palette cells at least 36×28. Safe-area insets are padded. The app root is `100dvh` with `overscroll-behavior: none`.
 - **Tool registry:** each tool supplies its id, label, 16×16 icon, shortcut, and options panel. The toolbox renders from the registry.
 - **Command registry:** one table of `{id, label, shortcut, enabled, run}` feeds the menus, keyboard shortcuts, toolbar buttons, and tooltips, so they cannot drift apart.
-- **Menus:** File (New room, Save as PNG, Share image), Edit (Undo, Redo, Cut, Copy, Paste, Duplicate, Delete, Select all, Copy image, Bring to front, Send to back), View (Zoom in, Zoom out, 100%, Zoom to fit), Room (Share, Copy link, Show QR code, Set name, people list, Join Public Canvas).
+- **Menus:** File (New room, Open…, Import…, Save as SVG, Save as PNG, Share image), Edit (Undo, Redo, Cut, Copy, Paste, Duplicate, Delete, Select all, Copy image, Bring to front, Send to back), View (Zoom in, Zoom out, 100%, Zoom to fit), Room (Share, Copy link, Show QR code, Set name, people list, Join Public Canvas).
 - **Palette:** tap or click sets primary, right-click or long-press sets secondary, the swatch swaps them (X). Win 3.x/95 colors: `#000000 #808080 #800000 #808000 #008000 #008080 #000080 #800080 #ffffff #c0c0c0 #ff0000 #ffff00 #00ff00 #00ffff #0000ff #ff00ff`.
 - **Icons** are 16×16 pixel-art SVGs we draw ourselves, scaled by whole numbers with `image-rendering: pixelated`.
 - **Accessibility:** real buttons with names, visible focus, keyboard-operable menus.
@@ -219,7 +219,7 @@ Phone portrait:
 - **Identity:** a random default name and palette color, kept in localStorage, changed with Room → Set name. Never a prompt.
 - **People:** the Room menu lists who is here; choosing someone jumps to their viewport.
 - **Link previews:** static title, description, and Open Graph image. The hash is not sent, so every room shows the same card.
-- **Getting drawings out:** Save as PNG, Copy image (clipboard), Share image (native share sheet with a file). A selection exports only itself.
+- **Getting drawings out and back in:** Save as PNG, Copy image (clipboard), Share image (native share sheet with a file), and Save as SVG (`.paint.svg`, a viewable vector archive carrying the lossless scene in `<metadata>`). A selection exports only itself. File → Open… loads a `.paint.svg` (or `.paint.json`) into the current room when private and empty, or into a fresh room otherwise, and fits the camera; File → Import… and canvas drag-and-drop insert shapes into the current room as one undoable step with fresh ids and select them.
 - **Install:** a PWA manifest and service worker (M4) give phones a full-screen app that starts offline.
 
 ## Whiteboard extras (M7)
