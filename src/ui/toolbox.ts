@@ -2,7 +2,7 @@ import { getCommand, isEnabled, onCommandsChanged } from "../commands/registry";
 import { EMOJI_SIZE, emojiPixels, onEmojiLoad } from "../raster/emoji";
 import { getTools, type Tool, toolCommand } from "../tools/registry";
 import { commandButton } from "./button";
-import { iconImage, paletteIcon } from "./icon";
+import { iconImage, paletteIcon, swatchIcon } from "./icon";
 import { getState, setState, setToolOption, subscribe } from "./store";
 
 /** Must match the phone block in shell.css. */
@@ -104,6 +104,7 @@ export function createToolbox(): { toolbox: HTMLElement; options: HTMLElement } 
           group.className = "option";
           group.role = "group";
           group.ariaLabel = option.label;
+          group.dataset.key = option.key;
           const choices = option.toggle ? option.choices.slice(1, 2) : option.choices;
           for (const choice of choices) {
             const button = document.createElement("button");
@@ -115,7 +116,9 @@ export function createToolbox(): { toolbox: HTMLElement; options: HTMLElement } 
             button.title = choice.label;
             const pixels = choice.emoji && emojiPixels(choice.emoji);
             if (choice.emoji) button.classList.add("emoji");
+            if (choice.color !== undefined) button.classList.add("color");
             if (pixels) button.append(iconImage(paletteIcon(pixels, EMOJI_SIZE)));
+            else if (choice.color !== undefined) button.append(iconImage(swatchIcon(choice.color)));
             else if (choice.icon) button.append(iconImage(choice.icon));
             else button.textContent = choice.emoji ?? choice.label;
             button.addEventListener("click", () => {
@@ -135,6 +138,10 @@ export function createToolbox(): { toolbox: HTMLElement; options: HTMLElement } 
     }
     for (const button of actions.get(current.tool) ?? []) {
       button.hidden = !enabled(button.dataset.command ?? "");
+    }
+    for (const option of current.tool.options) {
+      const group = options.querySelector<HTMLElement>(`.option[data-key="${option.key}"]`);
+      if (group) group.hidden = option.shown ? !option.shown(values) : false;
     }
     for (const button of options.querySelectorAll<HTMLButtonElement>(".choice")) {
       const key = button.dataset.key ?? "";

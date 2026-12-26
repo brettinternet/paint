@@ -1,11 +1,20 @@
-// The text tool's editor: a real <textarea> over the canvas, so IME, paste, selection, and phone
-// keyboards work. Its glyphs are transparent and laid out on the bitmap font's cell grid; the
-// rasterizer draws the visible text as a draft, so committing it changes no pixel. Browsers hide
-// transparent emoji too, so the draft draws ours; the field's own emoji advance is close to, not
-// exactly, our two cells, so a caret after an emoji can sit a few pixels off.
+// The text tool's editor: a real <textarea> over the canvas, so IME, paste, undo, and phone
+// keyboards work. Its glyphs, caret, and selection are transparent; the rasterizer draws the visible
+// text as a draft, so committing it changes no pixel. The field never wraps, because each browser
+// breaks lines at punctuation by its own rules: the caret, selection, taps, and vertical keys here
+// follow the rasterizer's layout instead.
 
 import { GLYPH_HEIGHT, GLYPH_WIDTH } from "../raster/glyphs";
-import { lineColumns, MAX_TEXT, textLines } from "../raster/text";
+import {
+  caretOf,
+  indexAt,
+  layoutLines,
+  lineColumns,
+  MAX_TEXT,
+  noteColumns,
+  notePadding,
+  type TextLine,
+} from "../raster/text";
 import type { Renderer } from "../render/renderer";
 import type { TextEdit } from "../tools/text";
 
@@ -15,6 +24,8 @@ const MIN_FIELD_FONT = 16;
 const CARET_MARGIN = 8;
 
 type Session = { input(text: string): void; commit(): void; cancel(): void };
+
+const words = new Intl.Segmenter(undefined, { granularity: "word" });
 
 export function createTextEditor(
   canvas: HTMLCanvasElement,
@@ -30,9 +41,18 @@ export function createTextEditor(
   area.wrap = "off";
   area.maxLength = MAX_TEXT;
   area.hidden = true;
-  canvas.after(area);
+  const caret = document.createElement("div");
+  caret.className = "text-caret";
+  const marks = document.createElement("div");
+  marks.className = "text-marks";
+  marks.hidden = true;
+  canvas.after(area, marks);
 
   let edit: Readonly<TextEdit> | undefined;
+  /** Selection end a pointer drag extends from. */
+  let anchor: number | undefined;
+  /** Column ArrowUp and ArrowDown keep to across short lines. */
+  let goal: number | undefined;
 
   /** One glyph cell in CSS px at the current zoom. */
   const cell = (e: Readonly<TextEdit>) => {
@@ -40,25 +60,99 @@ export function createTextEditor(
     return { w: GLYPH_WIDTH * e.scale * zoom, h: GLYPH_HEIGHT * e.scale * zoom };
   };
 
-  /** Puts the field over the text's glyph cells, one spare column for the caret. */
-  const place = () => {
+  /** A note's text columns; undefined for plain text. */
+  const wrapColumns = (e: Readonly<TextEdit>) =>
+    e.fill !== undefined && e.w !== undefined ? noteColumns(e.w, e.scale) : undefined;
+
+  /** The field's lines as drawn: wrapped in a note. */
+  const layout = (e: Readonly<TextEdit>) => layoutLines(area.value, wrapColumns(e));
+
+  /** The end of the selection that moves, where the caret is drawn, and the end that stays. */
+  const ends = () =>
+    area.selectionDirection === "backward"
+      ? { focus: area.selectionStart, fixed: area.selectionEnd }
+      : { focus: area.selectionEnd, fixed: area.selectionStart };
+
+  /** A cell-aligned box on line `line` from column `x0` to `x1`. */
+  const place = (el: HTMLElement, e: Readonly<TextEdit>, line: number, x0: number, x1: number) => {
+    const { w, h } = cell(e);
+    el.style.left = `${x0 * w}px`;
+    el.style.top = `${line * h}px`;
+    el.style.width = `${(x1 - x0) * w}px`;
+    el.style.height = `${h}px`;
+    return el;
+  };
+
+  /** Draws the caret, or the selection, over the rasterizer's glyph cells. */
+  const draw = () => {
+    const e = edit;
+    marks.hidden = !e || document.activeElement !== area;
+    if (!e || marks.hidden) return;
+    const lines = layout(e);
+    const { selectionStart: start, selectionEnd: end } = area;
+    if (start === end) {
+      const at = caretOf(lines, start);
+      place(caret, e, at.line, at.column, at.column);
+      // One font pixel wide.
+      caret.style.width = `${Math.max(1, cell(e).w / GLYPH_WIDTH)}px`;
+      marks.replaceChildren(caret);
+      for (const animation of caret.getAnimations()) animation.currentTime = 0;
+      return;
+    }
+    const a = caretOf(lines, start);
+    const b = caretOf(lines, end);
+    const spans: HTMLElement[] = [];
+    for (let line = a.line; line <= b.line; line++) {
+      const x0 = line === a.line ? a.column : 0;
+      const x1 = line === b.line ? b.column : lineColumns((lines[line] as TextLine).clusters);
+      if (x1 <= x0) continue;
+      const span = place(document.createElement("div"), e, line, x0, x1);
+      span.className = "text-selection";
+      spans.push(span);
+    }
+    marks.replaceChildren(...spans);
+  };
+
+  const select = (fixed: number, focus: number) => {
+    area.setSelectionRange(
+      Math.min(fixed, focus),
+      Math.max(fixed, focus),
+      focus < fixed ? "backward" : "forward",
+    );
+    draw();
+  };
+
+  /** The text index nearest a point in the viewport. */
+  const indexAtPoint = (e: Readonly<TextEdit>, clientX: number, clientY: number) => {
+    const box = area.getBoundingClientRect();
+    const { w, h } = cell(e);
+    return indexAt(layout(e), Math.floor((clientY - box.top) / h), (clientX - box.left) / w);
+  };
+
+  /**
+   * Puts the field over the text's glyph cells: one spare column for the caret, or in a note, the
+   * wrap width.
+   */
+  const fit = () => {
     const e = edit;
     if (!e) return;
     const cam = renderer.getCamera();
     const dpr = renderer.getDpr();
+    const wrap = wrapColumns(e);
+    const pad = wrap === undefined ? 0 : notePadding(e.scale);
     // Rounded to device pixels exactly as the renderer places world pixels.
     const k = cam.zoom * dpr;
-    const left = canvas.offsetLeft + Math.round((e.x - cam.x) * k) / dpr;
-    const top = canvas.offsetTop + Math.round((e.y - cam.y) * k) / dpr;
-    const lines = textLines(e.text);
-    const columns = Math.max(...lines.map(lineColumns)) + 1;
+    const left = canvas.offsetLeft + Math.round((e.x + pad - cam.x) * k) / dpr;
+    const top = canvas.offsetTop + Math.round((e.y + pad - cam.y) * k) / dpr;
+    const lines = layout(e);
+    const columns = wrap ?? Math.max(...lines.map((line) => lineColumns(line.clusters))) + 1;
     const { w, h } = cell(e);
     // Laid out at least MIN_FIELD_FONT and scaled down to size.
     const font = h * 0.75;
     const up = Math.max(1, MIN_FIELD_FONT / font);
     const s = area.style;
-    s.left = `${left}px`;
-    s.top = `${top}px`;
+    s.left = marks.style.left = `${left}px`;
+    s.top = marks.style.top = `${top}px`;
     s.width = `${columns * w * up}px`;
     s.height = `${lines.length * h * up}px`;
     s.fontSize = `${font * up}px`;
@@ -69,6 +163,7 @@ export function createTextEditor(
     s.setProperty("--px", `${up}px`);
     area.scrollLeft = 0;
     area.scrollTop = 0;
+    draw();
   };
 
   /** Pans the camera so the caret is inside the canvas and the visual viewport (phone keyboards). */
@@ -87,9 +182,7 @@ export function createTextEditor(
       left = Math.max(left, vv.offsetLeft);
       right = Math.min(right, vv.offsetLeft + vv.width);
     }
-    const before = area.value.slice(0, area.selectionEnd);
-    const line = before.split("\n").length - 1;
-    const column = lineColumns(textLines(before.slice(before.lastIndexOf("\n") + 1))[0] ?? []);
+    const { line, column } = caretOf(layout(e), ends().focus);
     const { w, h } = cell(e);
     const box = area.getBoundingClientRect();
     const x0 = box.left + column * w;
@@ -107,7 +200,36 @@ export function createTextEditor(
     renderer.setCamera({ ...cam, x: cam.x + dx / cam.zoom, y: cam.y + dy / cam.zoom });
   };
 
+  /**
+   * Moves the caret, or with Shift the selection's moving end, for the keys whose target depends on
+   * line breaks: ArrowUp, ArrowDown, Home, End, and on a Mac ⌘← and ⌘→. Returns whether it did.
+   */
+  const lineKey = (e: Readonly<TextEdit>, event: KeyboardEvent) => {
+    const mac = /Mac|iP/.test(navigator.platform);
+    const { key, shiftKey, altKey, ctrlKey, metaKey } = event;
+    const command = mac ? metaKey && !ctrlKey : false;
+    const vertical = key === "ArrowUp" || key === "ArrowDown";
+    const plain = !altKey && !ctrlKey && !metaKey;
+    const home = key === "Home" || (command && !altKey && key === "ArrowLeft");
+    const end = key === "End" || (command && !altKey && key === "ArrowRight");
+    if (!(vertical && plain) && !((home || end) && (plain || command))) return false;
+    const lines = layout(e);
+    const { focus, fixed } = ends();
+    const at = caretOf(lines, focus);
+    let to: number;
+    if (vertical) {
+      goal ??= at.column;
+      const line = at.line + (key === "ArrowUp" ? -1 : 1);
+      to = line < 0 ? 0 : line >= lines.length ? area.value.length : indexAt(lines, line, goal);
+    } else {
+      to = indexAt(lines, at.line, home ? 0 : Number.POSITIVE_INFINITY);
+    }
+    select(shiftKey ? fixed : to, to);
+    return true;
+  };
+
   area.addEventListener("input", () => {
+    goal = undefined;
     session.input(area.value);
     keepCaretVisible();
   });
@@ -118,13 +240,59 @@ export function createTextEditor(
     } else if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
       event.preventDefault();
       session.commit();
+    } else if (edit && !event.isComposing && lineKey(edit, event)) {
+      event.preventDefault();
+      keepCaretVisible();
+      return;
     }
+    goal = undefined;
   });
   area.addEventListener("keyup", keepCaretVisible);
-  area.addEventListener("pointerup", keepCaretVisible);
+  // Taps and drags place the caret by the drawn layout, not the field's own.
+  area.addEventListener("pointerdown", (event) => {
+    const e = edit;
+    if (!e || !event.isPrimary || event.button !== 0) return;
+    event.preventDefault();
+    area.focus({ preventScroll: true });
+    goal = undefined;
+    const at = indexAtPoint(e, event.clientX, event.clientY);
+    anchor = event.shiftKey ? ends().fixed : at;
+    select(anchor, at);
+    area.setPointerCapture(event.pointerId);
+  });
+  area.addEventListener("pointermove", (event) => {
+    if (edit && anchor !== undefined && area.hasPointerCapture(event.pointerId)) {
+      select(anchor, indexAtPoint(edit, event.clientX, event.clientY));
+    }
+  });
+  const release = () => {
+    if (anchor === undefined) return;
+    anchor = undefined;
+    keepCaretVisible();
+  };
+  area.addEventListener("pointerup", release);
+  area.addEventListener("pointercancel", release);
+  // A touch's own caret placement and callout would follow the field's layout.
+  area.addEventListener("touchend", (event) => event.preventDefault());
+  area.addEventListener("dblclick", (event) => {
+    const e = edit;
+    if (!e) return;
+    event.preventDefault();
+    const at = indexAtPoint(e, event.clientX, event.clientY);
+    for (const s of words.segment(area.value)) {
+      if (s.index + s.segment.length < at) continue;
+      if (s.isWordLike) select(s.index, s.index + s.segment.length);
+      break;
+    }
+  });
+  area.addEventListener("select", draw);
+  area.addEventListener("selectionchange", draw);
+  document.addEventListener("selectionchange", draw);
+  area.addEventListener("focus", draw);
   // Focus moving elsewhere in the page commits; the window losing focus does not. Size and color
   // apply to the text being edited, so pressing them keeps the focus here.
   area.addEventListener("blur", () => {
+    draw();
     if (edit && document.hasFocus()) session.commit();
   });
   document.addEventListener(
@@ -138,7 +306,7 @@ export function createTextEditor(
   );
   window.visualViewport?.addEventListener("resize", keepCaretVisible);
   window.visualViewport?.addEventListener("scroll", keepCaretVisible);
-  renderer.onCamera(place);
+  renderer.onCamera(fit);
 
   return {
     show(next) {
@@ -146,7 +314,9 @@ export function createTextEditor(
       edit = next;
       if (!next) {
         area.hidden = true;
+        marks.hidden = true;
         area.value = "";
+        anchor = goal = undefined;
         if (document.activeElement === area) area.blur();
         // Undo any scroll the browser made to reveal the field above a keyboard.
         if (window.scrollX || window.scrollY) window.scrollTo(0, 0);
@@ -156,10 +326,11 @@ export function createTextEditor(
         area.value = next.text;
         area.hidden = false;
       }
-      place();
+      fit();
       if (opening) {
         area.focus({ preventScroll: true });
         area.setSelectionRange(area.value.length, area.value.length);
+        draw();
         keepCaretVisible();
       }
     },

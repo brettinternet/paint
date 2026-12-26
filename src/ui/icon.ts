@@ -60,6 +60,16 @@ export function paletteIcon(pixels: Uint8Array, size: number): string {
   return svgIcon(rects);
 }
 
+/** A 12 × 12 swatch of palette index `color` in a black outline. */
+export function swatchIcon(color: number): string {
+  const size = 12;
+  const pixels = new Uint8Array(size * size).fill(color);
+  for (let i = 0; i < size; i++) {
+    pixels[i] = pixels[(size - 1) * size + i] = pixels[i * size] = pixels[i * size + size - 1] = 0;
+  }
+  return paletteIcon(pixels, size);
+}
+
 function svgIcon(rects: string): string {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" shape-rendering="crispEdges">${rects}</svg>`;
   return `data:image/svg+xml,${encodeURIComponent(svg)}`;

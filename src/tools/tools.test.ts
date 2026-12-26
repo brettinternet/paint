@@ -576,6 +576,52 @@ describe("select", () => {
     expect(doc.get(f.id)).toBeUndefined();
   });
 
+  test("a note selects anywhere on its card and moves, copies, deletes, erases, and undoes as one shape", () => {
+    const { doc, select, tap } = selectSetup();
+    const note: NewShape = {
+      type: "text",
+      x: 0,
+      y: 0,
+      text: "hi",
+      scale: 1,
+      stroke: 0,
+      fill: 11,
+      w: 96,
+    };
+    const id = doc.add(note);
+    // The card is 96 × 20 px; (90, 15) is far from any glyph.
+    expect(tap(90, 15)).toEqual([id]);
+    expect(tap(99, 15)).toEqual([id]);
+    drag(select.tool, [
+      [90, 15],
+      [100, 25],
+    ]);
+    expect(doc.get(id)).toMatchObject({ ...note, x: 10, y: 10 });
+    doc.undo();
+    expect(doc.get(id)).toMatchObject(note);
+
+    setState({ selection: [id] });
+    expect(runCommand("edit.duplicate")).toBe(true);
+    expect(committed(doc)).toEqual([note, { ...note, x: 8, y: 8 }]);
+    doc.undo();
+    setState({ selection: [id] });
+    expect(runCommand("edit.delete")).toBe(true);
+    expect(doc.shapes()).toEqual([]);
+    doc.undo();
+    expect(committed(doc)).toEqual([note]);
+
+    const eraser = eraserTool({
+      doc,
+      zoom: () => 1,
+      query: (b) => index.query(b),
+      setHidden: () => {},
+    });
+    drag(eraser, [[90, 15]]);
+    expect(doc.shapes()).toEqual([]);
+    doc.undo();
+    expect(committed(doc)).toEqual([note]);
+  });
+
   test("paste adds independent copies on top at the view center, stepped, selected, one step each", () => {
     const { doc } = selectSetup();
     const a = doc.add({ type: "rect", x: 0, y: 0, w: 10, h: 10, fill: 1 });
@@ -911,6 +957,47 @@ describe("text", () => {
     expect(doc.get(id)?.text).toBe("H!");
   });
 
+  test("a card color makes a note that takes card changes while editing; Plain undoes it", () => {
+    const { doc, host, text, view, tap } = textSetup();
+    tap(text.tool, 0, 0);
+    expect(host.drafts).toEqual([]);
+    setToolOption("text", "card", 11);
+    expect(view.editor).toMatchObject({ fill: 11, w: 160 });
+    // An empty note shows its card but commits nothing.
+    expect(host.drafts).toMatchObject([{ fill: 11, w: 160 }]);
+    text.commit();
+    expect(doc.shapes()).toEqual([]);
+
+    setToolOption("text", "w", 96);
+    tap(text.tool, 10, 20);
+    text.input("sticky note");
+    tap(text.tool, 300, 300);
+    expect(committed(doc)).toEqual([
+      { type: "text", x: 10, y: 20, text: "sticky note", scale: 1, stroke: 0, fill: 11, w: 96 },
+    ]);
+    const [id] = doc.shapes().map((s) => s.id) as [string];
+
+    // Reopening from an empty corner of the card shows its own card in the options.
+    setToolOption("text", "card", 13);
+    setToolOption("text", "w", 240);
+    tap(text.tool, 100, 35);
+    expect(view.editor).toMatchObject({ id, fill: 11, w: 96 });
+    expect(getState().options.text).toMatchObject({ card: 11, w: 96 });
+    setToolOption("text", "card", 15);
+    text.commit();
+    expect(doc.get(id)).toMatchObject({ fill: 15, w: 96 });
+
+    tap(text.tool, 100, 35);
+    setToolOption("text", "card", -1);
+    expect(view.editor).not.toHaveProperty("fill");
+    text.commit();
+    expect(committed(doc)).toEqual([
+      { type: "text", x: 10, y: 20, text: "sticky note", scale: 1, stroke: 0 },
+    ]);
+    doc.undo();
+    expect(doc.get(id)).toMatchObject({ fill: 15, w: 96 });
+  });
+
   test("text moves and erases like other shapes and holds at most 2,000 characters", () => {
     const { doc, index, text, select, tap } = textSetup();
     const id = doc.add({ type: "text", x: 0, y: 0, text: "H", scale: 2, stroke: 0 });
@@ -994,6 +1081,8 @@ describe("stamp", () => {
     const tool = stampTool({ ...host, react: (...r) => reactions.push(r) });
     setToolOption("stamp", "emoji", "🔥");
     setToolOption("stamp", "scale", 3);
+    // A stamp stays plain text whatever card the text tool has.
+    setToolOption("text", "card", 11);
     drag(tool, [
       [0, 0],
       [100, 50],
