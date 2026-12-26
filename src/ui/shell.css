@@ -203,10 +203,21 @@ button:disabled .icon {
 }
 
 .viewport {
+  position: relative;
   grid-area: view;
   min-height: 0;
   background: #fff;
   box-shadow: var(--sunken);
+}
+
+/* Out of flow so the canvas backing size never feeds back into the grid; inside the bevel. */
+.viewport > canvas {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  display: block;
+  width: calc(100% - 4px);
+  height: calc(100% - 4px);
 }
 
 .palette {

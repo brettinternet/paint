@@ -1,0 +1,364 @@
+import type { PaintDoc, Shape } from "../doc";
+import { rgbaTable } from "../raster/palette";
+import { EMPTY, type Raster } from "../raster/raster";
+import { type Bounds, drawShape, shapeBounds } from "../raster/shape";
+import { type Camera, clampZoom, DEFAULT_ZOOM, settle } from "./camera";
+import { TILE, TileIndex, tileKey } from "./tiles";
+
+const TILE_BYTES = TILE * TILE * 4;
+const DEFAULT_BUDGET = 64 * 1024 * 1024;
+/** Rasterization time allowed per frame before the rest waits for the next frame. */
+const SLICE_MS = 4;
+
+type CachedTile = {
+  tx: number;
+  ty: number;
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+  /** The pixels predate a change and must be rasterized again; they are shown until then. */
+  stale: boolean;
+};
+
+/** Inclusive range of tile coordinates in view. */
+type TileRange = { tx0: number; ty0: number; tx1: number; ty1: number };
+
+export type RenderStats = {
+  /** Frames that drew to the canvas. */
+  draws: number;
+  /** Tiles rasterized. */
+  rasterized: number;
+  cachedTiles: number;
+  cachedBytes: number;
+  /** Largest `cachedBytes` ever reached. */
+  peakCachedBytes: number;
+  budgetBytes: number;
+};
+
+function context(canvas: HTMLCanvasElement, options?: CanvasRenderingContext2DSettings) {
+  const ctx = canvas.getContext("2d", options);
+  if (!ctx) throw new Error("2D canvas unavailable");
+  return ctx;
+}
+
+/**
+ * The only renderer: committed shapes rasterized into cached 256 × 256 world-pixel tiles, blitted
+ * to one device-pixel canvas, with drafts rasterized above them. Draws only when something changed.
+ */
+export class Renderer {
+  readonly stats: RenderStats;
+  private readonly ctx: CanvasRenderingContext2D;
+  private readonly index = new TileIndex();
+  /** Rasterized tiles, least recently used first. */
+  private readonly cache = new Map<string, CachedTile>();
+  private readonly tileBuffer = new Uint8Array(TILE * TILE);
+  private readonly tileImage = new ImageData(TILE, TILE);
+  private readonly tilePixels = new Uint32Array(this.tileImage.data.buffer);
+  private readonly opaque = rgbaTable(0xffffffff);
+  private readonly transparent = rgbaTable(0);
+  private readonly draftCanvas = document.createElement("canvas");
+  private readonly draftCtx = context(this.draftCanvas);
+  private draftBuffer = new Uint8Array(0);
+  private draftImage: ImageData | undefined;
+  private drafts: readonly Shape[] = [];
+  private camera: Camera = { x: 0, y: 0, zoom: DEFAULT_ZOOM };
+  private dpr = 1;
+  /** Canvas size in device pixels. */
+  private width = 0;
+  private height = 0;
+  private frame = 0;
+  private readonly cleanup: (() => void)[] = [];
+
+  constructor(
+    private readonly canvas: HTMLCanvasElement,
+    doc: PaintDoc,
+    budgetBytes = DEFAULT_BUDGET,
+  ) {
+    this.ctx = context(canvas, { alpha: false });
+    this.stats = {
+      draws: 0,
+      rasterized: 0,
+      cachedTiles: 0,
+      cachedBytes: 0,
+      peakCachedBytes: 0,
+      budgetBytes,
+    };
+    this.cleanup.push(this.index.attach(doc), doc.subscribe(this.invalidate));
+    this.observeSize();
+    this.invalidate();
+  }
+
+  getCamera(): Camera {
+    return { ...this.camera };
+  }
+
+  /**
+   * Moves the camera. A camera at rest settles so world pixels are whole device pixels; pass
+   * `rest: false` while a gesture is in flight and set the final camera with `rest: true`.
+   */
+  setCamera(camera: Camera, rest = true): void {
+    this.camera = rest
+      ? settle(camera, this.dpr, this.width / this.dpr / 2, this.height / this.dpr / 2)
+      : { ...camera, zoom: clampZoom(camera.zoom) };
+    this.invalidate();
+  }
+
+  /** Transient shapes drawn above the committed tiles, in the given order. */
+  setDrafts(shapes: readonly Shape[]): void {
+    this.drafts = shapes;
+    this.invalidate();
+  }
+
+  /** Committed shapes to leave out, for example while a draft stands in for them. */
+  setHidden(ids: ReadonlySet<string>): void {
+    this.index.setHidden(ids);
+    this.invalidate();
+  }
+
+  destroy(): void {
+    cancelAnimationFrame(this.frame);
+    for (const fn of this.cleanup) fn();
+    this.cache.clear();
+  }
+
+  private readonly invalidate = () => {
+    if (!this.frame) this.frame = requestAnimationFrame(this.render);
+  };
+
+  private observeSize(): void {
+    const observer = new ResizeObserver(([entry]) => {
+      if (!entry) return;
+      const dpr = window.devicePixelRatio || 1;
+      const { width, height } = entry.contentRect;
+      let w = Math.round(width * dpr);
+      let h = Math.round(height * dpr);
+      // The exact device-pixel box, unless it disagrees with the DPR (Chrome's DPR emulation).
+      const box = entry.devicePixelContentBoxSize?.[0];
+      if (box && Math.abs(box.inlineSize - w) <= 1 && Math.abs(box.blockSize - h) <= 1) {
+        w = box.inlineSize;
+        h = box.blockSize;
+      }
+      this.resize(w, h, dpr);
+    });
+    try {
+      observer.observe(this.canvas, { box: "device-pixel-content-box" });
+    } catch {
+      observer.observe(this.canvas);
+    }
+    // A DPR change without a device-pixel box observation (Safari) changes no observed size.
+    let query: MediaQueryList | undefined;
+    const onDpr = () => {
+      query?.removeEventListener("change", onDpr);
+      const dpr = window.devicePixelRatio || 1;
+      query = matchMedia(`(resolution: ${dpr}dppx)`);
+      query.addEventListener("change", onDpr);
+      const { width, height } = this.canvas.getBoundingClientRect();
+      this.resize(Math.round(width * dpr), Math.round(height * dpr), dpr);
+    };
+    onDpr();
+    this.cleanup.push(
+      () => observer.disconnect(),
+      () => query?.removeEventListener("change", onDpr),
+    );
+  }
+
+  private resize(width: number, height: number, dpr: number): void {
+    if (width === this.width && height === this.height && dpr === this.dpr) return;
+    this.width = width;
+    this.height = height;
+    this.dpr = dpr;
+    this.canvas.width = width;
+    this.canvas.height = height;
+    this.setCamera(this.camera);
+  }
+
+  private readonly render = () => {
+    this.frame = 0;
+    if (!this.width || !this.height) return;
+    this.takeDirty();
+    const view = this.visibleTiles();
+    const pending = this.rasterizeVisible(view);
+    this.draw(view);
+    if (pending) this.invalidate();
+  };
+
+  /** Marks cached tiles that changed as stale and drops those no shape touches any more. */
+  private takeDirty(): void {
+    for (const key of this.index.dirty) {
+      const entry = this.cache.get(key);
+      if (!entry) continue;
+      if (this.index.has(key)) {
+        entry.stale = true;
+      } else {
+        this.cache.delete(key);
+        entry.canvas.width = 0;
+      }
+    }
+    this.index.dirty.clear();
+    this.updateCacheStats();
+  }
+
+  private visibleTiles(): TileRange {
+    const { x, y, zoom } = this.camera;
+    const w = this.width / this.dpr / zoom;
+    const h = this.height / this.dpr / zoom;
+    return {
+      tx0: Math.floor(x / TILE),
+      ty0: Math.floor(y / TILE),
+      tx1: Math.ceil((x + w) / TILE) - 1,
+      ty1: Math.ceil((y + h) / TILE) - 1,
+    };
+  }
+
+  /** Rasterizes missing or stale tiles in view, nearest the center first, within the time slice. */
+  private rasterizeVisible(view: TileRange): boolean {
+    const cx = (view.tx0 + view.tx1) / 2;
+    const cy = (view.ty0 + view.ty1) / 2;
+    const needed: [number, number, number][] = [];
+    for (let ty = view.ty0; ty <= view.ty1; ty++) {
+      for (let tx = view.tx0; tx <= view.tx1; tx++) {
+        const key = tileKey(tx, ty);
+        if (!this.index.has(key) || this.cache.get(key)?.stale === false) continue;
+        needed.push([(tx - cx) ** 2 + (ty - cy) ** 2, tx, ty]);
+      }
+    }
+    needed.sort((a, b) => a[0] - b[0]);
+    const deadline = performance.now() + SLICE_MS;
+    for (let i = 0; i < needed.length; i++) {
+      if (i > 0 && performance.now() >= deadline) return true;
+      const [, tx, ty] = needed[i] as [number, number, number];
+      // A tile that does not fit stays blank; stale tiles further out can still refresh in place.
+      this.rasterizeTile(tx, ty, view);
+    }
+    return false;
+  }
+
+  /** Rasterizes one tile into the cache unless it cannot fit without evicting a tile in view. */
+  private rasterizeTile(tx: number, ty: number, view: TileRange): void {
+    const key = tileKey(tx, ty);
+    let entry = this.cache.get(key);
+    if (!entry) {
+      const canvas = this.takeCanvas(view);
+      if (!canvas) return;
+      entry = { tx, ty, canvas, ctx: context(canvas), stale: false };
+    }
+    this.cache.delete(key);
+    this.cache.set(key, entry);
+    entry.stale = false;
+    const indices = this.index.rasterize(tx, ty, this.tileBuffer).data;
+    const pixels = this.tilePixels;
+    const table = this.opaque;
+    for (let i = 0; i < indices.length; i++) pixels[i] = table[indices[i] as number] as number;
+    entry.ctx.putImageData(this.tileImage, 0, 0);
+    this.stats.rasterized++;
+    this.updateCacheStats();
+  }
+
+  /** A canvas for a new tile: fresh while under budget, otherwise taken from the LRU tile out of view. */
+  private takeCanvas(view: TileRange): HTMLCanvasElement | undefined {
+    if ((this.cache.size + 1) * TILE_BYTES <= this.stats.budgetBytes) {
+      const canvas = document.createElement("canvas");
+      canvas.width = TILE;
+      canvas.height = TILE;
+      return canvas;
+    }
+    for (const [key, entry] of this.cache) {
+      const inView =
+        entry.tx >= view.tx0 &&
+        entry.tx <= view.tx1 &&
+        entry.ty >= view.ty0 &&
+        entry.ty <= view.ty1;
+      if (inView) continue;
+      this.cache.delete(key);
+      return entry.canvas;
+    }
+    return undefined;
+  }
+
+  private updateCacheStats(): void {
+    const s = this.stats;
+    s.cachedTiles = this.cache.size;
+    s.cachedBytes = this.cache.size * TILE_BYTES;
+    s.peakCachedBytes = Math.max(s.peakCachedBytes, s.cachedBytes);
+  }
+
+  private draw(view: TileRange): void {
+    const { ctx, camera } = this;
+    const k = camera.zoom * this.dpr;
+    // Tile edges round to device pixels so neighbors always meet without a gap.
+    const dx = (wx: number) => Math.round((wx - camera.x) * k);
+    const dy = (wy: number) => Math.round((wy - camera.y) * k);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, this.width, this.height);
+    ctx.imageSmoothingEnabled = camera.zoom < 1;
+    for (let ty = view.ty0; ty <= view.ty1; ty++) {
+      for (let tx = view.tx0; tx <= view.tx1; tx++) {
+        const key = tileKey(tx, ty);
+        const entry = this.cache.get(key);
+        if (!entry) continue;
+        this.cache.delete(key);
+        this.cache.set(key, entry);
+        const x0 = dx(tx * TILE);
+        const y0 = dy(ty * TILE);
+        ctx.drawImage(entry.canvas, x0, y0, dx((tx + 1) * TILE) - x0, dy((ty + 1) * TILE) - y0);
+      }
+    }
+    const draft = this.rasterizeDrafts();
+    if (draft) {
+      const { x0, y0, x1, y1 } = draft;
+      const w = x1 - x0;
+      const h = y1 - y0;
+      ctx.drawImage(this.draftCanvas, 0, 0, w, h, dx(x0), dy(y0), dx(x1) - dx(x0), dy(y1) - dy(y0));
+    }
+    this.stats.draws++;
+  }
+
+  /** Rasterizes the drafts' visible part into the top-left of the draft canvas. */
+  private rasterizeDrafts(): Bounds | undefined {
+    if (!this.drafts.length) return undefined;
+    const { x, y, zoom } = this.camera;
+    const b: Bounds = {
+      x0: Number.POSITIVE_INFINITY,
+      y0: Number.POSITIVE_INFINITY,
+      x1: Number.NEGATIVE_INFINITY,
+      y1: Number.NEGATIVE_INFINITY,
+    };
+    for (const shape of this.drafts) {
+      const s = shapeBounds(shape);
+      if (!s) continue;
+      b.x0 = Math.min(b.x0, s.x0);
+      b.y0 = Math.min(b.y0, s.y0);
+      b.x1 = Math.max(b.x1, s.x1);
+      b.y1 = Math.max(b.y1, s.y1);
+    }
+    b.x0 = Math.max(b.x0, Math.floor(x));
+    b.y0 = Math.max(b.y0, Math.floor(y));
+    b.x1 = Math.min(b.x1, Math.ceil(x + this.width / this.dpr / zoom));
+    b.y1 = Math.min(b.y1, Math.ceil(y + this.height / this.dpr / zoom));
+    const w = b.x1 - b.x0;
+    const h = b.y1 - b.y0;
+    if (w <= 0 || h <= 0) return undefined;
+    if (this.draftBuffer.length < w * h) this.draftBuffer = new Uint8Array(w * h);
+    const r: Raster = {
+      data: this.draftBuffer.subarray(0, w * h),
+      x: b.x0,
+      y: b.y0,
+      width: w,
+      height: h,
+    };
+    r.data.fill(EMPTY);
+    for (const shape of this.drafts) drawShape(r, shape);
+    if (this.draftImage?.width !== w || this.draftImage.height !== h)
+      this.draftImage = new ImageData(w, h);
+    const pixels = new Uint32Array(this.draftImage.data.buffer);
+    const table = this.transparent;
+    for (let i = 0; i < r.data.length; i++) pixels[i] = table[r.data[i] as number] as number;
+    const c = this.draftCanvas;
+    if (c.width < w || c.height < h) {
+      c.width = Math.max(c.width, w);
+      c.height = Math.max(c.height, h);
+    }
+    this.draftCtx.putImageData(this.draftImage, 0, 0);
+    return b;
+  }
+}
