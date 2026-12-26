@@ -23,7 +23,7 @@ export type TextEdit = {
   text: string;
   scale: number;
   stroke: number;
-  /** Smooth system font; omitted means the bundled retro bitmap font. */
+  /** Smooth system font; omitted means the bundled classic bitmap font. */
   font?: TextFont;
   /** A sticky note's card color and wrap width; plain text has neither. */
   fill?: number;
@@ -40,9 +40,9 @@ const blank = ".".repeat(16);
 export const textFont: ToolOption = {
   key: "font",
   label: "Font",
-  default: "retro",
+  default: "classic",
   choices: [
-    { value: "retro", label: "Retro" },
+    { value: "classic", label: "Classic" },
     { value: "sans", label: "Sans" },
     { value: "serif", label: "Serif" },
     { value: "mono", label: "Mono" },
@@ -95,7 +95,7 @@ export const textWidth: ToolOption = {
   ],
 };
 
-/** The font the options give: omitted for the default Retro bitmap font. */
+/** The font the options give: omitted for the default Classic bitmap font. */
 function fontOption(): Pick<TextEdit, "font"> {
   const font = clampFont(option<string>("text", textFont));
   return isSmoothFont(font) ? { font } : {};
@@ -182,7 +182,7 @@ export function textTool(host: TextHost) {
     if (original) {
       const o = original;
       const n = noteOf(o);
-      // Fields are left alone unless the card or font changed: Plain / Retro remove them.
+      // Fields are left alone unless the card or font changed: Plain / Classic remove them.
       const card = n?.fill !== e.fill || n?.w !== e.w ? { fill: e.fill, w: e.w } : {};
       const oldFont = clampFont(o.font);
       const newFont = clampFont(e.font);

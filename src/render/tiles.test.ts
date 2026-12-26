@@ -109,7 +109,7 @@ describe("TileIndex", () => {
     index.setHidden(new Set([emoji, smooth]));
     expect(index.visibleNativeShapes(box)).toEqual([]);
 
-    // Switching a text shape from smooth to retro dirties its tile and leaves the native overlay.
+    // Switching a text shape from smooth to classic dirties its tile and leaves the native overlay.
     index.setHidden(new Set());
     index.dirty.clear();
     doc.patch(smooth, { font: undefined });

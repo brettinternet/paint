@@ -32,7 +32,7 @@ export const SHAPE_TYPES = [
 ] as const;
 export type ShapeType = (typeof SHAPE_TYPES)[number];
 
-export const TEXT_FONTS = ["retro", "sans", "serif", "mono"] as const;
+export const TEXT_FONTS = ["classic", "sans", "serif", "mono"] as const;
 export type TextFont = (typeof TEXT_FONTS)[number];
 
 export type Shape = {
@@ -55,7 +55,7 @@ export type Shape = {
   seed?: number;
   text?: string;
   scale?: number;
-  /** Text font; omitted or `"retro"` uses the bundled bitmap font. */
+  /** Text font; omitted or `"classic"` uses the bundled bitmap font. */
   font?: TextFont;
   spans?: Uint8Array;
   /** Sticker: id of a bundled animation. */

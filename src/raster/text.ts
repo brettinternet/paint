@@ -1,4 +1,4 @@
-// Bitmap and smooth canvas text: the default "retro" font blits the bundled Spleen 6×12 glyphs as
+// Bitmap and smooth canvas text: the default "classic" font blits the bundled Spleen 6×12 glyphs as
 // whole pixels, while "sans", "serif", and "mono" render cleanly on the 2D canvas with system font
 // stacks so users can pick higher-legibility typography at any zoom.
 import type { TextFont } from "../doc";
@@ -12,7 +12,7 @@ export const MAX_TEXT = 2000;
 export const MIN_SCALE = 1;
 export const MAX_SCALE = 4;
 
-export type SmoothFont = Exclude<TextFont, "retro">;
+export type SmoothFont = Exclude<TextFont, "classic">;
 
 /** Smooth font size at scale 1 in world px, inside a GLYPH_HEIGHT (12) world-px line box. */
 export const SMOOTH_FONT_SIZE = 10;
@@ -33,7 +33,7 @@ export const isSmoothFont = (font: string | undefined): font is SmoothFont =>
   font === "sans" || font === "serif" || font === "mono";
 
 export const clampFont = (font: string | undefined): TextFont =>
-  isSmoothFont(font) ? font : "retro";
+  isSmoothFont(font) ? font : "classic";
 
 /** Canvas 2D font stack with system color emoji fallback. */
 export const canvasFontStack = (font: SmoothFont): string => `${FONT_STACKS[font]}, ${EMOJI_FONT}`;
@@ -407,7 +407,7 @@ export function noteLayout(
   text: string,
   width: number,
   scale: number,
-  font: TextFont = "retro",
+  font: TextFont = "classic",
 ): { lines: string[][]; width: number; height: number } {
   const pad = 2 * notePadding(scale);
   if (isSmoothFont(font)) {
@@ -428,11 +428,11 @@ export function noteLayout(
   };
 }
 
-/** Size in world px of `text` at `scale`: whole glyph cells for retro, measured box for smooth. */
+/** Size in world px of `text` at `scale`: whole glyph cells for classic, measured box for smooth. */
 export function textSize(
   text: string,
   scale: number,
-  font: TextFont = "retro",
+  font: TextFont = "classic",
 ): { width: number; height: number } {
   if (isSmoothFont(font)) {
     const lines = smoothLayoutLines(text, font, scale);

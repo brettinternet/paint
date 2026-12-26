@@ -247,7 +247,7 @@ export const drawsSmoothText = (shape: Shape) =>
   shape.text.length > 0 &&
   isSmoothFont(shape.font);
 
-/** Whether a retro text shape draws native emojis over the 16-color raster. */
+/** Whether a classic text shape draws native emojis over the 16-color raster. */
 export const drawsEmoji = (shape: Shape) =>
   shape.type === "text" &&
   !isSmoothFont(shape.font) &&

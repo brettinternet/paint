@@ -64,7 +64,7 @@ export function createTextEditor(
   /** Horizontal position (world px) ArrowUp and ArrowDown keep to across short lines. */
   let goal: number | undefined;
 
-  /** Layout and CSS-pixel geometry for the active edit, unified across retro and smooth fonts. */
+  /** Layout and CSS-pixel geometry for the active edit, unified across classic and smooth fonts. */
   const metrics = (e: Readonly<TextEdit>) => {
     const { zoom } = renderer.getCamera();
     const lineH = GLYPH_HEIGHT * e.scale * zoom;
@@ -201,7 +201,7 @@ export function createTextEditor(
     s.fontFamily = m.smooth ? canvasFontStack(m.smooth) : "monospace";
     s.fontSize = `${font * up}px`;
     s.lineHeight = `${m.lineH * up}px`;
-    // For retro, monospace advance is 1ch so letter-spacing makes it exactly one glyph cell.
+    // For classic, monospace advance is 1ch so letter-spacing makes it exactly one glyph cell.
     s.letterSpacing = m.smooth
       ? "normal"
       : `calc(${GLYPH_WIDTH * e.scale * cam.zoom * up}px - 1ch)`;

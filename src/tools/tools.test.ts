@@ -1045,7 +1045,7 @@ describe("text", () => {
     expect(doc.shapes()[0]?.text).toHaveLength(2000);
   });
 
-  test("font option commits smooth fonts, switches live while editing, hit-tests, and clears on Retro", () => {
+  test("font option commits smooth fonts, switches live while editing, hit-tests, and clears on Classic", () => {
     const { doc, host, text, select, view, tap } = textSetup();
     setToolOption("text", "font", "sans");
     tap(text.tool, 10, 20);
@@ -1069,13 +1069,13 @@ describe("text", () => {
     tap(select.tool, 14, 25);
     expect(getState().selection).toEqual([id]);
 
-    // Reopening restores the shape's font in the options; switching back to Retro removes `font`.
+    // Reopening restores the shape's font in the options; switching back to Classic removes `font`.
     setToolOption("text", "font", "mono");
     setState({ tool: "text" });
     tap(text.tool, 14, 25);
     expect(view.editor?.font).toBe("serif");
     expect(getState().options.text?.font).toBe("serif");
-    setToolOption("text", "font", "retro");
+    setToolOption("text", "font", "classic");
     expect(view.editor).not.toHaveProperty("font");
     text.commit();
     expect(committed(doc)).toEqual([

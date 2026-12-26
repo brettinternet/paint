@@ -31,11 +31,15 @@ See [SPEC.md](./SPEC.md) for architecture, data model, rendering, tools, and mil
 
 ## Git & Worktrees
 
-- Agent-created branches MUST be Worktrunk worktrees under `.worktrees/`; do not create branches in the primary checkout.
+- Implement features in a Worktrunk worktree under `.worktrees/`, then merge to `main` when done; do not implement features or create branches directly in the primary checkout.
 - Create one with `mise exec worktrunk -- wt switch --create <branch> --base main --no-cd --format=json`, then work from the returned path. Review/approve `.config/wt.toml` before unattended use.
 - Plain Git worktrees require running `mise exec -- task setup:worktree`.
 - Use `gh` for GitHub operations.
 - Standing instruction from the owner: deliver by local merge to `main`. After the merge, run `task ci` on `main` and, if it passes, `git push origin main`. Never force-push, never push another branch, and do not open a pull request without explicit instruction.
+
+## Naming
+
+- Do not use "retro" in UI copy, identifiers, or docs; prefer "classic" where possible.
 
 ## Scope
 
