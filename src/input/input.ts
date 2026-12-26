@@ -36,12 +36,16 @@ export type View = {
   setCamera(camera: Camera, rest?: boolean, anchor?: readonly [number, number]): void;
 };
 
+export type PanState = "none" | "ready" | "panning";
+
 export type InputHost = {
   view: View;
   /** The tool for a gesture that starts with `button`, read when it starts. */
   tool(button: ToolEvent["button"]): Tool | undefined;
   undo(): void;
   redo(): void;
+  /** Called when Space-pan readiness or an active mouse/pen pan changes. */
+  onPanState?(state: PanState): void;
 };
 
 type Tracked = {
@@ -83,6 +87,7 @@ export class Input {
   private mode: Mode = IDLE;
   private penSeen = false;
   private space = false;
+  private lastPanState: PanState = "none";
   /** The current multi-touch sequence, a candidate for a tap until something moves. */
   private tap: { start: number; fingers: number; moved: boolean } | undefined;
   private restTimer: ReturnType<typeof setTimeout> | undefined;
@@ -94,8 +99,22 @@ export class Input {
     return this.penSeen;
   }
 
+  /** Current pointer-pan state: active mouse/pen pan, Space held ready to pan, or none. */
+  get panState(): PanState {
+    if (this.mode.kind === "pan") return "panning";
+    return this.space ? "ready" : "none";
+  }
+
+  private emitPanState(): void {
+    const next = this.panState;
+    if (next === this.lastPanState) return;
+    this.lastPanState = next;
+    this.host.onPanState?.(next);
+  }
+
   setSpace(held: boolean): void {
     this.space = held;
+    this.emitPanState();
   }
 
   down(p: RawPointer): void {
@@ -120,6 +139,7 @@ export class Input {
       t.ignored = true;
     } else if ((p.type === "mouse" && p.button === 1) || this.space) {
       this.mode = { kind: "pan", id: p.id, x: p.x, y: p.y };
+      this.emitPanState();
     } else {
       const button = buttonOf(p);
       if (button) this.startTool(p, button);
@@ -246,6 +266,7 @@ export class Input {
     } else if (mode.kind === "pan" && mode.id === p.id) {
       this.rest(p.x, p.y);
       this.mode = IDLE;
+      this.emitPanState();
     } else if (mode.kind === "nav" && t.type === "touch") {
       if (this.liveTouches().length) {
         this.mode = this.navStart();

@@ -202,7 +202,7 @@ Phone portrait:
 └────────────────────────┘
 ```
 
-- **Chrome:** `#c0c0c0` face, 2px outset and inset bevels, navy title bar, a bundled pixel font with a permissive license.
+- **Chrome:** `#c0c0c0` face, 2px outset and inset bevels, navy title bar, classic Windows sans-serif UI font (`Tahoma` / `MS Sans Serif` / `Segoe UI` / `Arial`).
 - **Phone budget:** total chrome is at most 220 CSS px tall in portrait. The tool strip is one row with every tool visible at 360 px width. The status bar is hidden; connection state moves to the title bar.
 - **Targets on coarse pointers:** tools and commands at least 32×44 CSS px, palette cells at least 36×28. Safe-area insets are padded. The app root is `100dvh` with `overscroll-behavior: none`.
 - **Tool registry:** each tool supplies its id, label, 16×16 icon, shortcut, and options panel. The toolbox renders from the registry.
@@ -228,8 +228,8 @@ Modern whiteboard features, each shaped so Paint could have shipped it. There is
 
 - **Sticky notes** are Paint's opaque text. A `text` shape with a card color (`fill`) and a wrap width (`w`) draws a filled card with a hard shadow and word-wrapped text. Wrapping is a pure function of text, width, and scale in the rasterizer, so every peer breaks lines identically. Height is derived, never stored. A build without notes shows the same shape as plain text.
 - **Arrowheads** are an option on the line tool (`arrow`), drawn as filled triangles sized from the line width.
-- **Emoji** come from a generated table of 16-color pixel cells, one per emoji, built once from a permissively licensed set and loaded as a lazy chunk. Text layout segments by grapheme cluster, so the OS emoji keyboard is the picker. Unknown sequences fall back to their base emoji, then to the box.
-- **Stamp tool** (the eleventh tool; the phone strip still fits one row at 360 px). Stick commits a one-emoji `text` shape, so there is no stamp shape type. React sends the emoji on the `live` action; it floats up and fades on every client and is never stored.
+- **Emoji** render natively with the system color emoji font inside fixed 12×12 world-pixel cells so layout, wrapping, carets, and bounds stay identical across peers while emoji stay crisp at every zoom. Text layout segments by grapheme cluster, so the OS emoji keyboard is the picker.
+- **Stamp tool** (the eleventh tool; the phone strip still fits one row at 360 px) has separate Emoji (native) and Retro (animated pixel sticker) pickers. Stick commits a one-emoji `text` shape, so there is no stamp shape type. React sends the emoji on the `live` action; it floats up and fades on every client and is never stored.
 - **Animated stickers** are the answer to GIFs: a dozen bundled pixel loops, stored as a `sticker` shape holding only an id. Visible stickers animate on the draft layer on one shared 6 fps clock, so committed tiles are never re-rasterized for animation; the cost is that stickers always draw above other shapes. Reduced-motion and export use the first frame.
 - **Laser pointer** (a pencil option) and **cursor chat** (`/`) are ephemeral: drawn on the overlay in the sender's presence color, sent on `live`, rendered as text only, gone seconds later.
 - **Real GIFs and linked media are out.** Image data would dominate the document and the relay's room cap, and hotlinking leaks every viewer's IP address to a third party.

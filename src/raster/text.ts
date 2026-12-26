@@ -1,6 +1,7 @@
 // Bitmap text: the bundled font's glyphs blitted as whole pixels, `scale` × `scale` per font pixel.
 // Layout steps by grapheme cluster: an emoji is one cell two glyphs wide, anything else one glyph.
-import { drawEmoji, EMOJI_SIZE, hasEmoji } from "./emoji";
+// Emoji pixels are drawn natively on the 2D canvas rather than quantized into the 16-color raster.
+import { EMOJI_SIZE, hasEmoji } from "./emoji";
 import { GLYPH_HEIGHT, GLYPH_WIDTH, GLYPHS } from "./glyphs";
 import { fillRect, type Raster } from "./raster";
 
@@ -230,9 +231,17 @@ function drawGlyph(
   }
 }
 
+/** One emoji grapheme cluster's world-pixel cell inside a text or sticky-note shape. */
+export type EmojiPlacement = {
+  cluster: string;
+  x: number;
+  y: number;
+  size: number;
+};
+
 /**
- * Draws `text` with its top-left at (x, y), lines `GLYPH_HEIGHT × scale` apart. Emoji keep their
- * own colors; one the table lacks, or drawn before the table loads, is a box centered in its cell.
+ * Draws `text` with its top-left at (x, y), lines `GLYPH_HEIGHT × scale` apart. Emoji cells are
+ * left untouched in the 16-color raster so native emojis can render cleanly above them.
  */
 export function text(
   r: Raster,
@@ -266,6 +275,46 @@ export function note(
   drawLines(r, x + pad, y + pad, card.lines, scale, color);
 }
 
+/** World-pixel placements of every emoji cluster in plain text at `(x, y)` and `scale`. */
+export function textEmojis(x: number, y: number, value: string, scale: number): EmojiPlacement[] {
+  return lineEmojis(x, y, textLines(value), scale);
+}
+
+/** World-pixel placements of every emoji cluster in a sticky note at `(x, y)`. */
+export function noteEmojis(
+  x: number,
+  y: number,
+  value: string,
+  scale: number,
+  width: number,
+): EmojiPlacement[] {
+  const card = noteLayout(value, width, scale);
+  const pad = notePadding(scale);
+  return lineEmojis(x + pad, y + pad, card.lines, scale);
+}
+
+function lineEmojis(
+  x: number,
+  y: number,
+  lines: readonly (readonly string[])[],
+  scale: number,
+): EmojiPlacement[] {
+  const out: EmojiPlacement[] = [];
+  const cellW = GLYPH_WIDTH * scale;
+  const cellH = GLYPH_HEIGHT * scale;
+  const size = EMOJI_SIZE * scale;
+  lines.forEach((line, row) => {
+    const top = y + row * cellH;
+    let column = 0;
+    for (const cluster of line) {
+      const columns = clusterColumns(cluster);
+      if (columns > 1) out.push({ cluster, x: x + column * cellW, y: top, size });
+      column += columns;
+    }
+  });
+  return out;
+}
+
 function drawLines(
   r: Raster,
   x: number,
@@ -284,12 +333,9 @@ function drawLines(
       const columns = clusterColumns(cluster);
       const left = x + column * cellW;
       column += columns;
-      if (left >= r.x + r.width || left + columns * cellW <= r.x) continue;
-      if (columns === 1) {
-        drawGlyph(r, left, top, glyphs.get(cluster.codePointAt(0) ?? -1) ?? BOX, scale, color);
-      } else if (!drawEmoji(r, left, top, cluster, scale)) {
-        drawGlyph(r, left + ((columns - 1) * cellW) / 2, top, BOX, scale, color);
-      }
+      if (columns !== 1) continue;
+      if (left >= r.x + r.width || left + cellW <= r.x) continue;
+      drawGlyph(r, left, top, glyphs.get(cluster.codePointAt(0) ?? -1) ?? BOX, scale, color);
     }
   });
 }

@@ -1,4 +1,5 @@
 import { registerCommand, runCommand } from "../commands/registry";
+import { createDialog } from "./dialog";
 import { showMessage } from "./status";
 
 const COPIED_MS = 2000;
@@ -21,18 +22,7 @@ function button(label: string, className: string): HTMLButtonElement {
 }
 
 function buildDialog(): HTMLDialogElement {
-  const node = document.createElement("dialog");
-  node.className = "dialog";
-  node.ariaLabel = "Share";
-
-  const caption = document.createElement("span");
-  caption.textContent = "Share";
-  const close = button("✕", "dialog-close");
-  close.ariaLabel = "Close";
-  close.addEventListener("click", () => node.close());
-  const title = document.createElement("div");
-  title.className = "dialog-title";
-  title.append(caption, close);
+  const { dialog: node, body } = createDialog("Share");
 
   qr = document.createElement("canvas");
   qr.className = "qr";
@@ -40,6 +30,8 @@ function buildDialog(): HTMLDialogElement {
   qr.ariaLabel = "QR code of the link";
 
   field = document.createElement("input");
+  field.id = "paint-share-link";
+  field.name = "room-link";
   field.className = "field";
   field.readOnly = true;
   field.ariaLabel = "Room link";
@@ -54,20 +46,7 @@ function buildDialog(): HTMLDialogElement {
   note.className = "dialog-note";
   note.role = "status";
 
-  const body = document.createElement("div");
-  body.className = "dialog-body";
   body.append(qr, row, note);
-  node.append(title, body);
-
-  // Keys stay in the dialog rather than reaching the canvas shortcuts behind it.
-  node.addEventListener("keydown", (event) => event.stopPropagation());
-  // A click on the backdrop lands on the dialog element itself.
-  node.addEventListener("click", (event) => {
-    if (event.target === node) node.close();
-  });
-  // Back and forward can change rooms under it; its link would be stale.
-  addEventListener("hashchange", () => node.close());
-  document.body.append(node);
   return node;
 }
 

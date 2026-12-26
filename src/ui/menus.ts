@@ -97,7 +97,17 @@ export function createMenus(): HTMLElement {
     openIndex = index;
     title.ariaExpanded = "true";
     popup.setAttribute("aria-labelledby", title.id);
-    popup.replaceChildren(...menuCommands(MENUS[index] ?? "File").map(item));
+    const nodes: Node[] = [];
+    menuCommands(MENUS[index] ?? "File").forEach((command, i) => {
+      if (i > 0 && command.separator) {
+        const sep = document.createElement("hr");
+        sep.className = "menu-separator";
+        sep.role = "separator";
+        nodes.push(sep);
+      }
+      nodes.push(item(command));
+    });
+    popup.replaceChildren(...nodes);
     popup.hidden = false;
     // Below the title, slid left as needed so it never extends past the viewport.
     const rect = title.getBoundingClientRect();

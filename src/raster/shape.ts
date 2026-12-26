@@ -1,5 +1,5 @@
 import type { Shape } from "../doc";
-import { hasEmoji, loadEmoji } from "./emoji";
+import { hasEmoji } from "./emoji";
 import { drawFill } from "./fill";
 import {
   blit,
@@ -14,7 +14,17 @@ import {
   triangle,
 } from "./raster";
 import { getSticker, stickerScale } from "./stickers";
-import { clampScale, NOTE_SHADOW, note, noteLayout, text, textSize } from "./text";
+import {
+  clampScale,
+  type EmojiPlacement,
+  NOTE_SHADOW,
+  note,
+  noteEmojis,
+  noteLayout,
+  text,
+  textEmojis,
+  textSize,
+} from "./text";
 
 /** World-pixel bounds [x0, x1) × [y0, y1). */
 export type Bounds = { x0: number; y0: number; x1: number; y1: number };
@@ -213,13 +223,19 @@ export function shapeBounds(shape: Shape): Bounds | undefined {
   }
 }
 
-/** Whether the shape draws an emoji, whose pixels arrive with the lazily loaded table. */
+/** Whether the shape draws native emojis over the 16-color raster. */
 export const drawsEmoji = (shape: Shape) =>
   shape.type === "text" && typeof shape.text === "string" && hasEmoji(shape.text);
 
-/** Loads the emoji table when any of `shapes` needs it, so drawing them shows every emoji. */
-export async function loadEmojiFor(shapes: readonly Shape[]): Promise<void> {
-  if (shapes.some(drawsEmoji)) await loadEmoji();
+/** World-pixel placements of every native emoji inside `shape`, or empty if none. */
+export function shapeEmojis(shape: Shape): EmojiPlacement[] {
+  if (!drawsEmoji(shape) || color(shape.stroke) === undefined) return [];
+  const value = shape.text as string;
+  const scale = clampScale(shape.scale);
+  const n = noteOf(shape);
+  return n
+    ? noteEmojis(shape.x, shape.y, value, scale, n.w)
+    : textEmojis(shape.x, shape.y, value, scale);
 }
 
 /** Union of the shapes' pixels; shapes without drawn bounds count as their anchor pixel. */

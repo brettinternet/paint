@@ -1,5 +1,4 @@
 import { stamp, type Tip } from "../raster/raster";
-import { BRUSH_SIZES } from "../raster/shape";
 import { pixelIcon } from "../ui/icon";
 import { colors, type DrawHost, freehandTool, option, rasterIcon } from "./draw";
 import type { Tool, ToolOption } from "./registry";
@@ -31,7 +30,7 @@ export const brushSize: ToolOption = {
   choices: ["Small", "Medium", "Large"].map((label, i) => ({
     value: i + 1,
     label,
-    icon: rasterIcon((r) => stamp(r, 7, 7, BRUSH_SIZES.square[i] as number, 0, "round")),
+    icon: rasterIcon((r) => stamp(r, 7, 7, 3 + 3 * i, 0, "round")),
   })),
 };
 

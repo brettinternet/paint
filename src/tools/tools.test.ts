@@ -1112,6 +1112,9 @@ describe("stamp", () => {
     expect(committed(doc)).toEqual([
       { type: "text", x: 82, y: 32, text: "🔥", scale: 3, stroke: 0 },
     ]);
+    // Native emoji stamps still hit-test inside their cell for Select and Eraser.
+    const [stamped] = doc.shapes() as [Shape];
+    expect(hitTest([stamped], 100, 50, 0)).toBe(stamped);
     expect(host.drafts).toEqual([]);
     expect(reactions).toEqual([]);
     doc.undo();

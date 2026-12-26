@@ -33,6 +33,8 @@ export function createTextEditor(
   session: Session,
 ): { show(edit: Readonly<TextEdit> | undefined): void } {
   const area = document.createElement("textarea");
+  area.id = "paint-text";
+  area.name = "text";
   area.className = "text-editor";
   area.ariaLabel = "Text";
   area.spellcheck = false;

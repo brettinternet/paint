@@ -11,6 +11,7 @@ import { registerTools } from "./tools";
 import { getActiveTool, getTools } from "./tools/registry";
 import { bindChat } from "./ui/chat";
 import { bindConnection } from "./ui/connection";
+import { bindCursors } from "./ui/cursors";
 import { bindPresence } from "./ui/people";
 import { registerShareCommands } from "./ui/share";
 import { mountShell } from "./ui/shell";
@@ -53,6 +54,9 @@ const canvas = document.createElement("canvas");
 const viewport = document.querySelector<HTMLElement>('[data-slot="canvas"]');
 viewport?.append(canvas);
 const renderer = new Renderer(canvas);
+const cursors = bindCursors(canvas);
+// Share commands register first so the Room menu starts with Share / Copy link / Show QR code.
+registerShareCommands();
 const presence = bindPresence(canvas, renderer);
 const editor = createTextEditor(canvas, renderer, tools.text);
 bindChat(canvas, presence);
@@ -66,7 +70,6 @@ onRoomOpen((room) => {
 });
 startPersistence(renderer);
 registerCoreCommands(renderer);
-registerShareCommands();
 tools.select.registerCommands();
 registerExportCommands(renderer);
 if (viewport) bindArchiveDrop(viewport, renderer);
@@ -77,6 +80,7 @@ const input = new Input({
   tool: getActiveTool,
   undo: () => runCommand("edit.undo"),
   redo: () => runCommand("edit.redo"),
+  onPanState: cursors.setPanState,
 });
 bindInput(canvas, input);
 

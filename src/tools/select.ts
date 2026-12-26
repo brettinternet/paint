@@ -479,6 +479,7 @@ export function selectTool(
         label: "Cut",
         hint: "Moves the selection to the clipboard.",
         menu: "Edit",
+        separator: true,
         shortcut: "Ctrl+X",
         enabled: selected,
         run: () => {
@@ -537,6 +538,7 @@ export function selectTool(
         label: "Select all",
         hint: "Selects the whole picture.",
         menu: "Edit",
+        separator: true,
         shortcut: "Ctrl+A",
         enabled: () => !gesture && host.doc.shapes().length > 0,
         run: () => setState({ tool: tool.id, selection: host.doc.shapes().map((s) => s.id) }),
@@ -546,6 +548,7 @@ export function selectTool(
         label: "Bring to front",
         hint: "Stacks the selection above everything else.",
         menu: "Edit",
+        separator: true,
         enabled: selected,
         run: () => restack(true),
       });
