@@ -601,6 +601,10 @@ describe("select", () => {
     expect(position()).toEqual([10, 16]);
     doc.undo();
     expect(position()).toEqual([8, 8]);
+    // The touch toggle makes the plain nudge a large one.
+    setToolOption("select", "nudgeStep", 8);
+    runCommand("edit.nudge-up");
+    expect(position()).toEqual([8, 0]);
   });
 
   test("bring to front and send to back restack the selection; concurrent reorders converge", () => {

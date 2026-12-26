@@ -267,6 +267,11 @@ button[aria-disabled="true"] .icon {
   justify-content: center;
 }
 
+/* One column in the sidebar well; a grid in the phone popup. */
+.actions {
+  display: contents;
+}
+
 .choice {
   min-width: var(--tool-w);
   min-height: 20px;
@@ -510,6 +515,12 @@ button[aria-disabled="true"] .icon {
   .option {
     flex-wrap: nowrap;
     justify-content: start;
+  }
+
+  .actions {
+    display: grid;
+    grid-template-columns: repeat(4, var(--tool-w));
+    gap: 4px;
   }
 
   .palette {

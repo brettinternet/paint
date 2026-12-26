@@ -1,11 +1,11 @@
 import { commandsChanged, registerCommand } from "../commands/registry";
 import type { PaintDoc, Shape } from "../doc";
 import { type Bounds, shapeBounds, unionBounds } from "../raster/shape";
-import { pixelIcon } from "../ui/icon";
+import { mirror, pixelIcon } from "../ui/icon";
 import { getState, setState, subscribe } from "../ui/store";
-import type { DrawHost } from "./draw";
+import { type DrawHost, option } from "./draw";
 import { HIT_TOLERANCE, hitTest, intersects } from "./hit";
-import type { Point, Tool, ToolEvent } from "./registry";
+import type { Point, Tool, ToolEvent, ToolOption } from "./registry";
 
 /** What the select tool needs beyond drawing: the zoom, the hit index, and the overlay. */
 export type SelectHost = DrawHost & {
@@ -140,8 +140,40 @@ const backIcon = pixelIcon([
   blank,
 ]);
 
-/** Pixels a duplicate, a repeated paste, or a Shift+arrow nudge moves. */
+const nudgeRight = [
+  blank,
+  blank,
+  "........k.......",
+  "........kk......",
+  "........kkk.....",
+  "........kkkk....",
+  "..kkkkkkkkkkk...",
+  "..kkkkkkkkkkkk..",
+  "..kkkkkkkkkkkk..",
+  "..kkkkkkkkkkk...",
+  "........kkkk....",
+  "........kkk.....",
+  "........kk......",
+  "........k.......",
+  blank,
+  blank,
+];
+const nudgeDown = nudgeRight.map((_, y) => nudgeRight.map((row) => row[y]).join(""));
+
+/** Pixels a duplicate, a repeated paste, or a large nudge moves. */
 const STEP = 8;
+
+/** The touch stand-in for Shift on the nudge buttons. */
+const nudgeStep: ToolOption = {
+  key: "nudgeStep",
+  label: "Nudge step",
+  default: 1,
+  toggle: true,
+  choices: [
+    { value: 1, label: "1px" },
+    { value: STEP, label: `${STEP}px` },
+  ],
+};
 /** Nudges closer together than this are one undo step. */
 const NUDGE_BURST_MS = 500;
 
@@ -241,7 +273,7 @@ export function selectTool(host: SelectHost): {
     id: "select",
     label: "Select",
     shortcut: "V",
-    options: [],
+    options: [nudgeStep],
     actions: [
       { command: "edit.cut", icon: cutIcon },
       { command: "edit.copy", icon: copyIcon },
@@ -250,6 +282,10 @@ export function selectTool(host: SelectHost): {
       { command: "edit.bring-to-front", icon: frontIcon },
       { command: "edit.send-to-back", icon: backIcon },
       { command: "edit.delete", icon: deleteIcon },
+      { command: "edit.nudge-left", icon: pixelIcon(mirror(nudgeRight)) },
+      { command: "edit.nudge-up", icon: pixelIcon([...nudgeDown].reverse()) },
+      { command: "edit.nudge-down", icon: pixelIcon(nudgeDown) },
+      { command: "edit.nudge-right", icon: pixelIcon(nudgeRight) },
     ],
     icon: pixelIcon([
       blank,
@@ -510,17 +546,25 @@ export function selectTool(host: SelectHost): {
         ["up", "ArrowUp", 0, -1],
         ["down", "ArrowDown", 0, 1],
       ] as const) {
-        for (const far of [false, true]) {
-          const step = far ? STEP : 1;
-          registerCommand({
-            id: `edit.nudge-${name}${far ? "-far" : ""}`,
-            label: `Nudge ${name} ${step}px`,
-            hint: `Moves the selection ${step}px ${name}.`,
-            shortcut: far ? `Shift+${key}` : key,
-            enabled: selected,
-            run: () => nudge(dx * step, dy * step),
-          });
-        }
+        registerCommand({
+          id: `edit.nudge-${name}`,
+          label: `Nudge ${name}`,
+          hint: `Moves the selection 1px ${name}, or ${STEP}px with the ${STEP}px toggle.`,
+          shortcut: key,
+          enabled: selected,
+          run: () => {
+            const step = option(tool.id, nudgeStep) === STEP ? STEP : 1;
+            nudge(dx * step, dy * step);
+          },
+        });
+        registerCommand({
+          id: `edit.nudge-${name}-far`,
+          label: `Nudge ${name} ${STEP}px`,
+          hint: `Moves the selection ${STEP}px ${name}.`,
+          shortcut: `Shift+${key}`,
+          enabled: selected,
+          run: () => nudge(dx * STEP, dy * STEP),
+        });
       }
       registerCommand({
         id: "edit.deselect",
