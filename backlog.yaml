@@ -45,6 +45,9 @@ milestones:
   - key: m-7
     name: M7 - Whiteboard extras
     description: Sticky notes, arrowheads, emoji in text, a stamp tool with reactions, animated stickers, laser pointer and cursor chat, and the final human real-device pass.
+  - key: m-8
+    name: M8 - Agents
+    description: Agents as delegates in a user's tab and as independent actors. A shared inspect, edit, and render core, the in-browser window.paint and WebMCP surface, a headless CLI and MCP server over the encrypted relay, and relay presence for agents.
 labels:
   - scaffold
   - render
