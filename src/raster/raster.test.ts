@@ -6,7 +6,15 @@ import { decodeSpans, floodFill } from "./fill";
 import { createRaster, EMPTY, ellipse, line, type Raster, rect, spray, type Tip } from "./raster";
 import { drawShape, shapeBounds, shapeEmojis } from "./shape";
 import { STICKERS } from "./stickers";
-import { caretOf, indexAt, layoutLines, wrapLines } from "./text";
+import {
+  caretOf,
+  indexAt,
+  layoutLines,
+  smoothCaretOf,
+  smoothIndexAt,
+  smoothLayoutLines,
+  wrapLines,
+} from "./text";
 
 /** One line per row: `.` for empty, otherwise the palette index in hex. */
 const ascii = (r: Raster) =>
@@ -581,6 +589,42 @@ describe("text", () => {
     }
     expect(STICKERS).toHaveLength(16);
     expect(new Set(STICKERS.map((s) => s.id)).size).toBe(STICKERS.length);
+  });
+
+  test("smooth fonts wrap proportionally, place carets accurately, and leave the 16-color raster clean", () => {
+    // Proportional measurement: narrow 'i' = 3px, wide 'W' = 10px, space = 4px, others = 6px.
+    const proportional = (s: string) => {
+      let w = 0;
+      for (const ch of s) w += ch === "i" ? 3 : ch === "W" ? 10 : ch === " " ? 4 : 6;
+      return w;
+    };
+    const lines = smoothLayoutLines("iiii WWWW iii", "sans", 1, 30, proportional);
+    expect(lines.map((l) => l.text)).toEqual(["iiii", "WWW", "W iii"]);
+    expect(smoothCaretOf(lines, 4, "sans", 1, proportional)).toEqual({ line: 0, x: 12 });
+    expect(smoothCaretOf(lines, 5, "sans", 1, proportional)).toEqual({ line: 1, x: 0 });
+    expect(smoothCaretOf(lines, 8, "sans", 1, proportional)).toEqual({ line: 2, x: 0 });
+    expect(smoothCaretOf(lines, 11, "sans", 1, proportional)).toEqual({ line: 2, x: 17 });
+    // Midpoint between W (0..10) and space (10..14) is 12; x=11 lands before space (index 9).
+    expect(smoothIndexAt(lines, 2, 11, "sans", 1, proportional)).toBe(9);
+    expect(smoothIndexAt(lines, 2, 13, "sans", 1, proportional)).toBe(10);
+
+    // Plain smooth text renders natively above tiles, leaving the indexed raster empty; a smooth
+    // sticky note still draws its card and shadow into the indexed raster without bitmap glyphs.
+    const plain: Shape = { ...shape("Hi", 1), font: "sans" };
+    const plainBounds = shapeBounds(plain);
+    if (!plainBounds) throw new Error("no bounds");
+    const plainRaster = createRaster(0, 0, plainBounds.x1, plainBounds.y1);
+    drawShape(plainRaster, plain);
+    expect(plainRaster.data.every((v) => v === EMPTY)).toBe(true);
+
+    const card: Shape = { ...shape("Hi", 1), font: "serif", fill: 11, w: 40 };
+    const cardBounds = shapeBounds(card);
+    if (!cardBounds) throw new Error("no bounds");
+    const cardRaster = createRaster(0, 0, cardBounds.x1, cardBounds.y1);
+    drawShape(cardRaster, card);
+    // Card interior has only the yellow card fill (11) and Gray shadow (1), no stroke (1) glyphs inside.
+    expect(cardRaster.data[5 * cardRaster.width + 5]).toBe(11);
+    expect(cardRaster.data[(cardBounds.y1 - 1) * cardRaster.width + (cardBounds.x1 - 1)]).toBe(1);
   });
 });
 

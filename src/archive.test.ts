@@ -62,6 +62,15 @@ function allShapeKinds(): NewShape[] {
     { type: "text", x: -5, y: 40, text: 'Hello <world> & ]]> "paint" \'98', stroke: 0, scale: 2 },
     {
       type: "text",
+      x: -5,
+      y: 80,
+      text: "Clean sans label",
+      stroke: 6,
+      scale: 2,
+      font: "sans",
+    },
+    {
+      type: "text",
       x: 60,
       y: 40,
       text: "Sticky note with ]]> CDATA break\nand second line",
@@ -69,6 +78,7 @@ function allShapeKinds(): NewShape[] {
       fill: 11,
       w: 80,
       scale: 1,
+      font: "serif",
     },
     sampleFill(),
     { type: "sticker", x: 90, y: -10, sticker: "heart", scale: 2 },
@@ -132,8 +142,10 @@ test("emitted .paint.svg has standalone SVG structure and scales past PNG's 16M 
   expect(svg).toContain("<path ");
   // CDATA terminator inside text was split safely so metadata stays well-formed.
   expect(svg).toContain("]]]]><![CDATA[>");
-  // XML special characters inside visible text elements are escaped.
+  // XML special characters inside visible text elements are escaped, and smooth fonts emit stacks.
   expect(svg).toContain("Hello &lt;world&gt; &amp; ]]&gt; &quot;paint&quot; &apos;98");
+  expect(svg).toContain("Georgia, &quot;Times New Roman&quot;");
+  expect(svg).toContain("system-ui, -apple-system");
 
   // Large-extent board: two shapes 10,000 px apart -> 100M px area, exceeding PNG's 16M cap.
   const huge = new PaintDoc();
@@ -197,6 +209,13 @@ test("parseArchive rejects non-Paint SVGs, malformed inputs, bad schemas, and ou
       JSON.stringify({
         v: 1,
         shapes: [{ type: "text", x: 0, y: 0, text: "a".repeat(MAX_TEXT + 1), stroke: 0 }],
+      }),
+    ],
+    [
+      "text with unknown font",
+      JSON.stringify({
+        v: 1,
+        shapes: [{ type: "text", x: 0, y: 0, text: "hi", stroke: 0, font: "papyrus" }],
       }),
     ],
     [

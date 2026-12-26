@@ -7,7 +7,9 @@ import { createRaster, type Raster } from "../raster/raster";
 import {
   type Bounds,
   drawShape,
-  drawsEmoji,
+  drawShapeSmoothText,
+  drawsNative,
+  drawsSmoothText,
   shapeBounds,
   shapeEmojis,
   unionBounds,
@@ -52,7 +54,7 @@ function blitIndexed(
   ctx.drawImage(src, dx, dy, r.width * scale, r.height * scale);
 }
 
-/** Full-color RGBA PNG used when shapes include native emojis, preserving exact z-order. */
+/** Full-color RGBA PNG used when shapes include smooth fonts or native emojis, preserving z-order. */
 function renderRgbaPng(shapes: readonly Shape[], bounds: Bounds, scale: number): Promise<Blob> {
   const canvas = document.createElement("canvas");
   canvas.width = (bounds.x1 - bounds.x0) * scale;
@@ -61,35 +63,42 @@ function renderRgbaPng(shapes: readonly Shape[], bounds: Bounds, scale: number):
   if (!ctx) return Promise.reject(new Error("2D canvas unavailable"));
   blitIndexed(ctx, rasterizeShapes(shapes, bounds), 0, 0, scale, rgbaTable(0xffffffff));
   const transparent = rgbaTable(0);
+  const dx = (wx: number) => (wx - bounds.x0) * scale;
+  const dy = (wy: number) => (wy - bounds.y0) * scale;
+  const clip = (a: Bounds, b: Bounds): Bounds | undefined => {
+    const x0 = Math.max(a.x0, b.x0);
+    const y0 = Math.max(a.y0, b.y0);
+    const x1 = Math.min(a.x1, b.x1);
+    const y1 = Math.min(a.y1, b.y1);
+    return x0 < x1 && y0 < y1 ? { x0, y0, x1, y1 } : undefined;
+  };
+  const blitAbove = (i: number, box: Bounds) => {
+    const above = shapes.slice(i + 1).filter((s) => {
+      const b = shapeBounds(s);
+      return b !== undefined && clip(b, box) !== undefined;
+    });
+    if (!above.length) return;
+    const ab = unionBounds(above);
+    const region = ab && clip(box, ab);
+    if (!region) return;
+    const patch = createRaster(region.x0, region.y0, region.x1 - region.x0, region.y1 - region.y0);
+    for (const s of above) drawShape(patch, s);
+    blitIndexed(ctx, patch, dx(region.x0), dy(region.y0), scale, transparent);
+  };
   for (let i = 0; i < shapes.length; i++) {
     const shape = shapes[i] as Shape;
-    if (!drawsEmoji(shape)) continue;
+    if (!drawsNative(shape)) continue;
+    if (drawsSmoothText(shape)) {
+      const box = shapeBounds(shape);
+      const visible = box && clip(bounds, box);
+      if (!visible) continue;
+      drawShapeSmoothText(ctx, shape, dx, dy, scale);
+      blitAbove(i, visible);
+      continue;
+    }
     for (const e of shapeEmojis(shape)) {
-      drawNativeEmoji(
-        ctx,
-        e.cluster,
-        (e.x - bounds.x0) * scale,
-        (e.y - bounds.y0) * scale,
-        e.size * scale,
-        e.size * scale,
-      );
-      const box: Bounds = { x0: e.x, y0: e.y, x1: e.x + e.size, y1: e.y + e.size };
-      const above = shapes.slice(i + 1).filter((s) => {
-        const b = shapeBounds(s);
-        return b !== undefined && b.x0 < box.x1 && box.x0 < b.x1 && b.y0 < box.y1 && box.y0 < b.y1;
-      });
-      if (above.length) {
-        const patch = createRaster(box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0);
-        for (const s of above) drawShape(patch, s);
-        blitIndexed(
-          ctx,
-          patch,
-          (box.x0 - bounds.x0) * scale,
-          (box.y0 - bounds.y0) * scale,
-          scale,
-          transparent,
-        );
-      }
+      drawNativeEmoji(ctx, e.cluster, dx(e.x), dy(e.y), e.size * scale, e.size * scale);
+      blitAbove(i, { x0: e.x, y0: e.y, x1: e.x + e.size, y1: e.y + e.size });
     }
   }
   return new Promise((resolve, reject) => {
@@ -113,7 +122,7 @@ function renderPng(): Promise<Blob> | undefined {
     showMessage(TOO_LARGE);
     return undefined;
   }
-  if (shapes.some(drawsEmoji)) return renderRgbaPng(shapes, bounds, scale);
+  if (shapes.some(drawsNative)) return renderRgbaPng(shapes, bounds, scale);
   return encodePng(rasterizeShapes(shapes, bounds), scale).then(
     (png) => new Blob([png], { type: "image/png" }),
   );

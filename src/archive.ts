@@ -13,7 +13,18 @@ import { exportBounds } from "./raster/png";
 import { EMPTY, forEachSprayDot, tipOffset } from "./raster/raster";
 import { arrowHeads, noteOf, SPRAY_SIZES, shapeTip, unionBounds } from "./raster/shape";
 import { getSticker, stickerScale } from "./raster/stickers";
-import { clampScale, MAX_TEXT, NOTE_SHADOW, noteLayout, notePadding } from "./raster/text";
+import {
+  clampFont,
+  clampScale,
+  FONT_STACKS,
+  isSmoothFont,
+  MAX_TEXT,
+  NOTE_SHADOW,
+  noteLayout,
+  notePadding,
+  SMOOTH_BASELINE,
+  SMOOTH_FONT_SIZE,
+} from "./raster/text";
 
 // Self-contained vector document archiving (.paint.svg and .paint.json). An exported .paint.svg is
 // a standalone vector SVG for viewing and editing outside Paint, with the lossless scene graph
@@ -242,11 +253,15 @@ function shapeToSvg(shape: Shape): string {
       const c = hexOf(shape.stroke);
       if (!c || typeof shape.text !== "string") return "";
       const k = clampScale(shape.scale);
+      const font = clampFont(shape.font);
+      const smooth = isSmoothFont(font);
       const cellH = GLYPH_HEIGHT * k;
-      const baseline = Math.round(cellH * 0.8);
+      const fontFamily = smooth ? escapeXml(FONT_STACKS[font]) : "monospace";
+      const fontSize = smooth ? SMOOTH_FONT_SIZE * k : cellH;
+      const baseline = smooth ? Math.round(SMOOTH_BASELINE * k * 10) / 10 : Math.round(cellH * 0.8);
       const n = noteOf(shape);
       if (n) {
-        const card = noteLayout(shape.text, n.w, k);
+        const card = noteLayout(shape.text, n.w, k, font);
         const pad = notePadding(k);
         const fillHex = hexOf(n.fill) ?? "#ffffff";
         const shadow = `<rect x="${shape.x + NOTE_SHADOW}" y="${shape.y + NOTE_SHADOW}" width="${card.width}" height="${card.height}" fill="#808080"/>`;
@@ -257,7 +272,7 @@ function shapeToSvg(shape: Shape): string {
               `<tspan x="${shape.x + pad}" y="${shape.y + pad + row * cellH + baseline}">${escapeXml(clusters.join(""))}</tspan>`,
           )
           .join("");
-        const label = `<text font-family="monospace" font-size="${cellH}" fill="${c}" xml:space="preserve">${tspans}</text>`;
+        const label = `<text font-family="${fontFamily}" font-size="${fontSize}" fill="${c}" xml:space="preserve">${tspans}</text>`;
         return `<g>${shadow}${body}${label}</g>`;
       }
       const lines = shape.text.slice(0, MAX_TEXT).split("\n");
@@ -267,7 +282,7 @@ function shapeToSvg(shape: Shape): string {
             `<tspan x="${shape.x}" y="${shape.y + row * cellH + baseline}">${escapeXml(line)}</tspan>`,
         )
         .join("");
-      return `<text font-family="monospace" font-size="${cellH}" fill="${c}" xml:space="preserve">${tspans}</text>`;
+      return `<text font-family="${fontFamily}" font-size="${fontSize}" fill="${c}" xml:space="preserve">${tspans}</text>`;
     }
     case "sticker": {
       const s = getSticker(shape.sticker);

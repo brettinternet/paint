@@ -1,6 +1,13 @@
-import type { Shape } from "../doc";
+import type { Shape, TextFont } from "../doc";
 import { noteOf, shapeBounds } from "../raster/shape";
-import { clampScale, MAX_SCALE, MAX_TEXT, MIN_SCALE } from "../raster/text";
+import {
+  clampFont,
+  clampScale,
+  isSmoothFont,
+  MAX_SCALE,
+  MAX_TEXT,
+  MIN_SCALE,
+} from "../raster/text";
 import { pixelIcon } from "../ui/icon";
 import { getState, setState, setToolOption, subscribe } from "../ui/store";
 import { colors, draft, option } from "./draw";
@@ -16,6 +23,8 @@ export type TextEdit = {
   text: string;
   scale: number;
   stroke: number;
+  /** Smooth system font; omitted means the bundled retro bitmap font. */
+  font?: TextFont;
   /** A sticky note's card color and wrap width; plain text has neither. */
   fill?: number;
   w?: number;
@@ -27,6 +36,18 @@ export type TextHost = Pick<SelectHost, "doc" | "zoom" | "query" | "setHidden" |
 };
 
 const blank = ".".repeat(16);
+
+export const textFont: ToolOption = {
+  key: "font",
+  label: "Font",
+  default: "retro",
+  choices: [
+    { value: "retro", label: "Retro" },
+    { value: "sans", label: "Sans" },
+    { value: "serif", label: "Serif" },
+    { value: "mono", label: "Mono" },
+  ],
+};
 
 export const textScale: ToolOption = {
   key: "scale",
@@ -74,6 +95,12 @@ export const textWidth: ToolOption = {
   ],
 };
 
+/** The font the options give: omitted for the default Retro bitmap font. */
+function fontOption(): Pick<TextEdit, "font"> {
+  const font = clampFont(option<string>("text", textFont));
+  return isSmoothFont(font) ? { font } : {};
+}
+
 /** The card and width the options give: none for Plain. */
 function cardOption(): Pick<TextEdit, "fill" | "w"> {
   const fill = option<number>("text", textCard);
@@ -87,6 +114,7 @@ const shapeOf = (e: TextEdit) => ({
   text: e.text,
   scale: e.scale,
   stroke: e.stroke,
+  ...(isSmoothFont(e.font) ? { font: e.font } : {}),
   ...(e.fill !== undefined && e.w !== undefined ? { fill: e.fill, w: e.w } : {}),
 });
 
@@ -128,7 +156,9 @@ export function textTool(host: TextHost) {
   };
 
   const open = (next: TextEdit, shape?: Shape) => {
-    // The options show the text's own size and card; set while no edit is open to follow them.
+    // The options show the text's own font, size, and card; set while no edit is open to follow them.
+    const font = clampFont(next.font);
+    if (option<string>("text", textFont) !== font) setToolOption("text", textFont.key, font);
     if (option<number>("text", textScale) !== next.scale) {
       setToolOption("text", textScale.key, next.scale);
     }
@@ -152,11 +182,20 @@ export function textTool(host: TextHost) {
     if (original) {
       const o = original;
       const n = noteOf(o);
-      // Fields are left alone unless the card changed: Plain removes both.
+      // Fields are left alone unless the card or font changed: Plain / Retro remove them.
       const card = n?.fill !== e.fill || n?.w !== e.w ? { fill: e.fill, w: e.w } : {};
+      const oldFont = clampFont(o.font);
+      const newFont = clampFont(e.font);
+      const font = oldFont !== newFont ? { font: isSmoothFont(newFont) ? newFont : undefined } : {};
       if (empty) doc.remove(o.id);
-      else if (o.text !== e.text || o.scale !== e.scale || o.stroke !== e.stroke || "w" in card) {
-        doc.patch(o.id, { text: e.text, scale: e.scale, stroke: e.stroke, ...card });
+      else if (
+        o.text !== e.text ||
+        o.scale !== e.scale ||
+        o.stroke !== e.stroke ||
+        "w" in card ||
+        "font" in font
+      ) {
+        doc.patch(o.id, { text: e.text, scale: e.scale, stroke: e.stroke, ...font, ...card });
       }
     } else if (!empty) {
       doc.add(shapeOf(e));
@@ -176,6 +215,7 @@ export function textTool(host: TextHost) {
         text: shape.text ?? "",
         scale: clampScale(shape.scale),
         stroke: shape.stroke ?? 0,
+        ...(isSmoothFont(shape.font) ? { font: shape.font } : {}),
         ...noteOf(shape),
       },
       shape,
@@ -198,7 +238,7 @@ export function textTool(host: TextHost) {
         );
       });
 
-  // Leaving the tool commits; size, color, and card changes apply to the text being edited.
+  // Leaving the tool commits; font, size, color, and card changes apply to the text being edited.
   subscribe(() => {
     const e = edit;
     if (!e) return;
@@ -207,12 +247,21 @@ export function textTool(host: TextHost) {
       commit();
       return;
     }
+    const font = fontOption();
     const scale = option<number>("text", textScale);
     const card = cardOption();
-    if (scale === e.scale && state.primary === primary && card.fill === e.fill && card.w === e.w) {
+    if (
+      font.font === e.font &&
+      scale === e.scale &&
+      state.primary === primary &&
+      card.fill === e.fill &&
+      card.w === e.w
+    ) {
       return;
     }
     if (state.primary !== primary) e.stroke = primary = state.primary;
+    delete e.font;
+    Object.assign(e, font);
     e.scale = scale;
     setCard(e);
     show();
@@ -222,7 +271,7 @@ export function textTool(host: TextHost) {
     id: "text",
     label: "Text",
     shortcut: "T",
-    options: [textScale, textCard, textWidth],
+    options: [textFont, textScale, textCard, textWidth],
     icon: pixelIcon([
       blank,
       blank,
@@ -265,6 +314,7 @@ export function textTool(host: TextHost) {
         text: "",
         scale: option<number>("text", textScale),
         stroke: colors(event).act,
+        ...fontOption(),
         ...cardOption(),
       });
     },

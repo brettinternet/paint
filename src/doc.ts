@@ -22,6 +22,9 @@ export type Limits = { maxShapes: number };
 export const SHAPE_TYPES = ["path", "line", "rect", "ellipse", "text", "fill", "sticker"] as const;
 export type ShapeType = (typeof SHAPE_TYPES)[number];
 
+export const TEXT_FONTS = ["retro", "sans", "serif", "mono"] as const;
+export type TextFont = (typeof TEXT_FONTS)[number];
+
 export type Shape = {
   id: string;
   type: ShapeType;
@@ -42,6 +45,8 @@ export type Shape = {
   seed?: number;
   text?: string;
   scale?: number;
+  /** Text font; omitted or `"retro"` uses the bundled bitmap font. */
+  font?: TextFont;
   spans?: Uint8Array;
   /** Sticker: id of a bundled animation. */
   sticker?: string;
@@ -88,6 +93,7 @@ export const SHAPE_KEYS = [
   "seed",
   "text",
   "scale",
+  "font",
   "spans",
   "sticker",
 ] as const;
@@ -96,6 +102,7 @@ const KNOWN_SHAPE_FIELDS: ReadonlySet<string> = new Set(["type", ...SHAPE_KEYS])
 const ARROWS: ReadonlySet<string> = new Set(["end", "both"]);
 const BRUSHES: ReadonlySet<string> = new Set(["pencil", "brush", "spray"]);
 const TIPS: ReadonlySet<string> = new Set(["square", "round", "slash", "backslash"]);
+const FONTS: ReadonlySet<string> = new Set(TEXT_FONTS);
 
 export class PaintDoc {
   readonly ydoc: Y.Doc;
@@ -415,6 +422,9 @@ export function validateShape(raw: Record<string, unknown>): NewShape | undefine
         break;
       case "tip":
         if (typeof value !== "string" || !TIPS.has(value)) return undefined;
+        break;
+      case "font":
+        if (typeof value !== "string" || !FONTS.has(value)) return undefined;
         break;
       case "text":
       case "sticker":

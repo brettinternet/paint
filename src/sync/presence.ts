@@ -1,4 +1,4 @@
-import { MAX_POINTS, type PaintDoc, SHAPE_TYPES, type Shape } from "../doc";
+import { MAX_POINTS, type PaintDoc, SHAPE_TYPES, type Shape, TEXT_FONTS } from "../doc";
 
 // Who is here and what they are doing (SPEC "Networking"). None of it touches the document: the
 // cursor, viewport center, and drafts travel on the ephemeral `live` action, name and color on
@@ -171,6 +171,7 @@ const NUMBER_KEYS = [
   "scale",
 ] as const;
 const TYPES: ReadonlySet<string> = new Set(SHAPE_TYPES);
+const FONTS: ReadonlySet<string> = new Set(TEXT_FONTS);
 
 /** A peer's draft as the renderer can safely draw it, or undefined. */
 function draftShape(v: unknown): Shape | undefined {
@@ -184,6 +185,7 @@ function draftShape(v: unknown): Shape | undefined {
   for (const key of ["brush", "tip", "sticker"] as const) {
     if (typeof s[key] === "string") out[key] = s[key];
   }
+  if (typeof s.font === "string" && FONTS.has(s.font)) out.font = s.font;
   if ("points" in s) {
     const p = points(s.points, 2 * MAX_POINTS);
     if (!p) return undefined;
