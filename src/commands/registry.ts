@@ -60,11 +60,14 @@ function matches(chord: Chord, press: KeyPress): boolean {
   return press.key === key;
 }
 
-export function registerCommand(command: Command): void {
+/** Registers `command` last, or just before the registered command `before` names. */
+export function registerCommand(command: Command, before?: string): void {
   if (commands.some((c) => c.id === command.id)) {
     throw new Error(`command "${command.id}" already registered`);
   }
-  commands.push(command);
+  const index = before === undefined ? -1 : commands.findIndex((c) => c.id === before);
+  if (index < 0) commands.push(command);
+  else commands.splice(index, 0, command);
   const shortcuts = typeof command.shortcut === "string" ? [command.shortcut] : command.shortcut;
   chords.set(command, (shortcuts ?? []).map(parse));
   commandsChanged();
