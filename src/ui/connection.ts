@@ -1,5 +1,9 @@
+import { registerCommand, runCommand } from "../commands/registry";
+import { nextStrategyHash } from "../room";
 import type { ConnectionState } from "../sync/connection";
 import { showMessage } from "./status";
+
+const NEXT_NETWORK = "room.next-network";
 
 /** What the status bar says, and the short word the phone title bar shows. */
 function describe(state: ConnectionState): [text: string, short: string] {
@@ -22,17 +26,39 @@ function describe(state: ConnectionState): [text: string, short: string] {
 
 /**
  * Fills the status bar's connection cell (wide layout) and the title bar's compact indicator
- * (phone layout). Tapping the indicator shows the full sentence. Returns the setter.
+ * (phone layout). Tapping the indicator shows the full sentence. When every signaling relay
+ * failed, both offer "Try another network". Returns the setter.
  */
 export function bindConnection(): (state: ConnectionState) => void {
+  let offer = false;
+  // The strategy is part of the link, so switching is always the user's call (SPEC "Networking").
+  registerCommand({
+    id: NEXT_NETWORK,
+    label: "Try another network",
+    hint: "Reopens this room on another signaling network. Others need the new link.",
+    enabled: () => offer,
+    run: () => {
+      location.hash = nextStrategyHash(location.hash);
+      showMessage("Share the link again: others need the new one to join");
+    },
+  });
+
   const status = document.createElement("span");
   status.role = "status";
-  document.querySelector('[data-slot="people"]')?.append(status);
+  const next = document.createElement("button");
+  next.type = "button";
+  next.className = "next-network";
+  next.textContent = "Try another network";
+  next.dataset.command = NEXT_NETWORK;
+  next.addEventListener("click", () => runCommand(NEXT_NETWORK));
+  document.querySelector('[data-slot="people"]')?.append(status, next);
 
   const compact = document.createElement("button");
   compact.type = "button";
   compact.className = "connection";
-  compact.addEventListener("click", () => showMessage(status.textContent ?? ""));
+  compact.addEventListener("click", () => {
+    if (!runCommand(NEXT_NETWORK)) showMessage(status.textContent ?? "");
+  });
   document.querySelector('[data-slot="connection"]')?.append(compact);
 
   let shown = "";
@@ -40,9 +66,11 @@ export function bindConnection(): (state: ConnectionState) => void {
     const [text, short] = describe(state);
     if (text === shown) return;
     shown = text;
+    offer = state.kind === "failed" && state.reason === "relay";
     status.textContent = text;
-    compact.textContent = short;
-    compact.ariaLabel = text;
+    next.hidden = !offer;
+    compact.textContent = offer ? "Try another network" : short;
+    compact.ariaLabel = offer ? `${text}. Try another network` : text;
     compact.hidden = short === "";
   };
   show(navigator.onLine ? { kind: "connecting" } : { kind: "offline" });

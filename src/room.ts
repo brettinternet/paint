@@ -71,6 +71,26 @@ export function roomFromHash(hash: string): { id: string; replace?: string } {
   return { id: fresh, replace: formatHash(params) };
 }
 
+/** Signaling strategies in the order "Try another network" walks them. Nostr is the default. */
+export const STRATEGIES = ["nostr", "torrent", "mqtt"] as const;
+export type Strategy = (typeof STRATEGIES)[number];
+
+/** The strategy a hash pins with `via` (SPEC "Networking"); Nostr when absent or unknown. */
+export function strategyFromHash(hash: string): Strategy {
+  const via = parseHash(hash).get("via");
+  return STRATEGIES.find((s) => s === via) ?? "nostr";
+}
+
+/** `hash` pinned to the strategy after its current one. Nostr, the default, drops `via`. */
+export function nextStrategyHash(hash: string): string {
+  const params = parseHash(hash);
+  const next =
+    STRATEGIES[(STRATEGIES.indexOf(strategyFromHash(hash)) + 1) % STRATEGIES.length] ?? "nostr";
+  if (next === "nostr") params.delete("via");
+  else params.set("via", next);
+  return formatHash(params);
+}
+
 /** 256 bits for one purpose (a storage name, a key) that do not reveal the id. */
 export async function deriveBits(id: string, purpose: string): Promise<Uint8Array<ArrayBuffer>> {
   const encoder = new TextEncoder();

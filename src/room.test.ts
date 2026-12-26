@@ -5,8 +5,10 @@ import {
   deriveName,
   formatHash,
   newRoomId,
+  nextStrategyHash,
   parseHash,
   roomFromHash,
+  strategyFromHash,
 } from "./room";
 
 test("generated ids are base58 for 32 random bytes and do not repeat", () => {
@@ -56,4 +58,13 @@ test("derived names are stable per id, differ per purpose, and never contain the
     expect(await deriveName(`${id}x`, "indexeddb")).not.toBe(db);
     expect(db).not.toContain(id);
   }
+});
+
+test("via pins a strategy, falls back to Nostr, and cycles back to a link without via", () => {
+  expect(strategyFromHash("#room=a")).toBe("nostr");
+  expect(strategyFromHash("#room=a&via=mqtt")).toBe("mqtt");
+  expect(strategyFromHash("#room=a&via=carrier-pigeon")).toBe("nostr");
+  expect(nextStrategyHash("#room=a&x=1")).toBe("#room=a&x=1&via=torrent");
+  expect(nextStrategyHash("#room=a&via=torrent&x=1")).toBe("#room=a&via=mqtt&x=1");
+  expect(nextStrategyHash("#room=a&via=mqtt&x=1")).toBe("#room=a&x=1");
 });
