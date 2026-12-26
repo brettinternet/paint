@@ -2,129 +2,277 @@
 
 ## Goals
 
-1. Zero backend. `dist/` is static files on GitHub Pages.
-2. Zero friction. Open the page to draw, share the URL to collaborate.
-3. Feel like 1998 MS Paint, but work like a modern vector whiteboard.
+1. **Static first.** `dist/` is static files on GitHub Pages and works on its own, peer to peer. The relay (M6) is a free serverless add-on; the site keeps working without it.
+2. **Zero friction.** Open the page to draw, share the link to collaborate. No accounts, no install, nothing between opening a link and the first stroke.
+3. **Feel like 1998 MS Paint, work like a modern whiteboard.**
+4. **Phone and desktop are equal targets.** Every feature works by touch alone and by mouse and keyboard alone.
 
-Not in scope for the MVP: accounts, permissions, server persistence, mobile-first UI, export formats other than PNG/SVG.
+Not in scope: accounts, permissions, anti-aliased rendering, SVG export, image import, pressure sensitivity, resizing or rotating shapes.
+
+## How it differs from Paint
+
+- The canvas is infinite, with pan and zoom, instead of a fixed bitmap.
+- Everything drawn is an object you can select, move, delete, and undo, rendered as hard pixels.
+- All geometry is in integer **world pixels**. The default zoom is 200% (one world pixel is two CSS pixels), so the pixels are visible on any screen and a 1px pencil line is easy to see on a phone.
+- The layout rearranges on phones (see UI).
 
 ## Rooms and URLs
 
-- `/#room=<id>` joins a room. `<id>` is 16+ random base58 characters from `crypto.getRandomValues`.
-- If there's no hash, generate an id and call `history.replaceState`.
-- `/#room=public` is the shared demo lobby. The toolbar has a "Join Public Canvas" button that goes there.
-- The hash never reaches a server, so room ids stay out of GitHub Pages access logs.
-- Changing the hash leaves the current room and joins the new one without reloading the page.
+- `/#room=<id>` joins a room. Generated ids are 32 bytes from `crypto.getRandomValues`, base58-encoded (about 44 characters, 256 bits).
+- The id is the room's only secret: it keys signaling encryption and relay encryption. Anyone with the link can read and edit.
+- Any non-empty string works as an id (`#room=standup`). A guessable name gives no secrecy.
+- With no room in the hash, generate an id and call `history.replaceState`.
+- The hash is `key=value&…`. `via` pins the signaling strategy (M5). Unknown keys are preserved.
+- The hash never reaches a server, so room ids stay out of access logs.
+- Changing the hash leaves the current room and joins the new one without reloading.
+- `#room=public` is the shared lobby (M5). It has its own rules (see Public lobby).
+- Anything that names storage or leaves the device is derived from the id with HKDF-SHA-256 and a purpose label (IndexedDB name, relay room name, relay key). Trystero receives the id as its room name and publishes only SHA-256 topic hashes.
 
 ## Networking
 
 ```
-Trystero joinRoom({ appId: 'paint' }, roomId)
-   ├─ action "y-sync"   → Yjs sync protocol (y-protocols/sync)
-   ├─ action "y-aware"  → Yjs awareness (cursors, names, colors, tool)
-   └─ onPeerJoin / onPeerLeave
+Trystero joinRoom({ appId: 'brettinternet/paint' }, roomId)     Nostr strategy, version pinned
+   ├─ action "sync"       Yjs state vectors and updates (binary)
+   ├─ action "live"       cursors and in-progress strokes (ephemeral, ~30 Hz)
+   ├─ user state "who"    name and color (low frequency)
+   └─ onPeerJoin / onPeerLeave / onError
+
+Relay WebSocket (M6, optional)    encrypted Yjs updates only
 ```
 
-- **Discovery:** Trystero with the Nostr strategy by default. Torrent and MQTT are fallbacks you can pick in code (and later via `?strategy=`).
-- **Yjs over Trystero:** a small custom provider (~100 LOC) that sends Yjs sync step 1/2 and incremental updates through Trystero actions. We don't use `y-webrtc` directly because it needs its own WebSocket signaling server, and that would add a backend dependency. Its protocol (y-protocols sync + awareness) is reused as-is.
-- **Late joiners:** when a peer joins, everyone sends sync step 1 to it. The CRDT merge brings the newcomer fully up to date with no special handling.
-- **Local persistence:** `y-indexeddb` keyed by room id. Your own last view of the room survives a reload even when no peers are online.
-- **ICE:** public STUN servers only. TURN is a future option (see Upgrade path).
+- **Discovery:** Trystero 0.27 with the default Nostr strategy (five public relays in parallel). Signaling is AES-256-GCM encrypted and keyed from the room, so relays see hashed topics and ciphertext.
+- **Sync:** when a peer connects, both sides send a state vector and answer with the missing update. Local updates are broadcast as they happen. State vectors are re-exchanged every 30 s and on every reconnect, so a lost message repairs itself. No `y-webrtc`, no `y-protocols`.
+- **Transport seam:** the Yjs logic talks to a small transport interface (send, receive, peer joined). Trystero implements it now, the relay in M6, an in-memory fake in tests.
+- **Presence is not in the document.** Name and color use Trystero user state. Cursors, viewport centers, and in-progress strokes use the `live` action so none of it is signed per message or stored.
+- **Strategy is part of the link.** Peers on different strategies cannot find each other, so a client never switches on its own. `&via=torrent|mqtt` selects another strategy for everyone using that link.
+- **Lazy and local-first:** networking loads with a dynamic import after first paint. Drawing never waits on the network, and a connection failure leaves the app fully usable.
+- **Local persistence:** `y-indexeddb`, one database per room. Every visitor holds a full replica and re-seeds the room when they return.
+- **Lifecycle:** phones suspend background tabs. On `visibilitychange` to visible, `pageshow`, and `online`, the app checks its sockets and peers, rejoins if needed, and exchanges state vectors right away.
+- **Connection state** is always visible: offline, connecting, alone, connected (n), failed.
+- **ICE:** public STUN by default. TURN credentials come from the relay Worker in M6.
+
+## Relay (M6)
+
+A Cloudflare Worker with one SQLite-backed Durable Object per room, on the free plan. It closes three gaps of pure P2P: peer pairs behind strict NATs, a sharer whose phone backgrounds the tab, and rooms that are empty when the last tab closes.
+
+It is a blind append-only log, not a Yjs peer:
+
+- The client encrypts each Yjs update with AES-256-GCM (random 96-bit nonce, room name as additional data) under a key derived from the room id. The Worker stores and forwards ciphertext, addressed by a separately derived room name. It never sees a room id or a drawing.
+- One hibernating WebSocket per client: `hello {after: seq}` returns later entries, `append {blob}` stores and forwards, `snapshot {upto, blob}` replaces everything at or below `upto`. Clients compact the log by uploading a snapshot when the tail grows.
+- Only committed document updates go through it, about one message per stroke. Cursors and in-progress strokes stay peer to peer.
+- Why not server-side Yjs: the free plan allows about 10 ms of CPU per invocation and 2 MB per storage row. Rebuilding and merging a large board on every wake does not fit, and the server would have to read drawings.
+- Limits: 8 MB per room, 32 sockets per room, per-socket rate limit, storage deleted 30 days after the last write. Requests from other origins are refused.
+- `GET /turn` mints short-lived Cloudflare TURN credentials for the client's `turnConfig`.
+- Enabled by the build variable `VITE_RELAY_URL`. Without it the app is pure P2P, so forks work unchanged. The public lobby never uses the relay.
+
+## Security notes
+
+- Symmetric primitives are 256-bit: AES-256-GCM, SHA-256, HKDF-SHA-256, and a 256-bit room secret.
+- **Classical-only cryptography, forced by dependencies:** WebRTC's DTLS key agreement (chosen by the browser), Trystero's peer identities and signatures (ECDSA and ECDH on P-256), and Nostr event signatures (secp256k1). A recorded P2P session could be decrypted by a future quantum attacker. The relay path is not affected: its content is under our AES-256-GCM layer.
+- Signaling relays see hashed topics, encrypted handshakes, and IP addresses. The relay operator sees derived room names, IP addresses, sizes, and timing, never content.
+- There is no authentication. Possession of the link is the permission.
 
 ## Data model (Yjs)
 
 ```ts
-doc.getMap("shapes"); // Y.Map<id, Y.Map>  — one entry per shape
-doc.getArray("order"); // Y.Array<id>       — z-order
+doc.getMap("shapes"); // Y.Map<id, Y.Map>: one entry per shape
+doc.getMap("meta"); // { v: 1 } schema version
 
 type Shape = {
     id: string;
     type: "path" | "line" | "rect" | "ellipse" | "text" | "fill";
+    z: number; // stacking order: a new shape takes max + 1, ties sort by id
     x: number;
-    y: number; // world coords of origin
-    points?: number[]; // flat [x0,y0,x1,y1,…] relative to x,y (path/line)
+    y: number; // origin, integer world pixels
+    points?: number[]; // flat [x0,y0,x1,y1,…] relative to x,y (path, line); written once at commit
     w?: number;
-    h?: number; // rect/ellipse/text box
-    stroke: number; // palette index 0–15
-    fill?: number; // palette index, for filled rect/ellipse
-    width: number; // 1–5 Paint-style sizes
-    brush?: "pencil" | "brush" | "spray";
+    h?: number; // rect, ellipse, and fill bounds
+    stroke?: number; // palette index 0–15: outline, path, or text color
+    fill?: number; // palette index: interior of a rect or ellipse, or the color of a fill shape
+    width?: number; // line width 1–5 (line, rect, ellipse)
+    brush?: "pencil" | "brush" | "spray"; // path only
+    tip?: "square" | "round" | "slash" | "backslash"; // brush tip
+    size?: number; // brush tip or spray size step
+    seed?: number; // spray PRNG seed
     text?: string;
-    seed?: number; // deterministic spray-can dots
+    scale?: number; // text size: integer multiple of the bitmap font, 1–4
+    spans?: Uint8Array; // fill: run-length rows of the filled region
 };
 ```
 
-- While you draw, a stroke streams its points into its `Y.Map` (throttled to ~30 Hz) so other peers see it live.
-- **Undo/redo:** `Y.UndoManager` scoped to `shapes` and `order` with `trackedOrigins = {localOrigin}`. Each user only undoes their own actions, even while others keep editing.
-- **Awareness state:** `{ name, color, cursor: {x,y}, tool, selection: id[] }`.
+- **One structure.** Stacking order is the `z` field, not a second array, so a shape can never be in one structure and missing from the other. Bring to front is `z = max + 1`.
+- **Draft, then commit.** While the pointer is down a shape is a local draft: drawn on the renderer's draft layer and streamed to peers on the `live` action. On pointer-up it is written to the document in one transaction. A cancelled gesture writes nothing, so a pinch that began as a stroke leaves no trace in the document, the undo stack, or on peers. Moves and erases follow the same rule.
+- **Undo/redo:** `Y.UndoManager` on `shapes`, tracking only the local origin, `captureTimeout: 0`. One commit is one undo step. Each user undoes only their own actions.
+- **Forward compatibility:** unknown shape types and unknown fields are preserved and skipped. A tab on an older build must not destroy a newer tab's shapes.
+- **Bounds:** a path holds at most 4,096 points (a longer stroke continues as a new shape). Text holds at most 2,000 characters.
+- `src/doc.ts` is the only module that reads or writes shapes.
 
 ## Rendering
 
-- One `<canvas>` sized to the viewport times `devicePixelRatio`. The camera is `{x, y, zoom}`. The canvas is infinite with pan (space-drag or middle mouse) and zoom (wheel or pinch).
-- Redraw on demand with `requestAnimationFrame`, using dirty flags from Yjs observers. A simple bounding-box cull is enough for the MVP. Add a spatial index only if profiling shows a need.
-- **Retro mode (default on):** draw at integer world coordinates, `imageSmoothingEnabled = false`, and render strokes with Bresenham lines and square brushes onto an offscreen buffer that's scaled up with nearest-neighbor. **Smooth mode:** normal anti-aliased Canvas 2D paths.
-- **Fill bucket:** stored as a `fill` shape (seed point + color). It's rasterized at render time with a scanline flood fill over everything below it in z-order. That keeps it vector-backed and deterministic across peers.
-- Live cursors are drawn on a separate overlay layer as the classic arrow plus a name tag.
+There is one renderer and no anti-aliased mode.
+
+- **Indexed-color software rasterizer** (`src/raster/`): pure functions that draw palette indices into `Uint8Array` buffers. Bresenham lines, midpoint ellipses, span fills, brush-tip stamping, bitmap-glyph blits, seeded spray. No DOM and no Canvas 2D path calls, so output is identical in every browser, testable without a browser, and movable to a worker.
+- **World tiles:** the world is cut into 256×256 world-pixel tiles. A tile is the rasterization of every shape that intersects it, in `z` order. The tile→shapes grid is also the spatial index for culling and hit testing.
+- **Frame:** blit the visible tiles to one viewport canvas (CSS size × `devicePixelRatio`), nearest-neighbor at zoom ≥ 100% and smoothed below. Draw only when dirty, inside `requestAnimationFrame`. Panning and zooming never re-rasterize.
+- **Draft layer:** in-progress shapes (local and remote) render above the committed tiles with the same rasterizer. Extending a stroke costs the same on a crowded board as on an empty one.
+- **Budgeting:** tile rasterization is time-sliced (about 4 ms per frame, nearest the viewport center first). The tile cache is LRU-bounded.
+- **Camera:** `{x, y, zoom}`, zoom 25%–1600%. At rest, zoom ≥ 100% settles where zoom × DPR is an integer, so world pixels are uniform blocks.
+- **Overlay:** selection marquee, remote cursors, and the text editor sit on a separate screen-space layer.
+- **Fill bucket:** computed once at the click. Rasterize a 2048×2048 world-pixel window around the seed, flood-fill (4-connected) over cells that show the seed's color (empty background counts as white), and store the region as a `fill` shape. A flood that reaches the window edge is an unclosed area: nothing is written and the user is told. Peers render the stored region and never re-flood, so the result cannot differ between peers or app versions. A fill does not follow shapes that move later, same as Paint.
+- **Export:** PNG is rendered from the rasterizer, not from the screen, at an integer scale.
+
+## Input
+
+Pointer Events only. The canvas has `touch-action: none`, uses pointer capture, and reads coalesced events. One input layer turns raw events into navigation or tool events (`down`, `move`, `up`, `cancel` in world pixels), so tools never see browser events.
+
+| Device   | Act                                                        | Pan                              | Zoom           |
+| -------- | ---------------------------------------------------------- | -------------------------------- | -------------- |
+| Mouse    | Left button: primary color. Right button: secondary color. | Wheel, middle-drag, Space + drag | Ctrl/Cmd+wheel |
+| Trackpad | Click-drag                                                 | Two-finger scroll                | Pinch          |
+| Touch    | One finger                                                 | Two fingers                      | Pinch          |
+| Pen      | Tip. Barrel button: secondary. Eraser end: eraser.         | Finger                           | Pinch          |
+
+- **Touch arbitration:** a second finger that lands within 200 ms of the first, or before the first has moved 8 CSS px, cancels the gesture (nothing is committed) and starts navigation. A later second finger ends the gesture normally, keeping the stroke, then navigates.
+- **Two-finger tap is undo, three-finger tap is redo.**
+- **Pen mode:** after the first pen event, a single finger pans instead of drawing (palm rejection).
+- **No keyboard required.** Shift-constrain has a toggle in the options well. Right-click on the palette has long-press. Delete has a button. Every shortcut has a menu item.
+- **Hit tolerance** depends on the pointer: 4 CSS px for mouse and pen, 12 CSS px for touch, independent of zoom.
+- Browser gestures are off inside the app: context menu, text selection, double-tap zoom, page pinch, pull-to-refresh.
+- The text editor keeps its caret above the virtual keyboard (`visualViewport`).
 
 ## Tools
 
-| Tool                | Behavior                                                                               |
-| ------------------- | -------------------------------------------------------------------------------------- |
-| Select              | Click or marquee to select. Drag to move. Delete key removes. Shift adds to selection. |
-| Pencil              | 1px freehand path                                                                      |
-| Brush               | Freehand path with size and shape options                                              |
-| Spray can           | Seeded random dots around the pointer path                                             |
-| Line                | Straight line. Shift snaps to 45°.                                                     |
-| Rectangle / Ellipse | Outline, filled, or outline+fill (Paint's three modes). Shift makes a square/circle.   |
-| Fill                | Flood fill at the clicked point                                                        |
-| Eraser              | Deletes the shapes it touches (vector erase)                                           |
-| Text                | Click to place, then type. Pixel font in retro mode.                                   |
+| Tool                | Key  | Behavior                                                                                     |
+| ------------------- | ---- | -------------------------------------------------------------------------------------------- |
+| Select              | V    | Tap or marquee to select, Shift adds. Drag to move. Delete removes.                          |
+| Pencil              | P    | 1px freehand path                                                                            |
+| Brush               | B    | Freehand path with Paint's tip shapes and sizes                                              |
+| Spray can           | A    | Seeded dots along the pointer path; dwelling adds more                                       |
+| Line                | L    | Straight line, width 1–5. Constrain snaps to 45°.                                            |
+| Rectangle / Ellipse | R, O | Outline, outline + fill, or solid (Paint's three modes). Constrain makes a square or circle. |
+| Fill                | F    | Fills the enclosed area under the pointer, once                                              |
+| Eraser              | E    | Deletes the shapes it touches. To paint over part of something, use the brush in white.      |
+| Text                | T    | Tap to place and type. Bundled bitmap font at 1–4× size. Tap existing text to edit it.       |
 
-Primary color is left-click and secondary is right-click, same as Paint.
+The acting color is primary for the left button, touch, and pen tip, and secondary for the right button and pen barrel button.
 
 ## UI
 
-- Win95/98 chrome is pure CSS: `#c0c0c0` face, 2px outset/inset bevels, a navy title bar, and MS Sans Serif / W95FA-style bitmap fonts.
-- Layout matches Paint: tool box on the left, options well under the tools, 16-color palette along the bottom with the primary/secondary swatch, and a status bar showing cursor coords and peer count.
-- Menu bar: File (New room, Export PNG/SVG), Edit (Undo, Redo, Delete), View (Retro/Smooth, Zoom), Room (Copy link, Join Public Canvas, set name).
-- Toolbar icons are 16×16 pixel-art SVGs we draw ourselves, not ripped from Windows.
-- **Palette** (Win 3.x/95 16 colors): `#000000 #808080 #800000 #808000 #008000 #008080 #000080 #800080 #ffffff #c0c0c0 #ff0000 #ffff00 #00ff00 #00ffff #0000ff #ff00ff`.
+No UI framework. One DOM tree, two CSS grid arrangements.
+
+Wide (landscape, or at least 640 CSS px wide):
+
+```
+┌──────────────────────────────────────────────┐
+│ ▣ untitled - Paint            2 here [Share] │ title bar
+│ File  Edit  View  Room                       │ menu bar
+├────┬─────────────────────────────────────────┤
+│tool│                                         │
+│box │                canvas                   │
+├────┤                                         │
+│opts│                                         │
+├────┴─────────────────────────────────────────┤
+│ [fg/bg] ■■■■■■■■                             │ palette, 2 rows of 8
+│         ■■■■■■■■                             │
+├──────────────────────────────────────────────┤
+│ hint                    │ 120,48 │ 200% │ 2  │ status bar
+└──────────────────────────────────────────────┘
+```
+
+Phone portrait:
+
+```
+┌────────────────────────┐
+│ ▣ Paint  2 here [Share]│ title bar with connection state
+│ File Edit View Room ↶ ↷│ menu bar, undo and redo
+├────────────────────────┤
+│                        │
+│         canvas         │
+│                        │
+├────────────────────────┤
+│ ▶ ✎ ▮ ░ ╱ ▭ ◯ ◈ ⌫ A    │ tool strip; tap the active tool for its options
+│ [fg/bg] ■■■■■■■■       │ palette
+│         ■■■■■■■■       │
+└────────────────────────┘
+```
+
+- **Chrome:** `#c0c0c0` face, 2px outset and inset bevels, navy title bar, a bundled pixel font with a permissive license.
+- **Phone budget:** total chrome is at most 220 CSS px tall in portrait. The tool strip is one row with every tool visible at 360 px width. The status bar is hidden; connection state moves to the title bar.
+- **Targets on coarse pointers:** tools and commands at least 32×44 CSS px, palette cells at least 36×28. Safe-area insets are padded. The app root is `100dvh` with `overscroll-behavior: none`.
+- **Tool registry:** each tool supplies its id, label, 16×16 icon, shortcut, and options panel. The toolbox renders from the registry.
+- **Command registry:** one table of `{id, label, shortcut, enabled, run}` feeds the menus, keyboard shortcuts, toolbar buttons, and tooltips, so they cannot drift apart.
+- **Menus:** File (New room, Save as PNG, Share image), Edit (Undo, Redo, Cut, Copy, Paste, Duplicate, Delete, Select all, Copy image, Bring to front, Send to back), View (Zoom in, Zoom out, 100%, Zoom to fit), Room (Share, Copy link, Show QR code, Set name, people list, Join Public Canvas).
+- **Palette:** tap or click sets primary, right-click or long-press sets secondary, the swatch swaps them (X). Win 3.x/95 colors: `#000000 #808080 #800000 #808000 #008000 #008080 #000080 #800080 #ffffff #c0c0c0 #ff0000 #ffff00 #00ff00 #00ffff #0000ff #ff00ff`.
+- **Icons** are 16×16 pixel-art SVGs we draw ourselves, scaled by whole numbers with `image-rendering: pixelated`.
+- **Accessibility:** real buttons with names, visible focus, keyboard-operable menus.
+
+## Sharing
+
+- **Share button** in the title bar on every layout. With `navigator.share` (phones) it opens the native share sheet. Otherwise it opens a dialog with the link selected, a Copy button, and a QR code. The QR dialog is always reachable from the Room menu for joining in person.
+- **Arrival:** a first visit to a room fits the camera to the content once the first sync completes (at most 200%). A return visit restores that device's last camera. View → Zoom to fit works any time.
+- **Identity:** a random default name and palette color, kept in localStorage, changed with Room → Set name. Never a prompt.
+- **People:** the Room menu lists who is here; choosing someone jumps to their viewport.
+- **Link previews:** static title, description, and Open Graph image. The hash is not sent, so every room shows the same card.
+- **Getting drawings out:** Save as PNG, Copy image (clipboard), Share image (native share sheet with a file). A selection exports only itself.
+- **Install:** a PWA manifest and service worker (M4) give phones a full-screen app that starts offline.
+
+## Public lobby (M5)
+
+`#room=public` is a scratch wall. Vandalism is allowed to happen and nothing is restorable. The safeguards only stop the room from freezing or bloating browsers:
+
+- Trystero `scale()` (multi-hop mesh) with `maxUsers` 50.
+- A rolling cap of 2,000 shapes: clients delete the oldest by `z`. Everyone deletes the same ids, so it converges.
+- Shapes that break the data-model bounds are deleted on arrival by every client. A peer that floods updates is disconnected.
+- The lobby is not written to IndexedDB or the relay. It is empty when nobody is there.
+
+## Performance budgets
+
+Measured on a seeded 5,000-shape board at 390×844, DPR 3, 4× CPU throttle:
+
+- Pan and zoom at 55 fps or better.
+- A stroke segment is on screen within one frame of its pointer event; no task over 50 ms while drawing.
+- A stroke is possible within 2 s of navigation, before sync completes. Networking is a lazy chunk.
+- No main-thread task over 200 ms while a late joiner syncs.
+- Tile cache within its byte budget; heap stable while panning.
 
 ## Project layout (planned)
 
 ```
 src/
-  main.ts          bootstrap, hash routing
-  room.ts          Trystero room + Yjs provider + awareness
+  main.ts          bootstrap
+  room.ts          room ids, hash routing, key derivation, open/close hooks
   doc.ts           Yjs schema helpers, UndoManager
-  render/          camera, canvas renderer, retro rasterizer, flood fill
-  tools/           one file per tool, shared Tool interface
-  ui/              chrome, palette, menus, status bar (plain DOM + CSS)
-public/icons/      16×16 tool icons
-.github/workflows/pages.yml
+  raster/          pure indexed-color rasterizer: lines, ellipses, fills, tips, glyphs, flood fill
+  render/          camera, tile cache, viewport blit, draft layer, overlay
+  input/           pointer pipeline, gesture arbiter
+  tools/           one file per tool, shared Tool interface and registry
+  sync/            transport interface, Trystero provider, presence, relay provider
+  ui/              shell, command registry, menus, palette, dialogs, status
+relay/             Cloudflare Worker and Durable Object (M6)
+public/            icons, fonts, Open Graph image, manifest
+.github/workflows/ pages.yml, relay.yml
 ```
-
-No UI framework. The chrome is static DOM and the canvas does the heavy lifting.
 
 ## Deploy
 
 - `vite.config.ts` sets `base: '/paint/'` (repo-name path on GitHub Pages).
-- A GitHub Actions workflow runs `bun install && bun run build`, then `actions/upload-pages-artifact` and `actions/deploy-pages` on every push to `main`.
+- A GitHub Actions workflow builds and publishes `dist/` with `actions/upload-pages-artifact` and `actions/deploy-pages` on every push to `main`.
+- The relay deploys separately with `wrangler deploy` from `relay/` (M6). The Pages build reads `VITE_RELAY_URL` from a repository variable.
 
 ## Milestones
 
-1. **Solo canvas.** Vite + TS scaffold, camera pan/zoom, pencil/line/rect/ellipse, select/move/delete, local undo. Deployed to Pages.
-2. **Multiplayer.** Hash rooms, Trystero + Yjs provider, live strokes, awareness cursors, per-user undo, IndexedDB persistence, Join Public Canvas.
-3. **Paint look.** Win98 chrome, palette with left/right colors, pixel icons, retro rasterizer, status bar.
-4. **Full toolbox.** Brush sizes, spray can, fill bucket, eraser, text, PNG/SVG export.
-5. **Hardening.** Strategy fallback, reconnect handling, size caps on the public room (shape count and points per stroke), basic rate limiting of incoming updates.
-
-## Upgrade path (post-MVP)
-
-A Cloudflare Worker with one Durable Object per room. It runs `y-protocols` as a permanent peer, stores snapshots in DO storage, and doubles as a WebSocket relay for peers that can't connect over WebRTC. The client adds it as a second Yjs provider alongside Trystero, so pure-P2P keeps working if the Worker goes down. TURN (for example Cloudflare Calls) can be added at the same time.
+1. **Solo canvas.** Scaffold and Pages deploy, document model, tile rasterizer and camera, pointer and touch input, responsive Win98 shell, command registry and menus, pencil/line/rect/ellipse, select/move/delete, undo. Usable on a phone.
+2. **Multiplayer and sharing.** 256-bit hash rooms, Trystero + Yjs sync, cursors and live strokes, IndexedDB persistence, connection state and resume, share link/QR/share sheet, real-device pass.
+3. **Full toolbox.** Brush, spray can, eraser, fill bucket, text, PNG export with copy and share.
+4. **Productivity and install.** Copy/paste, duplicate, nudge, reorder, PWA.
+5. **Hardening.** Signaling strategy in the link, public lobby with safeguards, large-board performance pass.
+6. **Always-on relay.** Encrypted room log on a free Cloudflare Worker + Durable Object, client relay provider, TURN credentials, deploy.
 
 ## Risks and open questions
 
-- **Public room vandalism:** a "clear" is cheap in a CRDT. Options are a periodic snapshot plus a local "restore" button, or making the public room read-mostly.
-- **Text input** in retro mode needs a bitmap font with acceptable licensing.
-- **Flood fill determinism** depends on identical rasterization across browsers. Retro mode (our own rasterizer) is deterministic. Smooth mode may differ slightly per browser, which is acceptable.
+- **Trystero 0.27** is a recent rewrite and `scale()` is experimental. Pin exact versions.
+- **Public signaling relays** are third parties. Five-relay redundancy and `via` are the mitigations; the relay Worker is not a signaling fallback.
+- **Safari storage eviction:** script-writable storage can be cleared after seven days without a visit unless the app is installed. The app requests `navigator.storage.persist()`; the relay is the real backstop.
+- **Bitmap font coverage** starts at Basic Latin and Latin-1; other characters draw as boxes.
+- **Post-quantum gap on the P2P path** (see Security notes). Open question: wrap `sync` and `live` payloads in the same AES-256-GCM layer the relay uses, so P2P content no longer rests on classical DTLS.
+- **Free-plan limits** (100k requests and 100k row writes per day) bound relay use. One message per stroke keeps a small group far below them.
