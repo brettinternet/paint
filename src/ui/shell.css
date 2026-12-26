@@ -173,6 +173,7 @@ button[aria-disabled="true"] .icon {
   background: linear-gradient(90deg, #000080, #1084d0);
   color: #fff;
   font-weight: 700;
+  touch-action: none;
 }
 
 .dialog-close {

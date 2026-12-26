@@ -53,11 +53,54 @@ export function createDialog(title: string): { dialog: HTMLDialogElement; body: 
   body.className = "dialog-body";
   dialog.append(titlebar, body);
 
+  let drag: { id: number; dx: number; dy: number } | undefined;
+  titlebar.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0 || close.contains(event.target as Node)) return;
+    event.preventDefault();
+    const rect = dialog.getBoundingClientRect();
+    drag = { id: event.pointerId, dx: event.clientX - rect.left, dy: event.clientY - rect.top };
+    titlebar.setPointerCapture(event.pointerId);
+  });
+  titlebar.addEventListener("pointermove", (event) => {
+    if (drag?.id !== event.pointerId) return;
+    const { width, height } = dialog.getBoundingClientRect();
+    const x = Math.round(Math.max(0, Math.min(window.innerWidth - width, event.clientX - drag.dx)));
+    const y = Math.round(
+      Math.max(0, Math.min(window.innerHeight - height, event.clientY - drag.dy)),
+    );
+    dialog.style.margin = "0";
+    dialog.style.left = `${x}px`;
+    dialog.style.top = `${y}px`;
+    dialog.style.right = "auto";
+    dialog.style.bottom = "auto";
+  });
+  const endDrag = (event: PointerEvent) => {
+    if (drag?.id === event.pointerId) drag = undefined;
+  };
+  titlebar.addEventListener("pointerup", endDrag);
+  titlebar.addEventListener("pointercancel", endDrag);
+  titlebar.addEventListener("lostpointercapture", endDrag);
+
+  dialog.addEventListener("close", () => {
+    drag = undefined;
+    dialog.style.margin = "";
+    dialog.style.left = "";
+    dialog.style.top = "";
+    dialog.style.right = "";
+    dialog.style.bottom = "";
+  });
+
   // Keys stay in the dialog rather than reaching the canvas shortcuts behind it.
   dialog.addEventListener("keydown", (event) => event.stopPropagation());
-  // A click on the backdrop lands on the dialog element itself.
+  // A click on the backdrop lands on the dialog element itself; require pointerdown there too so
+  // dragging out of the dialog (title bar or text selection) does not dismiss it.
+  let backdropDown = false;
+  dialog.addEventListener("pointerdown", (event) => {
+    backdropDown = event.target === dialog;
+  });
   dialog.addEventListener("click", (event) => {
-    if (event.target === dialog) dialog.close();
+    if (backdropDown && event.target === dialog) dialog.close();
+    backdropDown = false;
   });
   // Back and forward can change rooms under it; room-bound content would be stale.
   addEventListener("hashchange", () => dialog.close());
