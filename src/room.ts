@@ -1,0 +1,142 @@
+import { PaintDoc } from "./doc";
+
+// Room identity lives in the URL fragment (SPEC "Rooms and URLs"). The id is the room's only
+// secret: never log it, and derive anything that names storage or leaves the device.
+
+const ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+const MAX_ID_LENGTH = 128;
+const SALT = new TextEncoder().encode("brett.cloud/paint");
+
+export function base58Encode(bytes: Uint8Array): string {
+  let n = 0n;
+  for (const byte of bytes) n = (n << 8n) | BigInt(byte);
+  let out = "";
+  for (; n > 0n; n /= 58n) out = ALPHABET[Number(n % 58n)] + out;
+  for (let i = 0; i < bytes.length && bytes[i] === 0; i++) out = `1${out}`;
+  return out;
+}
+
+export function base58Decode(text: string): Uint8Array {
+  let n = 0n;
+  for (const char of text) {
+    const digit = ALPHABET.indexOf(char);
+    if (digit < 0) throw new Error("not base58");
+    n = n * 58n + BigInt(digit);
+  }
+  const bytes: number[] = [];
+  for (; n > 0n; n >>= 8n) bytes.unshift(Number(n & 0xffn));
+  for (let i = 0; i < text.length && text[i] === "1"; i++) bytes.unshift(0);
+  return Uint8Array.from(bytes);
+}
+
+/** 256 random bits, base58-encoded (about 44 characters). */
+export function newRoomId(): string {
+  return base58Encode(crypto.getRandomValues(new Uint8Array(32)));
+}
+
+function decode(text: string): string {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}
+
+/** `#key=value&…` in order. Unknown keys are kept so formatting preserves them. */
+export function parseHash(hash: string): Map<string, string> {
+  const params = new Map<string, string>();
+  for (const part of hash.replace(/^#/, "").split("&")) {
+    if (!part) continue;
+    const eq = part.indexOf("=");
+    const key = decode(eq < 0 ? part : part.slice(0, eq));
+    params.set(key, eq < 0 ? "" : decode(part.slice(eq + 1)));
+  }
+  return params;
+}
+
+export function formatHash(params: ReadonlyMap<string, string>): string {
+  const parts = [...params].map(([key, value]) =>
+    value ? `${encodeURIComponent(key)}=${encodeURIComponent(value)}` : encodeURIComponent(key),
+  );
+  return `#${parts.join("&")}`;
+}
+
+/** The room a hash names. Without a usable id, a new one and the hash to replace the URL with. */
+export function roomFromHash(hash: string): { id: string; replace?: string } {
+  const params = parseHash(hash);
+  const id = params.get("room");
+  if (id && id.length <= MAX_ID_LENGTH) return { id };
+  const fresh = newRoomId();
+  params.set("room", fresh);
+  return { id: fresh, replace: formatHash(params) };
+}
+
+/** A stable name for one purpose (an IndexedDB name, a relay room) that does not reveal the id. */
+export async function deriveName(id: string, purpose: string): Promise<string> {
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey("raw", encoder.encode(id), "HKDF", false, [
+    "deriveBits",
+  ]);
+  const bits = await crypto.subtle.deriveBits(
+    { name: "HKDF", hash: "SHA-256", salt: SALT, info: encoder.encode(purpose) },
+    key,
+    256,
+  );
+  return base58Encode(new Uint8Array(bits));
+}
+
+export type Room = { readonly id: string; readonly doc: PaintDoc };
+type Hook = (room: Room) => void;
+
+const openHooks = new Set<Hook>();
+const closeHooks = new Set<Hook>();
+let current: Room | undefined;
+
+/** Runs `fn` for the open room, if any, and every room opened after it. */
+export function onRoomOpen(fn: Hook): () => void {
+  openHooks.add(fn);
+  if (current) fn(current);
+  return () => openHooks.delete(fn);
+}
+
+/** Runs `fn` as a room closes, before its document is destroyed. */
+export function onRoomClose(fn: Hook): () => void {
+  closeHooks.add(fn);
+  return () => closeHooks.delete(fn);
+}
+
+export function currentRoom(): Room {
+  if (!current) throw new Error("no room open");
+  return current;
+}
+
+function openRoom(id: string): void {
+  if (current?.id === id) return;
+  if (current) {
+    const closing = current;
+    for (const fn of closeHooks) fn(closing);
+    closing.doc.destroy();
+    closing.doc.ydoc.destroy();
+  }
+  current = { id, doc: new PaintDoc() };
+  for (const fn of openHooks) fn(current);
+}
+
+function syncHash(): void {
+  const { id, replace } = roomFromHash(location.hash);
+  if (replace !== undefined) history.replaceState(history.state, "", replace);
+  openRoom(id);
+}
+
+/** Opens the hash's room and follows hash changes (editing, back/forward) without reloading. */
+export function startRooms(): void {
+  syncHash();
+  addEventListener("hashchange", syncHash);
+}
+
+/** Moves to a fresh room as a new history entry, keeping the hash's other keys. */
+export function newRoom(): void {
+  const params = parseHash(location.hash);
+  params.set("room", newRoomId());
+  location.hash = formatHash(params);
+}
