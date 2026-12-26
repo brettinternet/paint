@@ -8,6 +8,14 @@ import { LOBBY } from "../room";
 /** Dev only: `?app=NAME` keeps test traffic, such as a flood, away from real rooms. */
 const devApp = import.meta.env.DEV ? new URLSearchParams(location.search).get("app") : null;
 export const APP_ID = devApp ? `brett.cloud/paint/${devApp}` : "brett.cloud/paint";
+/**
+ * Dev only: `?ice=fail` gathers no ICE candidates, so every peer connection fails as it would
+ * between two strict NATs. Signaling still works, so peers find each other and then can't connect.
+ */
+const blockIce = import.meta.env.DEV && new URLSearchParams(location.search).get("ice") === "fail";
+const rtc: Pick<JoinRoomConfig, "rtcConfig"> = blockIce
+  ? { rtcConfig: { iceServers: [], iceTransportPolicy: "relay" } }
+  : {};
 export const LOBBY_MAX_USERS = 50;
 /** The largest message a lobby peer accepts (Trystero's default is 256 MiB). */
 export const LOBBY_MAX_RECEIVE_BYTES = 8 * 1024 * 1024;
@@ -26,9 +34,10 @@ export const LOBBY_FLOOD: FloodLimits = {
  * lobby join makes a fresh identity that is never stored, so a visit leaves no IndexedDB database.
  */
 export function joinConfig(id: string): JoinRoomConfig {
-  if (id !== LOBBY) return { appId: APP_ID };
+  if (id !== LOBBY) return { appId: APP_ID, ...rtc };
   return {
     appId: APP_ID,
+    ...rtc,
     identity: createUserIdentity,
     use: [scale()],
     maxUsers: LOBBY_MAX_USERS,

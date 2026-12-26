@@ -60,6 +60,12 @@ tasks:
     dir: relay
     cmd: mise exec -- bun run test
 
+  device:check:
+    desc: Scripted device pass (Chromium touch, WebKit, iOS Simulator, blocked P2P); local only
+    cmds:
+      - mise exec node -- node node_modules/playwright/cli.js install chromium webkit
+      - mise exec node -- node scripts/device-check.ts {{.CLI_ARGS}}
+
   check:staged:
     desc: Run fast pre-commit checks scoped to staged files
     aliases: [check-staged]

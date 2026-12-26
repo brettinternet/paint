@@ -30,6 +30,8 @@ const UNREACHABLE_MS = 60_000;
 const ignore = () => {};
 /** Dev only: `?p2p=off` skips Trystero, so the relay is the only path between tabs. */
 const P2P = !(import.meta.env.DEV && new URLSearchParams(location.search).get("p2p") === "off");
+/** Dev only: `?ice=fail` blocks ICE even when a relay provides TURN credentials. */
+const ICE_FAIL = import.meta.env.DEV && new URLSearchParams(location.search).get("ice") === "fail";
 /** `?ice=relay` sends every peer connection through TURN, to test it against the deployed relay. */
 const RELAY_ONLY = new URLSearchParams(location.search).get("ice") === "relay";
 // Only builds with a relay contain or load it.
@@ -210,7 +212,10 @@ export function startSync(
     const strategy = strategyFromHash(location.hash);
     const via = parseHash(location.hash).get("via");
     if (via && via !== strategy) console.warn(`Unknown via "${via}": using nostr`);
-    Promise.all([loadSignaling(strategy), iceConfig(RELAY_URL, { relayOnly: RELAY_ONLY })])
+    Promise.all([
+      loadSignaling(strategy),
+      ICE_FAIL ? Promise.resolve({}) : iceConfig(RELAY_URL, { relayOnly: RELAY_ONLY }),
+    ])
       .then(([signaling, ice]) => {
         if (session || room !== joining) return;
         // The link changed strategy while this one loaded.
