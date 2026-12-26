@@ -10,6 +10,8 @@
 //                    {type: "error", code}
 // Every request gets exactly one ack, synced, or error, in request order.
 // The text frame "ping" is answered with "pong" without waking a hibernating room.
+//
+// GET /turn mints short-lived Cloudflare TURN credentials: {iceServers}.
 
 import { DurableObject } from "cloudflare:workers";
 import { EXPIRY_MS, MAX_BLOB, MAX_ROOM, MAX_SOCKETS, RATE_PER_SECOND } from "./limits";
@@ -17,6 +19,10 @@ import { EXPIRY_MS, MAX_BLOB, MAX_ROOM, MAX_SOCKETS, RATE_PER_SECOND } from "./l
 // Base64 of a maximal blob plus the JSON envelope; longer frames are rejected before parsing.
 const MAX_FRAME = Math.ceil(MAX_BLOB / 3) * 4 + 256;
 const ROOM_NAME = /^[A-Za-z0-9_-]{16,128}$/;
+const TURN_TTL_SECONDS = 24 * 60 * 60;
+const TURN_API = "https://rtc.live.cloudflare.com/v1/turn/keys";
+// Browsers block port 53, so those URLs only stall ICE gathering.
+const PORT_53 = /:53(?:\?|$)/;
 
 type ErrorCode =
   | "bad_request"
@@ -24,6 +30,8 @@ type ErrorCode =
   | "room_full"
   | "too_many_sockets"
   | "rate_limited";
+
+type IceServer = { urls: string | string[]; username?: string; credential?: string };
 
 type ClientFrame =
   | { type: "hello"; after: number }
@@ -33,6 +41,7 @@ type ClientFrame =
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === `${env.PATH_PREFIX}/turn`) return turn(request, env);
     const prefix = `${env.PATH_PREFIX}/room/`;
     const name = url.pathname.startsWith(prefix) ? url.pathname.slice(prefix.length) : "";
     if (!ROOM_NAME.test(name)) return new Response("Not found", { status: 404 });
@@ -45,6 +54,41 @@ export default {
     return env.ROOM.getByName(name).fetch(request);
   },
 } satisfies ExportedHandler<Cloudflare.Env>;
+
+async function turn(request: Request, env: Cloudflare.Env): Promise<Response> {
+  const origin = request.headers.get("Origin");
+  // Same-origin GETs carry no Origin header; the browser marks them with Sec-Fetch-Site instead.
+  const sameSite = origin === null && request.headers.get("Sec-Fetch-Site") === "same-origin";
+  if (!sameSite && !allowedOrigin(origin, env)) return new Response("Forbidden", { status: 403 });
+  const headers = new Headers({ "Cache-Control": "no-store" });
+  if (origin !== null) {
+    headers.set("Access-Control-Allow-Origin", origin);
+    headers.set("Vary", "Origin");
+  }
+  const reply = (body: string, status: number) => new Response(body, { status, headers });
+  if (request.method !== "GET") return reply("Method not allowed", 405);
+  if (!env.TURN_KEY_ID || !env.TURN_KEY_API_TOKEN) return reply("TURN not configured", 503);
+  const client = request.headers.get("CF-Connecting-IP") ?? "unknown";
+  if (!(await env.TURN_LIMIT.limit({ key: client })).success) return reply("Rate limited", 429);
+
+  const upstream = await fetch(`${TURN_API}/${env.TURN_KEY_ID}/credentials/generate-ice-servers`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${env.TURN_KEY_API_TOKEN}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ ttl: TURN_TTL_SECONDS }),
+  }).catch(() => undefined);
+  type Body = { iceServers?: unknown };
+  const body: Body = upstream?.ok ? await upstream.json<Body>().catch(() => ({})) : {};
+  if (!Array.isArray(body.iceServers)) return reply("TURN unavailable", 502);
+  const servers = (body.iceServers as IceServer[]).map((server) => ({
+    ...server,
+    urls: [server.urls].flat().filter((url) => !PORT_53.test(url)),
+  }));
+  headers.set("Content-Type", "application/json");
+  return reply(JSON.stringify({ iceServers: servers }), 200);
+}
 
 function allowedOrigin(origin: string | null, env: Cloudflare.Env): boolean {
   if (origin === null) return false;

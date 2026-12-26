@@ -16,6 +16,7 @@ import {
   strategyFromHash,
 } from "../room";
 import { type ConnectionState, connectionState } from "./connection";
+import { type IceConfig, iceConfig } from "./ice";
 import { APP_ID, type FloodGuard, floodGuard, joinConfig, LOBBY_FLOOD, OPEN_DOOR } from "./lobby";
 import type { Identity, Presence } from "./presence";
 import { stateVectorMessage, syncDoc } from "./sync";
@@ -29,6 +30,10 @@ const UNREACHABLE_MS = 60_000;
 const ignore = () => {};
 /** Dev only: `?p2p=off` skips Trystero, so the relay is the only path between tabs. */
 const P2P = !(import.meta.env.DEV && new URLSearchParams(location.search).get("p2p") === "off");
+/** `?ice=relay` sends every peer connection through TURN, to test it against the deployed relay. */
+const RELAY_ONLY = new URLSearchParams(location.search).get("ice") === "relay";
+// Only builds with a relay contain or load it.
+const RELAY_URL = import.meta.env.VITE_RELAY_URL;
 
 type Signaling = { joinRoom: typeof joinRoom; getRelaySockets: typeof getRelaySockets };
 
@@ -62,11 +67,12 @@ type Session = {
 function join(
   strategy: Strategy,
   signaling: Signaling,
+  ice: IceConfig,
   room: Room,
   presence: Presence,
   changed: () => void,
 ): Session {
-  const peer: PeerRoom = signaling.joinRoom(joinConfig(room.id), room.id);
+  const peer: PeerRoom = signaling.joinRoom({ ...joinConfig(room.id), ...ice }, room.id);
   peer.ready.catch(ignore);
   // In the lobby, a peer over budget is disconnected and ignored for the rest of this session.
   const guard =
@@ -135,10 +141,12 @@ function join(
   };
   peer.onError((error) => {
     if (error.code === "relay-failed") session.relayFailed = true;
-    // A banned peer that fails to redial is not someone the user can't reach.
-    else if (error.code === "peer-connect-failed" && !guard.banned(error.peerId))
+    else if (error.code === "peer-connect-failed") {
+      // A banned peer that fails to redial is not someone the user can't reach; with a relay,
+      // the document still syncs through it, so only a failure through TURN is news.
+      if (guard.banned(error.peerId) || (RELAY_URL && !error.turnConfigured)) return;
       session.unreachable.set(error.peerId, Date.now());
-    else return;
+    } else return;
     changed();
   });
   onPeerJoin((peerId) => {
@@ -202,13 +210,13 @@ export function startSync(
     const strategy = strategyFromHash(location.hash);
     const via = parseHash(location.hash).get("via");
     if (via && via !== strategy) console.warn(`Unknown via "${via}": using nostr`);
-    loadSignaling(strategy)
-      .then((signaling) => {
+    Promise.all([loadSignaling(strategy), iceConfig(RELAY_URL, { relayOnly: RELAY_ONLY })])
+      .then(([signaling, ice]) => {
         if (session || room !== joining) return;
         // The link changed strategy while this one loaded.
         if (strategyFromHash(location.hash) !== strategy) return connect();
         try {
-          session = join(strategy, signaling, joining, presence, refresh);
+          session = join(strategy, signaling, ice, joining, presence, refresh);
         } catch {
           // No WebRTC or WebCrypto: stay local.
         }
@@ -280,12 +288,10 @@ export function startSync(
   setInterval(refresh, POLL_MS);
   refresh();
 
-  // Only builds with a relay contain or load it.
-  const relayUrl = import.meta.env.VITE_RELAY_URL;
-  if (relayUrl) {
+  if (RELAY_URL) {
     import("./relay")
       .then(({ startRelay }) => {
-        relay = startRelay(relayUrl, refresh);
+        relay = startRelay(RELAY_URL, refresh);
       })
       .catch(ignore);
   }
