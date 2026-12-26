@@ -5,7 +5,7 @@ import { Input } from "./input/input";
 import { startPersistence } from "./persist";
 import { screenToWorld } from "./render/camera";
 import { Renderer } from "./render/renderer";
-import { currentRoom, onRoomOpen, startRooms } from "./room";
+import { currentRoom, onRoomClose, onRoomOpen, startRooms } from "./room";
 import { registerTools } from "./tools";
 import { getActiveTool, getTools } from "./tools/registry";
 import { bindPresence } from "./ui/people";
@@ -13,6 +13,7 @@ import { mountShell } from "./ui/shell";
 import { bindShortcuts } from "./ui/shortcuts";
 import { showMessage, trackView } from "./ui/status";
 import { getState, setState } from "./ui/store";
+import { createTextEditor } from "./ui/text-editor";
 
 // iOS Safari ignores touch-action for pinch zoom; cancel its gesture events.
 for (const type of ["gesturestart", "gesturechange"]) {
@@ -37,6 +38,7 @@ const tools = registerTools({
     const [w, h] = renderer.getSize();
     return screenToWorld(renderer.getCamera(), w / 2, h / 2);
   },
+  setEditor: (edit) => editor.show(edit),
 });
 mountShell(document.getElementById("app") as HTMLElement);
 
@@ -44,15 +46,17 @@ const canvas = document.createElement("canvas");
 document.querySelector('[data-slot="canvas"]')?.append(canvas);
 const renderer = new Renderer(canvas);
 const presence = bindPresence(canvas, renderer);
+const editor = createTextEditor(canvas, renderer, tools.text);
+onRoomClose(() => tools.text.commit());
 let detachSelect = () => {};
 onRoomOpen((room) => {
   renderer.setDoc(room.doc);
   detachSelect();
-  detachSelect = tools.attach(room.doc);
+  detachSelect = tools.select.attach(room.doc);
 });
 startPersistence(renderer);
 registerCoreCommands(renderer);
-tools.registerCommands();
+tools.select.registerCommands();
 bindShortcuts();
 trackView(canvas, renderer);
 const input = new Input({

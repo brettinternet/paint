@@ -300,6 +300,7 @@ button[aria-disabled="true"] .icon {
 
 .choice[aria-pressed="true"] {
   background: #000080;
+  color: #fff;
   box-shadow: none;
 }
 
@@ -311,6 +312,8 @@ button[aria-disabled="true"] .icon {
   position: relative;
   grid-area: view;
   min-height: 0;
+  /* Not scrollable, so revealing the text editor never shifts the canvas. */
+  overflow: clip;
   background: #fff;
   box-shadow: var(--sunken);
 }
@@ -324,6 +327,30 @@ button[aria-disabled="true"] .icon {
   width: calc(100% - 4px);
   height: calc(100% - 4px);
   touch-action: none;
+}
+
+/* Glyphs and caret sit on the bitmap font's cells; the rasterizer draws the visible text. */
+.text-editor {
+  position: absolute;
+  box-sizing: content-box;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: var(--px, 1px) dashed #000;
+  outline-offset: var(--px, 1px);
+  overflow: hidden;
+  resize: none;
+  background: transparent;
+  color: transparent;
+  caret-color: #000;
+  font-family: monospace;
+  white-space: pre;
+  transform-origin: 0 0;
+  touch-action: manipulation;
+}
+
+.text-editor::selection {
+  background: rgb(0 0 128 / 30%);
 }
 
 .palette {

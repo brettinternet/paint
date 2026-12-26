@@ -1,5 +1,6 @@
 import type { Shape } from "../doc";
 import { ellipse, line, type Raster, rect, spray, stamp, type Tip, tipOffset } from "./raster";
+import { clampScale, text, textSize } from "./text";
 
 /** World-pixel bounds [x0, x1) × [y0, y1). */
 export type Bounds = { x0: number; y0: number; x1: number; y1: number };
@@ -86,6 +87,12 @@ export function shapeBounds(shape: Shape): Bounds | undefined {
         y1: shape.y + maxY + o + size,
       };
     }
+    case "text": {
+      if (typeof shape.text !== "string") return undefined;
+      const { width, height } = textSize(shape.text, clampScale(shape.scale));
+      if (width <= 0) return undefined;
+      return { x0: shape.x, y0: shape.y, x1: shape.x + width, y1: shape.y + height };
+    }
     default:
       return undefined;
   }
@@ -108,7 +115,7 @@ export function unionBounds(shapes: Iterable<Shape>): Bounds | undefined {
   return out;
 }
 
-/** Draws one shape into `r`. Text and fills draw nothing yet. */
+/** Draws one shape into `r`. Fills draw nothing yet. */
 export function drawShape(r: Raster, shape: Shape): void {
   switch (shape.type) {
     case "rect":
@@ -144,6 +151,12 @@ export function drawShape(r: Raster, shape: Shape): void {
         px = nx;
         py = ny;
       }
+      return;
+    }
+    case "text": {
+      const c = color(shape.stroke);
+      if (c === undefined || typeof shape.text !== "string") return;
+      text(r, shape.x, shape.y, shape.text, clampScale(shape.scale), c);
       return;
     }
   }

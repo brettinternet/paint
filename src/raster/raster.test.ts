@@ -92,6 +92,83 @@ describe("golden buffers", () => {
   });
 });
 
+describe("text", () => {
+  const shape = (text: string, scale: number): Shape => ({
+    id: "t",
+    type: "text",
+    z: 1,
+    x: 0,
+    y: 0,
+    text,
+    scale,
+    stroke: 1,
+  });
+  const drawText = (text: string, scale: number) => {
+    const s = shape(text, scale);
+    const b = shapeBounds(s);
+    if (!b) throw new Error("no bounds");
+    return draw(b.x1, b.y1, (r) => drawShape(r, s));
+  };
+  const blank = (w: number, n: number) => Array<string>(n).fill(".".repeat(w));
+
+  test("glyphs at scale 1 fill 6 × 12 cells in the stroke color", () => {
+    expect(drawText("Hi", 1)).toEqual([
+      "............",
+      "1...1...1...",
+      "1...1.......",
+      "1...1..11...",
+      "11111...1...",
+      "1...1...1...",
+      "1...1...1...",
+      "1...1...1...",
+      "1...1...11..",
+      ...blank(12, 3),
+    ]);
+  });
+
+  test("scale 2 doubles every font pixel; lines stack a cell apart", () => {
+    const i = [
+      "............",
+      "....11......",
+      "............",
+      "..1111......",
+      "....11......",
+      "....11......",
+      "....11......",
+      "....11......",
+      "....1111....",
+      "............",
+      "............",
+      "............",
+    ].flatMap((row) => [row, row]);
+    expect(drawText("i\ni", 2)).toEqual([...i, ...i]);
+  });
+
+  test("a character outside the font draws a box; bounds span the widest line", () => {
+    expect(drawText("\u4e00", 1)).toEqual([
+      "......",
+      "11111.",
+      "1...1.",
+      "1...1.",
+      "1...1.",
+      "1...1.",
+      "1...1.",
+      "1...1.",
+      "1...1.",
+      "1...1.",
+      "11111.",
+      ...blank(6, 1),
+    ]);
+    expect(shapeBounds({ ...shape("ab\nc\u{1F600}d", 3), x: 5, y: -4 })).toEqual({
+      x0: 5,
+      y0: -4,
+      x1: 5 + 3 * 6 * 3,
+      y1: -4 + 2 * 12 * 3,
+    });
+    expect(shapeBounds(shape("", 1))).toBeUndefined();
+  });
+});
+
 describe("brush tips", () => {
   const brush = (tip: Tip, size: number): Shape => ({
     id: "b",
@@ -288,6 +365,7 @@ describe("tile boundaries", () => {
       seed: 99,
       size: 3,
     },
+    { id: "t", type: "text", z: 7, x: -11, y: -13, text: "Aé\n一g", stroke: 2, scale: 2 },
   ];
 
   test("drawing into 8×8 tiles and stitching equals drawing into one buffer", () => {

@@ -24,6 +24,8 @@ A multiplayer whiteboard that looks like MS Paint from Windows 95/98. It runs en
 
 The UI font is [Pixelify Sans](https://github.com/eifetx/Pixelify-Sans) by the Pixelify Sans Project Authors, under the SIL Open Font License 1.1. It is bundled in `src/ui/fonts/` beside its license, `OFL.txt`.
 
+Text on the canvas is drawn from [Spleen](https://github.com/fcambus/spleen) 6×12 by Frederic Cambus, under the BSD 2-Clause License. The BDF source is in `src/raster/font/` beside its license, `LICENSE`; `bun run glyphs` (part of every build) converts it to the glyph table in `src/raster/glyphs.ts`.
+
 ## Trade-offs of peer to peer
 
 - **Strict NATs.** Without TURN, roughly one peer pair in eight (carrier-grade NAT, locked-down corporate networks) can't connect directly.

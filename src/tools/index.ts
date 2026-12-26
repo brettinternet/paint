@@ -7,14 +7,19 @@ import { type SelectHost, selectTool } from "./select";
 import { ellipseTool, rectTool } from "./shape";
 import { sprayTool } from "./spray";
 import * as stub from "./stubs";
+import { type TextHost, textTool } from "./text";
 
 /**
  * Registers every tool in toolbox order. Call once, before the shell mounts. The select tool is
  * returned: `attach` it to each document, and call `registerCommands` after the history commands so
- * the Edit menu lists them in order.
+ * the Edit menu lists them in order. The text tool is returned for its editor.
  */
-export function registerTools(host: SelectHost): ReturnType<typeof selectTool> {
-  const select = selectTool(host);
+export function registerTools(host: SelectHost & TextHost): {
+  select: ReturnType<typeof selectTool>;
+  text: ReturnType<typeof textTool>;
+} {
+  const text = textTool(host);
+  const select = selectTool(host, text.reopen);
   for (const tool of [
     select.tool,
     pencilTool(host),
@@ -25,9 +30,9 @@ export function registerTools(host: SelectHost): ReturnType<typeof selectTool> {
     ellipseTool(host),
     stub.fill,
     eraserTool(host),
-    stub.text,
+    text.tool,
   ]) {
     registerTool(tool);
   }
-  return select;
+  return { select, text };
 }
