@@ -7,9 +7,11 @@ export type State = {
   readonly secondary: number;
   /** Per-tool option values, keyed by tool id, then option key. */
   readonly options: Readonly<Record<string, Readonly<Record<string, OptionValue>>>>;
+  /** Selected shape ids. */
+  readonly selection: readonly string[];
 };
 
-let state: State = { tool: "", primary: 0, secondary: 8, options: {} };
+let state: State = { tool: "", primary: 0, secondary: 8, options: {}, selection: [] };
 const listeners = new Set<() => void>();
 
 export function getState(): State {

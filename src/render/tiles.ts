@@ -80,6 +80,21 @@ export class TileIndex {
     this.hidden = new Set(ids);
   }
 
+  /** Committed shapes, hidden or not, whose bounds overlap `b`, in stacking order. */
+  query(b: Bounds): Shape[] {
+    const ids = new Set<string>();
+    forEachTile(b, (tx, ty) => {
+      for (const id of this.tiles.get(tileKey(tx, ty))?.ids ?? []) ids.add(id);
+    });
+    const out: Shape[] = [];
+    for (const id of ids) {
+      const shape = this.shapes.get(id);
+      const s = shape && shapeBounds(shape);
+      if (shape && s && s.x0 < b.x1 && b.x0 < s.x1 && s.y0 < b.y1 && b.y0 < s.y1) out.push(shape);
+    }
+    return out.sort(byStackingOrder);
+  }
+
   /** Whether any committed shape intersects the tile. */
   has(key: string): boolean {
     return this.tiles.has(key);

@@ -182,7 +182,8 @@ button[aria-disabled="true"] .icon {
 }
 
 .menu[hidden],
-.tooltip[hidden] {
+.tooltip[hidden],
+.command[hidden] {
   display: none;
 }
 

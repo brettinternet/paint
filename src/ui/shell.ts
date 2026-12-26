@@ -1,5 +1,5 @@
 import "./shell.css";
-import { getCommand, isEnabled, onCommandsChanged, runCommand } from "../commands/registry";
+import { commandButton } from "./button";
 import { iconImage, mirror, pixelIcon } from "./icon";
 import { createMenus } from "./menus";
 import { createPalette } from "./palette";
@@ -40,23 +40,6 @@ function slot(name: string): HTMLElement {
   return node;
 }
 
-/** A button bound to a registered command: it runs it, and follows its label and enabled state. */
-function command(id: string, icon: string): HTMLButtonElement {
-  const button = element("button", "command", iconImage(icon)) as HTMLButtonElement;
-  button.type = "button";
-  button.dataset.command = id;
-  button.addEventListener("click", () => runCommand(id));
-  const render = () => {
-    const registered = getCommand(id);
-    button.ariaLabel = registered?.label ?? null;
-    // aria-disabled rather than disabled, so a disabled command still gets its tooltip and hint.
-    button.ariaDisabled = String(!registered || !isEnabled(registered));
-  };
-  onCommandsChanged(render);
-  render();
-  return button;
-}
-
 /** Builds the Paint window. Layout is CSS only: one DOM tree, two grid arrangements. */
 export function mountShell(root: HTMLElement): void {
   const appIcon = iconImage(`${import.meta.env.BASE_URL}favicon.svg`);
@@ -78,8 +61,8 @@ export function mountShell(root: HTMLElement): void {
     element(
       "div",
       "history",
-      command("edit.undo", pixelIcon(undoArt)),
-      command("edit.redo", pixelIcon(mirror(undoArt))),
+      commandButton("edit.undo", pixelIcon(undoArt)),
+      commandButton("edit.redo", pixelIcon(mirror(undoArt))),
     ),
   );
   menubar.ariaLabel = "Menu";

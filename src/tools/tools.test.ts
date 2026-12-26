@@ -1,12 +1,15 @@
 import { beforeEach, describe, expect, test } from "bun:test";
+import { runCommand } from "../commands/registry";
 import { type NewShape, PaintDoc, type Shape } from "../doc";
 import { Input, type RawPointer } from "../input/input";
-import { setState, setToolOption } from "../ui/store";
+import { TileIndex } from "../render/tiles";
+import { getState, setState, setToolOption } from "../ui/store";
 import { brushTool } from "./brush";
 import { type DrawHost, MAX_POINTS } from "./draw";
 import { lineTool } from "./line";
 import { pencilTool } from "./pencil";
 import type { Point, Tool, ToolEvent } from "./registry";
+import { selectTool } from "./select";
 import { ellipseTool, rectTool } from "./shape";
 import { sprayTool } from "./spray";
 
@@ -47,7 +50,7 @@ function drag(tool: Tool, path: readonly Point[], extra: Partial<ToolEvent> = {}
 const committed = (doc: PaintDoc) => doc.shapes().map(({ id, z, ...rest }) => rest);
 
 beforeEach(() => {
-  setState({ primary: 0, secondary: 8, options: {} });
+  setState({ tool: "select", primary: 0, secondary: 8, options: {}, selection: [] });
 });
 
 describe("commit", () => {
@@ -375,5 +378,126 @@ describe("colors and fill modes", () => {
       );
       expect(committed(doc)).toEqual([{ type: "rect", x: 0, y: 0, w: 6, h: 6, ...expected }]);
     }
+  });
+});
+
+describe("select", () => {
+  function selectSetup(zoom = 1) {
+    const { doc, host } = setup();
+    const index = new TileIndex();
+    index.attach(doc);
+    const select = selectTool({
+      ...host,
+      zoom: () => zoom,
+      query: (b) => index.query(b),
+      setHidden: () => {},
+      setOverlay: () => {},
+    });
+    select.attach(doc);
+    const tap = (x: number, y: number, extra: Partial<ToolEvent> = {}) => {
+      drag(select.tool, [[x, y]], extra);
+      return getState().selection;
+    };
+    return { doc, host, select, tap };
+  }
+
+  test("a tap hits drawn pixels within 4 CSS px for mouse and pen, 12 for touch, at any zoom", () => {
+    const { doc, tap } = selectSetup();
+    // Outline pixels at x = 0..19, y = 0..19; the inside is empty.
+    const rect = doc.add({ type: "rect", x: 0, y: 0, w: 20, h: 20, stroke: 0 });
+    expect(tap(10, 10)).toEqual([]);
+    expect(tap(23, 10)).toEqual([rect]);
+    expect(tap(24, 10)).toEqual([]);
+    expect(tap(24, 10, { pointer: "pen" })).toEqual([]);
+    expect(tap(31, 10, { pointer: "touch" })).toEqual([rect]);
+    expect(tap(32, 10, { pointer: "touch" })).toEqual([]);
+
+    const zoomed = selectSetup(2);
+    const r2 = zoomed.doc.add({ type: "rect", x: 0, y: 0, w: 20, h: 20, stroke: 0 });
+    expect(zoomed.tap(21, 10)).toEqual([r2]);
+    expect(zoomed.tap(22, 10)).toEqual([]);
+  });
+
+  test("the topmost shape wins and Shift+tap toggles membership", () => {
+    const { doc, tap } = selectSetup();
+    const rect = doc.add({ type: "rect", x: 0, y: 0, w: 20, h: 20, fill: 1 });
+    const line = doc.add({ type: "line", x: 10, y: -5, points: [0, 0, 0, 30], stroke: 0 });
+    expect(tap(10, 10)).toEqual([line]);
+    expect(tap(3, 3)).toEqual([rect]);
+    expect(tap(10, 10, { shift: true })).toEqual([rect, line]);
+    expect(tap(3, 3, { shift: true })).toEqual([line]);
+    expect(tap(50, 50, { shift: true })).toEqual([line]);
+    expect(tap(50, 50)).toEqual([]);
+  });
+
+  test("a 1px line is selected by touch from 10 CSS px away at 200% zoom", () => {
+    const { doc, tap } = selectSetup(2);
+    const flat = doc.add({ type: "line", x: 0, y: 50, points: [0, 0, 100, 0], stroke: 0 });
+    // 10 CSS px is 5 world px beyond the line's pixel row [50, 51): pixel 56 below, 44 above.
+    expect(tap(40, 56, { pointer: "touch" })).toEqual([flat]);
+    expect(tap(40, 44, { pointer: "touch" })).toEqual([flat]);
+  });
+
+  test("a marquee selects the shapes whose pixels it touches; Shift adds", () => {
+    const { doc, select } = selectSetup();
+    const rect = doc.add({ type: "rect", x: 0, y: 0, w: 20, h: 20, stroke: 0 });
+    const dot = doc.add({ type: "path", brush: "pencil", x: 40, y: 40, points: [0, 0], stroke: 0 });
+    const marquee = (from: Point, to: Point, extra: Partial<ToolEvent> = {}) => {
+      drag(select.tool, [from, to], extra);
+      return getState().selection;
+    };
+    expect(marquee([5, 5], [15, 15])).toEqual([]);
+    expect(marquee([15, 15], [25, 25])).toEqual([rect]);
+    expect(marquee([45, 45], [40, 40], { shift: true })).toEqual([rect, dot]);
+  });
+
+  test("dragging a selection moves it as a draft, then commits one step that one undo reverts", () => {
+    const { doc, host, select, tap } = selectSetup();
+    const a = doc.add({ type: "rect", x: 0, y: 0, w: 10, h: 10, fill: 1 });
+    const b = doc.add({ type: "line", x: 30, y: 0, points: [0, 0, 10, 10], stroke: 0 });
+    tap(5, 5);
+    tap(35, 5, { shift: true });
+    const before = doc.shapes();
+    const steps = doc.undoManager.undoStack.length;
+    const moved = [
+      [a, 20, 7],
+      [b, 50, 7],
+    ];
+
+    select.tool.down?.(at(5, 5));
+    select.tool.move?.({ ...at(25, 12), points: [[25, 12]] });
+    expect(doc.shapes()).toEqual(before);
+    expect(host.drafts.map((s) => [s.id, s.x, s.y])).toEqual(moved);
+    select.tool.cancel?.();
+    expect(host.drafts).toEqual([]);
+    expect(doc.shapes()).toEqual(before);
+
+    drag(select.tool, [
+      [5, 5],
+      [25, 12],
+    ]);
+    expect(doc.shapes().map((s) => [s.id, s.x, s.y])).toEqual(moved);
+    expect(doc.undoManager.undoStack).toHaveLength(steps + 1);
+    expect(getState().selection).toEqual([a, b]);
+    doc.undo();
+    expect(doc.shapes()).toEqual(before);
+  });
+
+  test("Delete removes the selection and undo restores it in the same stacking order", () => {
+    const { doc, select, tap } = selectSetup();
+    select.registerCommands();
+    const [a, b, c] = [0, 10, 20].map((x) =>
+      doc.add({ type: "rect", x, y: 0, w: 15, h: 15, fill: 1 }),
+    ) as [string, string, string];
+    const before = doc.shapes();
+    expect(runCommand("edit.delete")).toBe(false);
+    tap(2, 2);
+    tap(12, 2, { shift: true });
+    expect(getState().selection).toEqual([a, b]);
+    expect(runCommand("edit.delete")).toBe(true);
+    expect(doc.shapes().map((s) => s.id)).toEqual([c]);
+    expect(getState().selection).toEqual([]);
+    doc.undo();
+    expect(doc.shapes()).toEqual(before);
   });
 });
