@@ -79,7 +79,7 @@ It is a blind append-only log, not a Yjs peer:
 
 ```ts
 doc.getMap("shapes"); // Y.Map<id, Y.Map>: one entry per shape
-doc.getMap("meta"); // { v: 1 } schema version
+doc.getMap("meta"); // { v: 1, bg?: number } schema version and optional canvas background palette index (default 8, White)
 
 type Shape = {
     id: string;
@@ -125,7 +125,7 @@ There is one renderer and no anti-aliased mode.
 - **Budgeting:** tile rasterization is time-sliced (about 4 ms per frame, nearest the viewport center first). The tile cache is LRU-bounded.
 - **Camera:** `{x, y, zoom}`, zoom 25%–1600%. At rest, zoom ≥ 100% settles where zoom × DPR is an integer, so world pixels are uniform blocks.
 - **Overlay:** selection marquee, remote cursors, and the text editor sit on a separate screen-space layer.
-- **Fill bucket:** computed once at the click. Rasterize a 2048×2048 world-pixel window around the seed, flood-fill (4-connected) over cells that show the seed's color (empty background counts as white), and store the region as a `fill` shape. A flood that reaches the window edge is an unclosed area: nothing is written and the user is told. Peers render the stored region and never re-flood, so the result cannot differ between peers or app versions. A fill does not follow shapes that move later, same as Paint.
+- **Fill bucket:** computed once at the click. Rasterize a 2048×2048 world-pixel window around the seed, flood-fill (4-connected) over cells that show the seed's color (empty cells count as the canvas background color), and store the region as a `fill` shape. A flood that reaches the window edge is an unclosed area: nothing is written and the user is told. Peers render the stored region and never re-flood, so the result cannot differ between peers or app versions. A fill does not follow shapes that move later, same as Paint. A separate "Fill background" action sets the canvas background color (`meta.bg`) to the primary color as one undoable edit (disabled in the public lobby).
 - **Export & archiving:** PNG is rendered from the rasterizer, not from the screen, at an integer scale. Vector archiving saves a standalone `.paint.svg` (semantic SVG with `shape-rendering="crispEdges"` and the lossless `{ v: 1, shapes }` scene embedded in `<metadata>`), with no pixel ceiling.
 
 ## Input
@@ -157,7 +157,7 @@ Pointer Events only. The canvas has `touch-action: none`, uses pointer capture, 
 | Spray can           | A    | Seeded dots along the pointer path; dwelling adds more                                                                                                                                           |
 | Line                | L    | Straight line, width 1–5. Constrain snaps to 45°. Optional arrowheads (M7).                                                                                                                      |
 | Rectangle / Ellipse | R, O | Outline, outline + fill, or solid (Paint's three modes). Constrain makes a square or circle.                                                                                                     |
-| Fill                | F    | Fills the enclosed area under the pointer, once                                                                                                                                                  |
+| Fill                | F    | Fills the enclosed area under the pointer, once. Action button (and Edit → Fill background) sets the canvas background to the primary color.                                                     |
 | Eraser              | E    | Deletes the shapes it touches. To paint over part of something, use the brush in white.                                                                                                          |
 | Text                | T    | Tap to place and type. Classic bitmap font (default) or smooth system Sans, Serif, and Mono at 1–4× size. Tap existing text to edit it. A card color makes it a sticky note with word wrap (M7). |
 | Stamp               | S    | Tap to stick an emoji or an animated sticker, or to send a reaction that floats away (M7).                                                                                                       |
@@ -246,6 +246,7 @@ Modern whiteboard features, each shaped so Paint could have shipped it. There is
 - Shapes that break the data-model bounds, span more than 32,768 px, or that readers would skip (unknown types included: the lobby gives up forward compatibility), are never read and are deleted on arrival by every client. A peer over its message or byte budget is disconnected and ignored for the session, never dropped update by update, and is disconnected again whenever it is redialed.
 - The lobby is not written to IndexedDB (not even Trystero's identity) or the relay. It is empty when nobody is there.
 - Cursor chat is off in the lobby, so strangers cannot put text on each other's screens (M7).
+- The canvas background is locked to white in the lobby; background overrides are deleted on arrival.
 
 ## Performance budgets
 

@@ -19,9 +19,11 @@ import { type TextHost, textTool } from "./text";
 export function registerTools(host: SelectHost & TextHost & FillHost & StampHost & PencilHost): {
   select: ReturnType<typeof selectTool>;
   text: ReturnType<typeof textTool>;
+  fill: ReturnType<typeof fillTool>;
 } {
   const text = textTool(host);
   const select = selectTool(host, text.reopen);
+  const fill = fillTool(host);
   for (const tool of [
     select.tool,
     pencilTool(host),
@@ -30,7 +32,7 @@ export function registerTools(host: SelectHost & TextHost & FillHost & StampHost
     lineTool(host),
     rectTool(host),
     ellipseTool(host),
-    fillTool(host),
+    fill,
     eraserTool(host),
     text.tool,
     stampTool(host),
@@ -39,5 +41,5 @@ export function registerTools(host: SelectHost & TextHost & FillHost & StampHost
   }
   // Like Paint, open ready to draw: a room link's first stroke is a stroke.
   setState({ tool: "pencil" });
-  return { select, text };
+  return { select, text, fill };
 }

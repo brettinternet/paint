@@ -6,7 +6,7 @@ import {
   type Shape,
   validateShape,
 } from "./doc";
-import { PALETTE } from "./palette";
+import { DEFAULT_BACKGROUND, PALETTE } from "./palette";
 import { decodeSpans } from "./raster/fill";
 import { GLYPH_HEIGHT } from "./raster/glyphs";
 import { detectImageMime, isValidImageBytes } from "./raster/image";
@@ -35,7 +35,8 @@ import {
 export const ARCHIVE_NS = "https://brett.cloud/paint/v1";
 export const MAX_ARCHIVE_BYTES = 16 * 1024 * 1024;
 
-export type ArchiveResult = { ok: true; shapes: NewShape[] } | { ok: false; error: string };
+export type ArchiveResult =
+  { ok: true; shapes: NewShape[]; bg?: number } | { ok: false; error: string };
 
 const hexOf = (index: number | undefined): string | undefined =>
   index !== undefined && Number.isInteger(index) && index >= 0 && index < PALETTE.length
@@ -86,8 +87,8 @@ function escapeXml(text: string): string {
   return out;
 }
 
-/** Serializes `shapes` (in stacking order) into the lossless `{ v, shapes }` JSON string. */
-export function encodeArchiveJson(shapes: readonly Shape[]): string {
+/** Serializes `shapes` (in stacking order) into the lossless `{ v, bg?, shapes }` JSON string. */
+export function encodeArchiveJson(shapes: readonly Shape[], bg = DEFAULT_BACKGROUND): string {
   const serialized = shapes.map((shape) => {
     const out: Record<string, unknown> = { type: shape.type };
     for (const key of SHAPE_KEYS) {
@@ -101,7 +102,11 @@ export function encodeArchiveJson(shapes: readonly Shape[]): string {
     }
     return out;
   });
-  return JSON.stringify({ v: SCHEMA_VERSION, shapes: serialized });
+  const payload =
+    bg !== DEFAULT_BACKGROUND && hexOf(bg) !== undefined
+      ? { v: SCHEMA_VERSION, bg, shapes: serialized }
+      : { v: SCHEMA_VERSION, shapes: serialized };
+  return JSON.stringify(payload);
 }
 
 type RectRun = { x: number; y: number; w: number; h: number };
@@ -334,16 +339,17 @@ function shapeToSvg(shape: Shape): string {
  * Encodes `shapes` (in stacking order) as a standalone `.paint.svg` vector archive: viewable in any
  * SVG renderer and losslessly restorable from its embedded `<metadata>` payload.
  */
-export function encodeSvg(shapes: readonly Shape[]): string {
+export function encodeSvg(shapes: readonly Shape[], bg = DEFAULT_BACKGROUND): string {
   const b = exportBounds(shapes) ?? { x0: 0, y0: 0, x1: 16, y1: 16 };
   const w = b.x1 - b.x0;
   const h = b.y1 - b.y0;
-  const json = encodeArchiveJson(shapes).replaceAll("]]>", "]]]]><![CDATA[>");
+  const bgHex = hexOf(bg) ?? "#ffffff";
+  const json = encodeArchiveJson(shapes, bg).replaceAll("]]>", "]]]]><![CDATA[>");
   const body = shapes.map(shapeToSvg).filter(Boolean).join("");
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${b.x0} ${b.y0} ${w} ${h}" width="${w}" height="${h}">` +
     `<metadata><paint:doc xmlns:paint="${ARCHIVE_NS}"><![CDATA[${json}]]></paint:doc></metadata>` +
-    `<rect x="${b.x0}" y="${b.y0}" width="${w}" height="${h}" fill="#ffffff"/>` +
+    `<rect x="${b.x0}" y="${b.y0}" width="${w}" height="${h}" fill="${bgHex}"/>` +
     `<g shape-rendering="crispEdges">${body}</g>` +
     "</svg>"
   );
@@ -447,9 +453,15 @@ function parseJsonPayload(text: string): ArchiveResult {
   if (!data || typeof data !== "object" || Array.isArray(data)) {
     return { ok: false, error: "Not a Paint archive" };
   }
-  const { v, shapes } = data as { v?: unknown; shapes?: unknown };
+  const { v, bg, shapes } = data as { v?: unknown; bg?: unknown; shapes?: unknown };
   if (v !== SCHEMA_VERSION) {
     return { ok: false, error: "Unsupported archive version" };
+  }
+  if (
+    bg !== undefined &&
+    (typeof bg !== "number" || !Number.isInteger(bg) || bg < 0 || bg >= PALETTE.length)
+  ) {
+    return { ok: false, error: "Invalid background color in archive" };
   }
   if (!Array.isArray(shapes)) {
     return { ok: false, error: "Not a Paint archive" };
@@ -480,7 +492,7 @@ function parseJsonPayload(text: string): ArchiveResult {
     if (!shape) return { ok: false, error: "Invalid or out-of-bounds shape in archive" };
     out.push(shape);
   }
-  return { ok: true, shapes: out };
+  return bg !== undefined ? { ok: true, shapes: out, bg } : { ok: true, shapes: out };
 }
 
 /**

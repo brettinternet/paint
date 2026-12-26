@@ -17,3 +17,6 @@ export const PALETTE = [
   { hex: "#0000ff", name: "Blue" },
   { hex: "#ff00ff", name: "Fuchsia" },
 ] as const;
+
+/** Default canvas background color (White). */
+export const DEFAULT_BACKGROUND = 8;

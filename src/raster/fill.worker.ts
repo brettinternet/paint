@@ -4,7 +4,14 @@ import { FILL_WINDOW, type FillRegion, floodFill } from "./fill";
 import { createRaster, EMPTY } from "./raster";
 import { drawShape } from "./shape";
 
-export type FillRequest = { id: number; shapes: Shape[]; x: number; y: number; color: number };
+export type FillRequest = {
+  id: number;
+  shapes: Shape[];
+  x: number;
+  y: number;
+  color: number;
+  bg: number;
+};
 export type FillResponse = { id: number; result: FillRegion | "same" | "open" };
 
 const half = FILL_WINDOW / 2;
@@ -15,11 +22,11 @@ const scope = globalThis as unknown as {
   postMessage(message: FillResponse, transfer: Transferable[]): void;
 };
 
-scope.onmessage = ({ data: { id, shapes, x, y, color } }) => {
+scope.onmessage = ({ data: { id, shapes, x, y, color, bg } }) => {
   scratch.x = x - half;
   scratch.y = y - half;
   scratch.data.fill(EMPTY);
   for (const shape of shapes) drawShape(scratch, shape);
-  const result = floodFill(scratch, x, y, color);
+  const result = floodFill(scratch, x, y, color, bg);
   scope.postMessage({ id, result }, typeof result === "string" ? [] : [result.spans.buffer]);
 };

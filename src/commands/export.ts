@@ -4,6 +4,7 @@ import { encodeSvg, MAX_ARCHIVE_BYTES, parseArchive, placeArchiveShapes } from "
 import type { NewShape, PaintDoc, Shape } from "../doc";
 import { decodeImageBytes, encodeImageBlob } from "../images";
 import { isEditable } from "../input/dom";
+import { DEFAULT_BACKGROUND } from "../palette";
 import { drawNativeEmoji } from "../raster/emoji";
 import { IMAGE_ROOM_LIMIT_RATIO, IMAGE_ROOM_WARN_RATIO, isRasterImageFile } from "../raster/image";
 import { rgbaTable } from "../raster/palette";
@@ -65,6 +66,7 @@ async function renderRgbaPng(
   shapes: readonly Shape[],
   bounds: Bounds,
   scale: number,
+  bg = DEFAULT_BACKGROUND,
 ): Promise<Blob> {
   const canvas = document.createElement("canvas");
   canvas.width = (bounds.x1 - bounds.x0) * scale;
@@ -79,8 +81,9 @@ async function renderRgbaPng(
         if (bitmap) bitmaps.set(shape.id, bitmap);
       }
     }
-    blitIndexed(ctx, rasterizeShapes(shapes, bounds), 0, 0, scale, rgbaTable(0xffffffff));
     const transparent = rgbaTable(0);
+    const bgRgba = transparent[bg] || 0xffffffff;
+    blitIndexed(ctx, rasterizeShapes(shapes, bounds), 0, 0, scale, rgbaTable(bgRgba));
     const dx = (wx: number) => (wx - bounds.x0) * scale;
     const dy = (wy: number) => (wy - bounds.y0) * scale;
     const clip = (a: Bounds, b: Bounds): Bounds | undefined => {
@@ -167,8 +170,9 @@ function renderPng(): Promise<Blob> | undefined {
     showMessage(TOO_LARGE);
     return undefined;
   }
-  if (shapes.some(drawsNative)) return renderRgbaPng(shapes, bounds, scale);
-  return encodePng(rasterizeShapes(shapes, bounds), scale).then(
+  const bg = currentRoom().doc.background();
+  if (shapes.some(drawsNative)) return renderRgbaPng(shapes, bounds, scale, bg);
+  return encodePng(rasterizeShapes(shapes, bounds), scale, bg).then(
     (png) => new Blob([png], { type: "image/png" }),
   );
 }
@@ -205,16 +209,29 @@ function canShareFiles(): boolean {
  * current room when it is private and empty; otherwise opens a fresh room so an active board (or
  * the public lobby) is never clobbered.
  */
-export function openArchiveShapes(shapes: readonly NewShape[], view: CommandView): string[] {
+export function openArchiveShapes(
+  shapes: readonly NewShape[],
+  view: CommandView,
+  bg?: number,
+): string[] {
   if (shapes.length === 0) {
     showMessage("Archive is empty");
     return [];
   }
-  if (currentRoom().doc.shapes().length > 0 || isLobby(currentRoom().id)) {
+  const room = currentRoom();
+  if (
+    room.doc.shapes().length > 0 ||
+    room.doc.background() !== DEFAULT_BACKGROUND ||
+    isLobby(room.id)
+  ) {
     newRoom();
   }
   const { doc } = currentRoom();
-  const live = placeArchiveShapes(doc, shapes);
+  let live: string[] = [];
+  doc.batch(() => {
+    if (bg !== undefined) doc.setBackground(bg);
+    live = placeArchiveShapes(doc, shapes);
+  });
   setState({ selection: [] });
   const bounds = unionBounds(doc.shapes());
   if (bounds) {
@@ -244,7 +261,9 @@ export function importArchiveShapes(
   return live;
 }
 
-async function readArchiveFile(file: File): Promise<NewShape[] | undefined> {
+async function readArchiveFile(
+  file: File,
+): Promise<{ shapes: NewShape[]; bg?: number } | undefined> {
   if (file.size > MAX_ARCHIVE_BYTES) {
     showMessage("Archive is too large");
     return undefined;
@@ -260,7 +279,9 @@ async function readArchiveFile(file: File): Promise<NewShape[] | undefined> {
       showMessage("Archive is empty");
       return undefined;
     }
-    return result.shapes;
+    return result.bg !== undefined
+      ? { shapes: result.shapes, bg: result.bg }
+      : { shapes: result.shapes };
   } catch {
     showMessage("Could not read archive");
     return undefined;
@@ -460,8 +481,8 @@ export function bindArchiveDrop(target: HTMLElement, view: CommandView): () => v
       void insertImageBlob(file, view, dropPoint);
       return;
     }
-    void readArchiveFile(file).then((shapes) => {
-      if (shapes) importArchiveShapes(currentRoom().doc, shapes, dropPoint);
+    void readArchiveFile(file).then((archive) => {
+      if (archive) importArchiveShapes(currentRoom().doc, archive.shapes, dropPoint);
     });
   };
   target.addEventListener("dragenter", onEnter);
@@ -493,8 +514,8 @@ export function registerExportCommands(view: CommandView, onCopyImage?: () => vo
     shortcut: "Ctrl+O",
     run: () => {
       pickArchive((file) => {
-        void readArchiveFile(file).then((shapes) => {
-          if (shapes) openArchiveShapes(shapes, view);
+        void readArchiveFile(file).then((archive) => {
+          if (archive) openArchiveShapes(archive.shapes, view, archive.bg);
         });
       });
     },
@@ -507,8 +528,8 @@ export function registerExportCommands(view: CommandView, onCopyImage?: () => vo
     menu: "File",
     run: () => {
       pickArchive((file) => {
-        void readArchiveFile(file).then((shapes) => {
-          if (shapes) importArchiveShapes(currentRoom().doc, shapes, viewportCenter(view));
+        void readArchiveFile(file).then((archive) => {
+          if (archive) importArchiveShapes(currentRoom().doc, archive.shapes, viewportCenter(view));
         });
       });
     },
@@ -538,7 +559,7 @@ export function registerExportCommands(view: CommandView, onCopyImage?: () => vo
     run: () => {
       const shapes = exportedShapes();
       if (shapes.length === 0) return;
-      const svg = encodeSvg(shapes);
+      const svg = encodeSvg(shapes, currentRoom().doc.background());
       downloadBlob(new Blob([svg], { type: "image/svg+xml;charset=utf-8" }), fileName("paint.svg"));
     },
   });

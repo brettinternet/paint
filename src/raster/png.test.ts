@@ -83,6 +83,10 @@ test("exported PNG pixels equal the rasterizer's on white with the margin, at 2Ã
   // The margin really is blank.
   expect(pixel(0, 0)).toEqual([255, 255, 255]);
   expect(pixel(width - 1, height - 1)).toEqual([255, 255, 255]);
+
+  // Passing a non-white background fills empty pixels in that palette color.
+  const onBlue = decode(await encodePng(raster, 1, 14));
+  expect(onBlue.pixel(0, 0)).toEqual([0, 0, 255]);
 });
 
 test("an exported sticker shows its first frame", async () => {

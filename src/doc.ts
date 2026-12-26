@@ -1,4 +1,5 @@
 import * as Y from "yjs";
+import { DEFAULT_BACKGROUND, PALETTE } from "./palette";
 import { decodeSpans, FILL_WINDOW } from "./raster/fill";
 import { isValidImageBytes, MAX_IMAGE_WORLD_SIDE } from "./raster/image";
 import { shapeBounds } from "./raster/shape";
@@ -121,6 +122,7 @@ export class PaintDoc {
   readonly ydoc: Y.Doc;
   readonly undoManager: Y.UndoManager;
   private readonly shapesMap: Y.Map<ShapeMap>;
+  private readonly metaMap: Y.Map<number>;
   /** Transaction origin for this client's edits; the only origin the undo manager tracks. */
   private readonly origin = {};
   private readonly limits: Limits | undefined;
@@ -129,10 +131,10 @@ export class PaintDoc {
   constructor(ydoc: Y.Doc = new Y.Doc(), limits?: Limits) {
     this.ydoc = ydoc;
     this.shapesMap = ydoc.getMap("shapes");
+    this.metaMap = ydoc.getMap("meta");
     this.limits = limits;
-    const meta = ydoc.getMap<number>("meta");
-    if (meta.get("v") === undefined) meta.set("v", SCHEMA_VERSION);
-    this.undoManager = new Y.UndoManager(this.shapesMap, {
+    if (this.metaMap.get("v") === undefined) this.metaMap.set("v", SCHEMA_VERSION);
+    this.undoManager = new Y.UndoManager([this.shapesMap, this.metaMap], {
       trackedOrigins: new Set([this.origin]),
       captureTimeout: 0,
     });
@@ -145,8 +147,18 @@ export class PaintDoc {
         }
         this.enforce(ids);
       });
+      this.metaMap.observe(() => this.enforceBackground());
       this.enforce(this.shapesMap.keys());
+      this.enforceBackground();
     }
+  }
+
+  /** Removes any background override in a bounded document (such as the public lobby). */
+  private enforceBackground(): void {
+    if (!this.metaMap.has("bg")) return;
+    this.ydoc.transact(() => {
+      this.metaMap.delete("bg");
+    }, this.limitsOrigin);
   }
 
   /**
@@ -281,6 +293,40 @@ export class PaintDoc {
     return () => this.shapesMap.unobserveDeep(handler);
   }
 
+  /** Current canvas background palette index (defaults to White). */
+  background(): number {
+    if (this.limits) return DEFAULT_BACKGROUND;
+    const bg = this.metaMap.get("bg");
+    return isPaletteColor(bg) ? bg : DEFAULT_BACKGROUND;
+  }
+
+  /** Whether this document allows changing the canvas background color. */
+  canSetBackground(): boolean {
+    return this.limits === undefined;
+  }
+
+  /** Sets the canvas background to palette index `color` as one undoable edit. */
+  setBackground(color: number): void {
+    if (this.limits || !isPaletteColor(color) || this.background() === color) return;
+    this.batch(() => {
+      if (color === DEFAULT_BACKGROUND) this.metaMap.delete("bg");
+      else this.metaMap.set("bg", color);
+    });
+  }
+
+  /** Calls `fn` whenever the effective canvas background color changes (local, remote, or undo). */
+  onBackground(fn: (bg: number) => void): () => void {
+    let last = this.background();
+    const handler = () => {
+      const next = this.background();
+      if (next === last) return;
+      last = next;
+      fn(next);
+    };
+    this.metaMap.observe(handler);
+    return () => this.metaMap.unobserve(handler);
+  }
+
   undo(): void {
     this.undoManager.undo();
   }
@@ -386,7 +432,7 @@ function readShape(id: string, map: ShapeMap): Shape {
 }
 
 const isPaletteColor = (n: unknown): n is number =>
-  typeof n === "number" && Number.isInteger(n) && n >= 0 && n < 16;
+  typeof n === "number" && Number.isInteger(n) && n >= 0 && n < PALETTE.length;
 
 const isFiniteInt = (n: unknown): n is number =>
   typeof n === "number" && Number.isFinite(n) && Number.isInteger(n);

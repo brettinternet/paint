@@ -1,5 +1,5 @@
 import type { Shape } from "../doc";
-import { PALETTE } from "../palette";
+import { DEFAULT_BACKGROUND, PALETTE } from "../palette";
 import { createRaster, type Raster } from "./raster";
 import { type Bounds, drawShape, unionBounds } from "./shape";
 
@@ -22,14 +22,12 @@ export function exportScale(b: Bounds, preferred = 2): number | undefined {
   return [preferred, 1].find((s) => pixels * s * s <= MAX_EXPORT_PIXELS);
 }
 
-/** Rasterizes `shapes` in order over `b`; undrawn pixels stay `EMPTY` and export as white. */
+/** Rasterizes `shapes` in order over `b`; undrawn pixels stay `EMPTY` and export in the background color. */
 export function rasterizeShapes(shapes: readonly Shape[], b: Bounds): Raster {
   const r = createRaster(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0);
   for (const shape of shapes) drawShape(r, shape);
   return r;
 }
-
-const WHITE = PALETTE.findIndex((c) => c.hex === "#ffffff");
 
 const CRC_TABLE = Uint32Array.from({ length: 256 }, (_, n) => {
   let c = n;
@@ -60,9 +58,14 @@ async function deflate(bytes: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
 
 /**
  * An 8-bit indexed PNG of `r`, each pixel enlarged to `scale` × `scale`, with the 16-color palette
- * and empty pixels as white.
+ * and empty pixels in `bg` (default white).
  */
-export async function encodePng(r: Raster, scale: number): Promise<Uint8Array<ArrayBuffer>> {
+export async function encodePng(
+  r: Raster,
+  scale: number,
+  bg = DEFAULT_BACKGROUND,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const empty = Number.isInteger(bg) && bg >= 0 && bg < PALETTE.length ? bg : DEFAULT_BACKGROUND;
   const width = r.width * scale;
   const height = r.height * scale;
   const stride = width + 1;
@@ -72,7 +75,7 @@ export async function encodePng(r: Raster, scale: number): Promise<Uint8Array<Ar
     const row = raw.subarray(y * scale * stride + 1, (y * scale + 1) * stride);
     for (let x = 0; x < r.width; x++) {
       const index = r.data[y * r.width + x] as number;
-      row.fill(index < PALETTE.length ? index : WHITE, x * scale, (x + 1) * scale);
+      row.fill(index < PALETTE.length ? index : empty, x * scale, (x + 1) * scale);
     }
     for (let k = 1; k < scale; k++)
       raw.copyWithin((y * scale + k) * stride, y * scale * stride, (y * scale + 1) * stride);

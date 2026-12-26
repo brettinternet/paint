@@ -2,13 +2,11 @@
 // that stores and draws it. A region is a `w × h` box of rows; each row is a varint run count, then
 // per run a varint gap (from the previous run's end, or the box's left edge) and a varint length.
 
+import { DEFAULT_BACKGROUND } from "../palette";
 import { EMPTY, hspan, type Raster } from "./raster";
 
 /** Side of the world-pixel window a flood may cover; reaching its edge means the area is open. */
 export const FILL_WINDOW = 2048;
-
-/** Palette index empty background shows as. */
-const WHITE = 8;
 
 /** Marks flooded cells in the scratch raster; never a palette index. */
 const FLOODED = 254;
@@ -17,7 +15,7 @@ export type FillRegion = { x: number; y: number; w: number; h: number; spans: Ui
 
 /**
  * Floods `r` 4-connected from world pixel (sx, sy) over cells showing the seed's color, empty
- * counting as white. Returns the region, `"same"` when the seed already shows `color`, or `"open"`
+ * counting as `bg`. Returns the region, `"same"` when the seed already shows `color`, or `"open"`
  * when the flood reaches the raster's edge. Overwrites flooded cells of `r`.
  */
 export function floodFill(
@@ -25,15 +23,16 @@ export function floodFill(
   sx: number,
   sy: number,
   color: number,
+  bg = DEFAULT_BACKGROUND,
 ): FillRegion | "same" | "open" {
   const { data, width: W, height: H } = r;
   const x = sx - r.x;
   const y = sy - r.y;
   if (x < 0 || y < 0 || x >= W || y >= H) return "open";
   const seed = data[y * W + x] as number;
-  const target = seed === EMPTY ? WHITE : seed;
+  const target = seed === EMPTY ? bg : seed;
   if (target === color) return "same";
-  const alt = target === WHITE ? EMPTY : target;
+  const alt = target === bg ? EMPTY : target;
   const matches = (i: number) => {
     const v = data[i];
     return v === target || v === alt;

@@ -219,3 +219,48 @@ describe("image shape validation and bounds", () => {
     ).toBeUndefined();
   });
 });
+
+describe("canvas background", () => {
+  test("changes sync between peers, undo/redo cleanly, and ignore invalid remote values", () => {
+    const a = new PaintDoc();
+    const b = new PaintDoc();
+    const seen: number[] = [];
+    b.onBackground((bg) => seen.push(bg));
+
+    expect(a.background()).toBe(8);
+    expect(a.canSetBackground()).toBe(true);
+
+    a.setBackground(14);
+    expect(a.background()).toBe(14);
+    Y.applyUpdate(b.ydoc, Y.encodeStateAsUpdate(a.ydoc));
+    expect(b.background()).toBe(14);
+    expect(seen).toEqual([14]);
+
+    a.setBackground(8);
+    expect(a.background()).toBe(8);
+    a.undo();
+    expect(a.background()).toBe(14);
+    a.undo();
+    expect(a.background()).toBe(8);
+    a.redo();
+    expect(a.background()).toBe(14);
+
+    // Invalid values from another peer fall back to white without throwing.
+    b.ydoc.getMap("meta").set("bg", 99);
+    expect(b.background()).toBe(8);
+    expect(seen).toEqual([14, 8]);
+  });
+
+  test("bounded documents (public lobby) lock background to white and strip remote overrides", () => {
+    const lobby = new PaintDoc(undefined, { maxShapes: 10 });
+    expect(lobby.canSetBackground()).toBe(false);
+    lobby.setBackground(10);
+    expect(lobby.background()).toBe(8);
+
+    const rogue = new PaintDoc();
+    rogue.setBackground(10);
+    Y.applyUpdate(lobby.ydoc, Y.encodeStateAsUpdate(rogue.ydoc));
+    expect(lobby.background()).toBe(8);
+    expect(lobby.ydoc.getMap("meta").has("bg")).toBe(false);
+  });
+});

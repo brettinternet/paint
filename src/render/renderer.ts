@@ -1,5 +1,6 @@
 import type { PaintDoc, Shape } from "../doc";
 import { ImageBitmapCache } from "../images";
+import { DEFAULT_BACKGROUND, PALETTE } from "../palette";
 import { drawNativeEmoji, EMOJI_SIZE } from "../raster/emoji";
 import { rgbaTable } from "../raster/palette";
 import { EMPTY, type Raster } from "../raster/raster";
@@ -197,8 +198,8 @@ export class Renderer {
   private readonly tileBuffer = new Uint8Array(TILE * TILE);
   private readonly tileImage = new ImageData(TILE, TILE);
   private readonly tilePixels = new Uint32Array(this.tileImage.data.buffer);
-  private readonly opaque = rgbaTable(0xffffffff);
   private readonly transparent = rgbaTable(0);
+  private bg = DEFAULT_BACKGROUND;
   private readonly draftCanvas = document.createElement("canvas");
   private readonly draftCtx = context(this.draftCanvas);
   private draftBuffer = new Uint8Array(0);
@@ -263,11 +264,17 @@ export class Renderer {
     this.updateCacheStats();
     this.index = new TileIndex();
     this.drafts.clear();
+    this.bg = doc.background();
     const detachIndex = this.index.attach(doc);
     const unsubscribe = doc.subscribe(this.invalidate);
+    const detachBg = doc.onBackground((bg) => {
+      this.bg = bg;
+      this.invalidate();
+    });
     this.detachDoc = () => {
       detachIndex();
       unsubscribe();
+      detachBg();
     };
     this.invalidate();
   }
@@ -495,7 +502,7 @@ export class Renderer {
     entry.stale = false;
     const indices = this.index.rasterize(tx, ty, this.tileBuffer).data;
     const pixels = this.tilePixels;
-    const table = this.opaque;
+    const table = this.transparent;
     for (let i = 0; i < indices.length; i++) pixels[i] = table[indices[i] as number] as number;
     entry.ctx.putImageData(this.tileImage, 0, 0);
     this.stats.rasterized++;
@@ -537,7 +544,7 @@ export class Renderer {
     const dx = (wx: number) => Math.round((wx - camera.x) * k);
     const dy = (wy: number) => Math.round((wy - camera.y) * k);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = "#ffffff";
+    ctx.fillStyle = PALETTE[this.bg]?.hex ?? "#ffffff";
     ctx.fillRect(0, 0, this.width, this.height);
     ctx.imageSmoothingEnabled = camera.zoom < 1;
     const still = this.reducedMotion.matches;

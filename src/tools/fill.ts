@@ -1,6 +1,8 @@
+import { registerCommand } from "../commands/registry";
 import { FILL_WINDOW } from "../raster/fill";
 import type { FillRequest, FillResponse } from "../raster/fill.worker";
 import { pixelIcon } from "../ui/icon";
+import { getState } from "../ui/store";
 import { colors } from "./draw";
 import type { Point, Tool } from "./registry";
 import type { SelectHost } from "./select";
@@ -12,13 +14,34 @@ export type FillHost = Pick<SelectHost, "doc" | "query"> & {
 
 const blank = ".".repeat(16);
 
+const fillBackgroundIcon = pixelIcon([
+  blank,
+  ".kkkkkkkkkkkkkk.",
+  ".kbbbbbbbbbbbbk.",
+  ".kbbbbbbbbbbbbk.",
+  ".kbbkkkkkkkkbbk.",
+  ".kbbkwwwwwwkbbk.",
+  ".kbbkwwwwwwkbbk.",
+  ".kbbkwwwwwwkbbk.",
+  ".kbbkwwwwwwkbbk.",
+  ".kbbkwwwwwwkbbk.",
+  ".kbbkwwwwwwkbbk.",
+  ".kbbkkkkkkkkbbk.",
+  ".kbbbbbbbbbbbbk.",
+  ".kbbbbbbbbbbbbk.",
+  ".kkkkkkkkkkkkkk.",
+  blank,
+]);
+
 /**
  * Fills the enclosed area under the press with the acting color, once, on release. The shapes in a
  * FILL_WINDOW square around the seed are flooded in a worker, and the region is committed as a
  * `fill` shape to the document of the click. An open area writes nothing and says so; a seed already
  * in the color writes nothing. `settled` resolves once every fill in flight has landed.
  */
-export function fillTool(host: FillHost): Tool & { settled(): Promise<void> } {
+export function fillTool(
+  host: FillHost,
+): Tool & { settled(): Promise<void>; registerCommands(): void } {
   let worker: Worker | undefined;
   let seed: Point | undefined;
   let next = 0;
@@ -46,6 +69,7 @@ export function fillTool(host: FillHost): Tool & { settled(): Promise<void> } {
     label: "Fill with color",
     shortcut: "F",
     options: [],
+    actions: [{ command: "edit.fill-background", icon: fillBackgroundIcon }],
     icon: pixelIcon([
       blank,
       ".......kk.......",
@@ -78,7 +102,7 @@ export function fillTool(host: FillHost): Tool & { settled(): Promise<void> } {
         .filter((s) => s.type !== "sticker");
       const color = colors(event).act;
       const doc = host.doc;
-      const done = flood({ shapes, x, y, color }).then((result) => {
+      const done = flood({ shapes, x, y, color, bg: doc.background() }).then((result) => {
         if (result === "open") host.showMessage("Area isn't closed");
         else if (result !== "same") doc.add({ type: "fill", ...result, fill: color });
       });
@@ -88,5 +112,16 @@ export function fillTool(host: FillHost): Tool & { settled(): Promise<void> } {
       seed = undefined;
     },
     settled: () => idle,
+    registerCommands() {
+      registerCommand({
+        id: "edit.fill-background",
+        label: "Fill background",
+        hint: "Sets the canvas background to the primary color.",
+        menu: "Edit",
+        separator: true,
+        enabled: () => host.doc.canSetBackground() && host.doc.background() !== getState().primary,
+        run: () => host.doc.setBackground(getState().primary),
+      });
+    },
   };
 }

@@ -31,6 +31,7 @@ export function registerCoreCommands(view: CommandView): void {
     for (const event of ["stack-item-added", "stack-item-popped", "stack-cleared"] as const) {
       room.doc.undoManager.on(event, commandsChanged);
     }
+    room.doc.onBackground(commandsChanged);
     commandsChanged();
   });
 

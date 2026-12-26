@@ -250,6 +250,9 @@ test("parseArchive rejects non-Paint SVGs, malformed inputs, bad schemas, and ou
         shapes: [{ type: "fill", x: 0, y: 0, w: 4, h: 2, fill: 0, spans: btoa("\xff\xff\xff") }],
       }),
     ],
+    ["invalid background color (out of range)", JSON.stringify({ v: 1, bg: 16, shapes: [] })],
+    ["invalid background color (non-int)", JSON.stringify({ v: 1, bg: 1.5, shapes: [] })],
+    ["invalid background color (string)", JSON.stringify({ v: 1, bg: "#000", shapes: [] })],
     ["oversized payload", new Uint8Array(MAX_ARCHIVE_BYTES + 1)],
   ];
 
@@ -257,6 +260,24 @@ test("parseArchive rejects non-Paint SVGs, malformed inputs, bad schemas, and ou
     const result = parseArchive(input);
     expect(result.ok, label).toBe(false);
   }
+});
+
+test("SVG archive preserves a non-white canvas background and omits default white", () => {
+  const doc = new PaintDoc();
+  doc.add({ type: "rect", x: 0, y: 0, w: 10, h: 10, stroke: 0 });
+  const shapes = doc.shapes();
+
+  const whiteSvg = encodeSvg(shapes, 8);
+  expect(whiteSvg).toContain('fill="#ffffff"');
+  const whiteParsed = parseArchive(whiteSvg);
+  expect(whiteParsed.ok).toBe(true);
+  if (whiteParsed.ok) expect(whiteParsed.bg).toBeUndefined();
+
+  const blueSvg = encodeSvg(shapes, 14);
+  expect(blueSvg).toContain('fill="#0000ff"');
+  const blueParsed = parseArchive(blueSvg);
+  expect(blueParsed.ok).toBe(true);
+  if (blueParsed.ok) expect(blueParsed.bg).toBe(14);
 });
 
 test("placeArchiveShapes inserts centered on top as one undoable batch with fresh IDs and respects lobby cap", () => {

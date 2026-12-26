@@ -1133,6 +1133,21 @@ describe("fill", () => {
     await tool.settled();
     expect(count()).toBe(3);
   });
+
+  test("floods empty cells using the document background color so white fills on non-white boards", async () => {
+    const { doc, tap } = fillSetup();
+    doc.setBackground(14);
+    doc.add({ type: "rect", x: 0, y: 0, w: 20, h: 20, stroke: 0 });
+
+    // Filling empty space with the active background color is a no-op.
+    setState({ primary: 14, secondary: 8 });
+    await tap(10, 10);
+    expect(doc.shapes()).toHaveLength(1);
+
+    // Filling empty space with white on a blue background commits a white fill shape.
+    await tap(10, 10, { button: "secondary" });
+    expect(doc.shapes().at(-1)).toMatchObject({ type: "fill", x: 1, y: 1, w: 18, h: 18, fill: 8 });
+  });
 });
 
 describe("stamp", () => {

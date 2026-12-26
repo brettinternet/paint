@@ -86,6 +86,7 @@ onRoomOpen((room) => {
 startPersistence(renderer);
 registerCoreCommands(renderer);
 tools.select.registerCommands();
+tools.fill.registerCommands();
 registerExportCommands(renderer, tools.select.clearShapePreference);
 registerHelpCommands();
 if (viewport) bindArchiveDrop(viewport, renderer);
