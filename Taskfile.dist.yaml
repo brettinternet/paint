@@ -62,6 +62,12 @@ tasks:
       - mise exec node -- node node_modules/playwright/cli.js install chromium webkit
       - mise exec node -- node scripts/device-check.ts {{.CLI_ARGS}}
 
+  demo:
+    desc: Regenerate the multiplayer demo GIF (docs/demo.gif); local only
+    cmds:
+      - mise exec node -- node node_modules/playwright/cli.js install chromium
+      - mise exec node -- node scripts/demo.ts {{.CLI_ARGS}}
+
   check:staged:
     desc: Run fast pre-commit checks scoped to staged files
     aliases: [check-staged]

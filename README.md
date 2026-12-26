@@ -2,6 +2,8 @@
 
 A multiplayer whiteboard that looks like MS Paint from Windows 95/98. It runs entirely in the browser, on phones and desktops, and peers connect to each other directly, so it deploys as a static site on GitHub Pages.
 
+![Multiplayer Paint demo showing three people collaborating on a diagram with live cursors, chat bubbles, sticky notes, laser pointer, stickers, and reactions](docs/demo.gif)
+
 ## How it works
 
 - **Open the page and draw.** You get a fresh room and the URL becomes `/#room=<id>`.
@@ -50,6 +52,7 @@ task init        # tools, dependencies, git hooks
 bun run dev      # local dev server
 bun run build    # static build to dist/
 task relay:dev   # relay Worker on wrangler dev
+task demo        # regenerate docs/demo.gif
 task ci          # full gate
 ```
 
