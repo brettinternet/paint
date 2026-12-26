@@ -7,6 +7,25 @@ export type ToolOption = {
   choices: readonly { value: OptionValue; label: string; icon?: string }[];
 };
 
+/** One integer world pixel. */
+export type Point = readonly [x: number, y: number];
+
+/** A pointer event as tools see it, in integer world pixels. */
+export type ToolEvent = {
+  x: number;
+  y: number;
+  pointer: "mouse" | "pen" | "touch";
+  /** Primary: left button, finger, pen tip. Secondary: right button, pen barrel button. */
+  button: "primary" | "secondary" | "eraser";
+  shift: boolean;
+  ctrl: boolean;
+  alt: boolean;
+  meta: boolean;
+};
+
+/** `points` holds every coalesced point since the last event, no two consecutive alike; `x, y` is the last. */
+export type ToolMoveEvent = ToolEvent & { points: readonly Point[] };
+
 export type Tool = {
   id: string;
   label: string;
@@ -15,6 +34,14 @@ export type Tool = {
   shortcut: string;
   /** Rendered in the options well (wide) or the options popup (phone). */
   options: readonly ToolOption[];
+  /**
+   * A gesture is `down`, any number of `move`, then `up` (keep the result) or `cancel` (discard
+   * it). The input layer sends them to the tool that was active at `down`.
+   */
+  down?(event: ToolEvent): void;
+  move?(event: ToolMoveEvent): void;
+  up?(event: ToolEvent): void;
+  cancel?(): void;
 };
 
 const tools: Tool[] = [];
@@ -35,4 +62,10 @@ export function registerTool(tool: Tool): void {
 
 export function getTools(): readonly Tool[] {
   return tools;
+}
+
+/** The active-tool slot: the tool selected in the store. */
+export function getActiveTool(): Tool | undefined {
+  const id = getState().tool;
+  return tools.find((t) => t.id === id);
 }
