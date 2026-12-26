@@ -41,7 +41,10 @@ milestones:
     description: Signaling strategy pinned in the link, public lobby with safeguards, and a large-board performance pass.
   - key: m-6
     name: M6 - Always-on relay
-    description: End-to-end encrypted room log on a free Cloudflare Worker + Durable Object, client relay provider, TURN credentials, deploy, and the final human real-device pass.
+    description: End-to-end encrypted room log on a free Cloudflare Worker + Durable Object, client relay provider, TURN credentials, and deploy.
+  - key: m-7
+    name: M7 - Whiteboard extras
+    description: Sticky notes, arrowheads, emoji in text, a stamp tool with reactions, animated stickers, laser pointer and cursor chat, and the final human real-device pass.
 labels:
   - scaffold
   - render

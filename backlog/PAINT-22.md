@@ -3,7 +3,7 @@ id: PAINT-22
 title: "Final real-device pass: touch feel and real networks"
 status: todo
 labels: [input, sync, needs-human]
-milestone: m-6
+milestone: m-7
 blocked_by:
   - PAINT-31
   - PAINT-26
@@ -14,9 +14,15 @@ blocked_by:
   - PAINT-13
   - PAINT-18
   - PAINT-32
+  - PAINT-33
+  - PAINT-34
+  - PAINT-35
+  - PAINT-36
+  - PAINT-37
+  - PAINT-38
 rank: z
 created: 2026-12-26T06:27:46Z
-updated: 2026-12-26T06:44:02Z
+updated: 2026-12-26T08:15:32Z
 ---
 
 The last item in the backlog and the only one that needs hands on hardware. Agents verify everything they can with emulation, WebKit, and the iOS Simulator (`task device:check`). What is left needs real fingers, real radios, and real carriers: touch latency, palm rejection, carrier NAT, and background suspension. Run it against `https://brett.cloud/paint/` once everything else is done. Each miss becomes its own item.
@@ -32,6 +38,8 @@ The last item in the backlog and the only one that needs hands on hardware. Agen
 - [ ] Human: share from a phone through the share sheet into a messaging app and stay there 30 s; meanwhile open the link on a second device. Expected: the second device shows the drawing while the first is in the background, and the first recovers within 5 s of returning.
 - [ ] Human: add the site to the home screen on iOS and Android, then launch it in airplane mode. Expected: it opens full screen, restores the last room, and draws.
 - [ ] Human: rotate the phone mid-session. Expected: the layout switches between the phone and wide arrangements and the drawing stays put.
+
+- [ ] Human: on a phone, add a sticky note and type emoji into it from the emoji keyboard, drop a stamp, send a reaction, and draw with the laser while a second device watches. Expected: the note wraps and shows pixel emoji, the reaction floats on both devices, and the laser fades leaving nothing behind.
 
 ## Definition of done
 

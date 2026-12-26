@@ -7,7 +7,7 @@
 3. **Feel like 1998 MS Paint, work like a modern whiteboard.**
 4. **Phone and desktop are equal targets.** Every feature works by touch alone and by mouse and keyboard alone.
 
-Not in scope: accounts, permissions, anti-aliased rendering, SVG export, image import, pressure sensitivity, resizing or rotating shapes.
+Not in scope: accounts, permissions, anti-aliased rendering, SVG export, image import (deferred, see Whiteboard extras), pressure sensitivity, resizing or rotating shapes.
 
 ## How it differs from Paint
 
@@ -43,7 +43,7 @@ Relay WebSocket (M6, optional)    encrypted Yjs updates only
 - **Discovery:** Trystero 0.27 with the default Nostr strategy (five public relays in parallel). Signaling is AES-256-GCM encrypted and keyed from the room, so relays see hashed topics and ciphertext.
 - **Sync:** when a peer connects, both sides send a state vector and answer with the missing update. Local updates are broadcast as they happen. State vectors are re-exchanged every 30 s and on every reconnect, so a lost message repairs itself. No `y-webrtc`, no `y-protocols`.
 - **Transport seam:** the Yjs logic talks to a small transport interface (send, receive, peer joined). Trystero implements it now, the relay in M6, an in-memory fake in tests.
-- **Presence is not in the document.** Name and color use Trystero user state. Cursors, viewport centers, and in-progress strokes use the `live` action so none of it is signed per message or stored.
+- **Presence is not in the document.** Name and color use Trystero user state. Cursors, viewport centers, and in-progress strokes use the `live` action so none of it is signed per message or stored. Laser strokes, cursor chat, and emoji reactions (M7) ride the same action and are never written anywhere.
 - **Strategy is part of the link.** Peers on different strategies cannot find each other, so a client never switches on its own. `&via=torrent|mqtt` selects another strategy for everyone using that link.
 - **Lazy and local-first:** networking loads with a dynamic import after first paint. Drawing never waits on the network, and a connection failure leaves the app fully usable.
 - **Local persistence:** `y-indexeddb`, one database per room. Every visitor holds a full replica and re-seeds the room when they return.
@@ -80,15 +80,15 @@ doc.getMap("meta"); // { v: 1 } schema version
 
 type Shape = {
     id: string;
-    type: "path" | "line" | "rect" | "ellipse" | "text" | "fill";
+    type: "path" | "line" | "rect" | "ellipse" | "text" | "fill" | "sticker";
     z: number; // stacking order: a new shape takes max + 1, ties sort by id
     x: number;
     y: number; // origin, integer world pixels
     points?: number[]; // flat [x0,y0,x1,y1,…] relative to x,y (path, line); written once at commit
-    w?: number;
+    w?: number; // rect, ellipse, and fill bounds; wrap width of a note
     h?: number; // rect, ellipse, and fill bounds
     stroke?: number; // palette index 0–15: outline, path, or text color
-    fill?: number; // palette index: interior of a rect or ellipse, or the color of a fill shape
+    fill?: number; // palette index: interior of a rect or ellipse, color of a fill shape, or card color of a note
     width?: number; // line width 1–5 (line, rect, ellipse)
     brush?: "pencil" | "brush" | "spray"; // path only
     tip?: "square" | "round" | "slash" | "backslash"; // brush tip
@@ -97,6 +97,8 @@ type Shape = {
     text?: string;
     scale?: number; // text size: integer multiple of the bitmap font, 1–4
     spans?: Uint8Array; // fill: run-length rows of the filled region
+    arrow?: "end" | "both"; // line: arrowheads
+    sticker?: string; // sticker: id of a bundled animation
 };
 ```
 
@@ -142,17 +144,18 @@ Pointer Events only. The canvas has `touch-action: none`, uses pointer capture, 
 
 ## Tools
 
-| Tool                | Key  | Behavior                                                                                     |
-| ------------------- | ---- | -------------------------------------------------------------------------------------------- |
-| Select              | V    | Tap or marquee to select, Shift adds. Drag to move. Delete removes.                          |
-| Pencil              | P    | 1px freehand path                                                                            |
-| Brush               | B    | Freehand path with Paint's tip shapes and sizes                                              |
-| Spray can           | A    | Seeded dots along the pointer path; dwelling adds more                                       |
-| Line                | L    | Straight line, width 1–5. Constrain snaps to 45°.                                            |
-| Rectangle / Ellipse | R, O | Outline, outline + fill, or solid (Paint's three modes). Constrain makes a square or circle. |
-| Fill                | F    | Fills the enclosed area under the pointer, once                                              |
-| Eraser              | E    | Deletes the shapes it touches. To paint over part of something, use the brush in white.      |
-| Text                | T    | Tap to place and type. Bundled bitmap font at 1–4× size. Tap existing text to edit it.       |
+| Tool                | Key  | Behavior                                                                                                                                        |
+| ------------------- | ---- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Select              | V    | Tap or marquee to select, Shift adds. Drag to move. Delete removes.                                                                             |
+| Pencil              | P    | 1px freehand path. Laser option: a stroke that fades and is never stored (M7).                                                                  |
+| Brush               | B    | Freehand path with Paint's tip shapes and sizes                                                                                                 |
+| Spray can           | A    | Seeded dots along the pointer path; dwelling adds more                                                                                          |
+| Line                | L    | Straight line, width 1–5. Constrain snaps to 45°. Optional arrowheads (M7).                                                                     |
+| Rectangle / Ellipse | R, O | Outline, outline + fill, or solid (Paint's three modes). Constrain makes a square or circle.                                                    |
+| Fill                | F    | Fills the enclosed area under the pointer, once                                                                                                 |
+| Eraser              | E    | Deletes the shapes it touches. To paint over part of something, use the brush in white.                                                         |
+| Text                | T    | Tap to place and type. Bundled bitmap font at 1–4× size. Tap existing text to edit it. A card color makes it a sticky note with word wrap (M7). |
+| Stamp               | S    | Tap to stick an emoji or an animated sticker, or to send a reaction that floats away (M7).                                                      |
 
 The acting color is primary for the left button, touch, and pen tip, and secondary for the right button and pen barrel button.
 
@@ -216,6 +219,19 @@ Phone portrait:
 - **Getting drawings out:** Save as PNG, Copy image (clipboard), Share image (native share sheet with a file). A selection exports only itself.
 - **Install:** a PWA manifest and service worker (M4) give phones a full-screen app that starts offline.
 
+## Whiteboard extras (M7)
+
+Modern whiteboard features, each shaped so Paint could have shipped it. There is no "modern mode"; they are options on existing tools plus one new tool.
+
+- **Sticky notes** are Paint's opaque text. A `text` shape with a card color (`fill`) and a wrap width (`w`) draws a filled card with a hard shadow and word-wrapped text. Wrapping is a pure function of text, width, and scale in the rasterizer, so every peer breaks lines identically. Height is derived, never stored. A build without notes shows the same shape as plain text.
+- **Arrowheads** are an option on the line tool (`arrow`), drawn as filled triangles sized from the line width.
+- **Emoji** come from a generated table of 16-color pixel cells, one per emoji, built once from a permissively licensed set and loaded as a lazy chunk. Text layout segments by grapheme cluster, so the OS emoji keyboard is the picker. Unknown sequences fall back to their base emoji, then to the box.
+- **Stamp tool** (the eleventh tool; the phone strip still fits one row at 360 px). Stick commits a one-emoji `text` shape, so there is no stamp shape type. React sends the emoji on the `live` action; it floats up and fades on every client and is never stored.
+- **Animated stickers** are the answer to GIFs: a dozen bundled pixel loops, stored as a `sticker` shape holding only an id. Visible stickers animate on the draft layer on one shared 6 fps clock, so committed tiles are never re-rasterized for animation; the cost is that stickers always draw above other shapes. Reduced-motion and export use the first frame.
+- **Laser pointer** (a pencil option) and **cursor chat** (`/`) are ephemeral: drawn on the overlay in the sender's presence color, sent on `live`, rendered as text only, gone seconds later.
+- **Real GIFs and linked media are out.** Image data would dominate the document and the relay's room cap, and hotlinking leaks every viewer's IP address to a third party.
+- **Pasted images** are deferred: downscaled to 512 px, dithered to the 16 colors, and baked into an `image` shape like a fill. Waiting on whether 16-color screenshots are useful in practice.
+
 ## Public lobby (M5)
 
 `#room=public` is a scratch wall. Vandalism is allowed to happen and nothing is restorable. The safeguards only stop the room from freezing or bloating browsers:
@@ -224,6 +240,7 @@ Phone portrait:
 - A rolling cap of 2,000 shapes: clients delete the oldest by `z`. Everyone deletes the same ids, so it converges.
 - Shapes that break the data-model bounds are deleted on arrival by every client. A peer that floods updates is disconnected.
 - The lobby is not written to IndexedDB or the relay. It is empty when nobody is there.
+- Cursor chat is off in the lobby, so strangers cannot put text on each other's screens (M7).
 
 ## Performance budgets
 
@@ -267,13 +284,15 @@ public/            icons, fonts, Open Graph image, manifest
 3. **Full toolbox.** Brush, spray can, eraser, fill bucket, text, PNG export with copy and share.
 4. **Productivity and install.** Copy/paste, duplicate, nudge, reorder, PWA.
 5. **Hardening.** Signaling strategy in the link, public lobby with safeguards, large-board performance pass.
-6. **Always-on relay.** Encrypted room log on a free Cloudflare Worker + Durable Object, client relay provider, TURN credentials, deploy. Ends with the one human real-device pass.
+6. **Always-on relay.** Encrypted room log on a free Cloudflare Worker + Durable Object, client relay provider, TURN credentials, deploy.
+7. **Whiteboard extras.** Sticky notes, arrowheads, emoji in text, the stamp tool with reactions, animated stickers, laser pointer and cursor chat. Ends with the one human real-device pass.
 
 ## Risks and open questions
 
 - **Trystero 0.27** is a recent rewrite and `scale()` is experimental. Pin exact versions.
 - **Public signaling relays** are third parties. Five-relay redundancy and `via` are the mitigations; the relay Worker is not a signaling fallback.
 - **Safari storage eviction:** script-writable storage can be cleared after seven days without a visit unless the app is installed. The app requests `navigator.storage.persist()`; the relay is the real backstop.
-- **Bitmap font coverage** starts at Basic Latin and Latin-1; other characters draw as boxes.
+- **Bitmap font coverage** starts at Basic Latin and Latin-1; other characters draw as boxes until the emoji table (M7) covers emoji.
+- **Emoji at font height** are only a dozen or so pixels square. Faces, hearts, and hands read well; intricate emoji will not. The licence of the source set must allow redistributing derived bitmaps.
 - **Post-quantum gap on the P2P path** (see Security notes). Open question: wrap `sync` and `live` payloads in the same AES-256-GCM layer the relay uses, so P2P content no longer rests on classical DTLS.
 - **Free-plan limits** (100k requests and 100k row writes per day) bound relay use. One message per stroke keeps a small group far below them.
