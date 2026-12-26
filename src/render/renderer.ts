@@ -93,11 +93,13 @@ export class Renderer {
 
   /**
    * Moves the camera. A camera at rest settles so world pixels are whole device pixels; pass
-   * `rest: false` while a gesture is in flight and set the final camera with `rest: true`.
+   * `rest: false` while a gesture is in flight and set the final camera with `rest: true`. Settling
+   * keeps the world point under `anchor` (CSS px from the canvas's top-left; default its center).
    */
-  setCamera(camera: Camera, rest = true): void {
+  setCamera(camera: Camera, rest = true, anchor?: readonly [number, number]): void {
+    const [ax, ay] = anchor ?? [this.width / this.dpr / 2, this.height / this.dpr / 2];
     this.camera = rest
-      ? settle(camera, this.dpr, this.width / this.dpr / 2, this.height / this.dpr / 2)
+      ? settle(camera, this.dpr, ax, ay)
       : { ...camera, zoom: clampZoom(camera.zoom) };
     this.invalidate();
   }

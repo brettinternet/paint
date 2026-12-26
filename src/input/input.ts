@@ -1,0 +1,391 @@
+import { type Camera, screenToWorld, zoomAt } from "../render/camera";
+import type { Point, Tool, ToolEvent } from "../tools/registry";
+
+/** A second finger this soon after the first, in ms, cancels its stroke instead of ending it. */
+export const ARBITRATION_MS = 200;
+/** A second finger before the first has moved this far, in CSS px, cancels its stroke too. */
+export const ARBITRATION_SLOP = 8;
+/** A multi-finger tap lifts every finger within this many ms of the first landing. */
+export const TAP_MS = 300;
+/** Wheel and trackpad pinch settle the camera after this many idle ms. */
+const REST_MS = 150;
+
+export type PointerKind = ToolEvent["pointer"];
+
+/** A pointer event in canvas CSS px, stripped of the DOM. */
+export type RawPointer = {
+  id: number;
+  type: PointerKind;
+  /** `PointerEvent.button` and `PointerEvent.buttons`. */
+  button: number;
+  buttons: number;
+  x: number;
+  y: number;
+  /** Milliseconds, `PointerEvent.timeStamp`. */
+  time: number;
+  shift: boolean;
+  ctrl: boolean;
+  alt: boolean;
+  meta: boolean;
+  /** Every position since the previous event, oldest first, ending at `x, y`. */
+  coalesced?: readonly { x: number; y: number }[];
+};
+
+export type View = {
+  getCamera(): Camera;
+  setCamera(camera: Camera, rest?: boolean, anchor?: readonly [number, number]): void;
+};
+
+export type InputHost = {
+  view: View;
+  /** The active-tool slot, read when a gesture starts. */
+  tool(): Tool | undefined;
+  undo(): void;
+  redo(): void;
+};
+
+type Tracked = {
+  type: PointerKind;
+  x: number;
+  y: number;
+  startX: number;
+  startY: number;
+  /** Farthest distance from the start, CSS px. */
+  travel: number;
+  /** Takes no part in the current gesture, for example a palm while the pen draws. */
+  ignored: boolean;
+};
+
+type Mode =
+  | { kind: "idle" }
+  | {
+      kind: "tool";
+      id: number;
+      tool: Tool | undefined;
+      pointer: PointerKind;
+      button: ToolEvent["button"];
+      start: number;
+      last: Point;
+    }
+  /** One mouse or pen pointer dragging the view. */
+  | { kind: "pan"; id: number; x: number; y: number }
+  /** Every live touch pans and pinches about the centroid. */
+  | { kind: "nav"; cx: number; cy: number; spread: number };
+
+const IDLE: Mode = { kind: "idle" };
+
+/**
+ * Turns pointer, wheel, and pinch input into camera moves or tool gestures. DOM-free: `bindInput`
+ * feeds it browser events.
+ */
+export class Input {
+  private readonly pointers = new Map<number, Tracked>();
+  private mode: Mode = IDLE;
+  private penSeen = false;
+  private space = false;
+  /** The current multi-touch sequence, a candidate for a tap until something moves. */
+  private tap: { start: number; fingers: number; moved: boolean } | undefined;
+  private restTimer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(private readonly host: InputHost) {}
+
+  /** After the first pen event, a single finger pans instead of acting. */
+  get penMode(): boolean {
+    return this.penSeen;
+  }
+
+  setSpace(held: boolean): void {
+    this.space = held;
+  }
+
+  down(p: RawPointer): void {
+    if (p.type === "pen") this.penSeen = true;
+    const t: Tracked = {
+      type: p.type,
+      x: p.x,
+      y: p.y,
+      startX: p.x,
+      startY: p.y,
+      travel: 0,
+      ignored: false,
+    };
+    this.pointers.set(p.id, t);
+    if (p.type === "touch") {
+      this.touchDown(t, p);
+      return;
+    }
+    // The pen outranks fingers: a palm or a panning finger gives way.
+    if (p.type === "pen" && this.touchDriven()) this.dropTouches();
+    if (this.mode.kind !== "idle") {
+      t.ignored = true;
+    } else if ((p.type === "mouse" && p.button === 1) || this.space) {
+      this.mode = { kind: "pan", id: p.id, x: p.x, y: p.y };
+    } else {
+      const button = buttonOf(p);
+      if (button) this.startTool(p, button);
+      else t.ignored = true;
+    }
+  }
+
+  move(p: RawPointer): void {
+    if (p.type === "pen") this.penSeen = true;
+    const t = this.pointers.get(p.id);
+    if (!t) return;
+    t.x = p.x;
+    t.y = p.y;
+    t.travel = Math.max(t.travel, Math.hypot(p.x - t.startX, p.y - t.startY));
+    if (t.ignored) return;
+    if (this.tap && t.type === "touch" && t.travel >= ARBITRATION_SLOP) this.tap.moved = true;
+    const mode = this.mode;
+    if (mode.kind === "tool" && mode.id === p.id) {
+      this.toolMove(mode, p);
+    } else if (mode.kind === "pan" && mode.id === p.id) {
+      const cam = this.host.view.getCamera();
+      this.host.view.setCamera(
+        { ...cam, x: cam.x - (p.x - mode.x) / cam.zoom, y: cam.y - (p.y - mode.y) / cam.zoom },
+        false,
+      );
+      mode.x = p.x;
+      mode.y = p.y;
+    } else if (mode.kind === "nav" && t.type === "touch") {
+      this.navigate(mode);
+    }
+  }
+
+  up(p: RawPointer): void {
+    this.end(p, false);
+  }
+
+  cancel(p: RawPointer): void {
+    this.end(p, true);
+  }
+
+  /** Wheel or two-finger scroll at canvas point (x, y), deltas in CSS px; `zoom` for Ctrl/Cmd or pinch. */
+  wheel(x: number, y: number, dx: number, dy: number, zoom: boolean): void {
+    if (zoom) {
+      // One mouse wheel notch (100 px) doubles or halves; trackpad pinch steps are a few px.
+      const step = Math.min(Math.max(dy, -100), 100);
+      this.zoomBy(x, y, 2 ** (-step / 100));
+    } else {
+      const cam = this.host.view.getCamera();
+      this.host.view.setCamera(
+        { ...cam, x: cam.x + dx / cam.zoom, y: cam.y + dy / cam.zoom },
+        false,
+      );
+      this.restLater(x, y);
+    }
+  }
+
+  /** Scales the zoom about canvas point (x, y), for trackpad pinch events that are not wheels. */
+  zoomBy(x: number, y: number, factor: number): void {
+    const cam = this.host.view.getCamera();
+    this.host.view.setCamera(zoomAt(cam, x, y, cam.zoom * factor), false);
+    this.restLater(x, y);
+  }
+
+  /** Whether touches are tracked, so a platform pinch gesture duplicates them. */
+  get touching(): boolean {
+    for (const t of this.pointers.values()) if (t.type === "touch") return true;
+    return false;
+  }
+
+  private touchDown(t: Tracked, p: RawPointer): void {
+    const mode = this.mode;
+    if (mode.kind === "pan" || (mode.kind === "tool" && mode.pointer !== "touch")) {
+      t.ignored = true;
+      return;
+    }
+    const fingers = this.liveTouches().length;
+    if (fingers === 1) this.tap = { start: p.time, fingers: 1, moved: false };
+    else if (this.tap) this.tap.fingers = Math.max(this.tap.fingers, fingers);
+
+    if (mode.kind === "tool") {
+      const first = this.pointers.get(mode.id);
+      if (p.time - mode.start < ARBITRATION_MS || (first?.travel ?? 0) < ARBITRATION_SLOP) {
+        mode.tool?.cancel?.();
+      } else {
+        mode.tool?.up?.(this.event(mode, first ?? t, p));
+        this.tap = undefined;
+      }
+      this.mode = this.navStart();
+    } else if (mode.kind === "nav") {
+      this.mode = this.navStart();
+    } else if (fingers === 1 && !this.penSeen) {
+      this.startTool(p, "primary");
+    } else {
+      this.mode = this.navStart();
+    }
+  }
+
+  private end(p: RawPointer, cancelled: boolean): void {
+    const t = this.pointers.get(p.id);
+    if (!t) return;
+    this.pointers.delete(p.id);
+    if (t.ignored) return;
+    t.x = p.x;
+    t.y = p.y;
+    const mode = this.mode;
+    if (mode.kind === "tool" && mode.id === p.id) {
+      if (cancelled) {
+        mode.tool?.cancel?.();
+      } else {
+        this.toolMove(mode, p);
+        mode.tool?.up?.(this.event(mode, t, p));
+      }
+      this.mode = IDLE;
+    } else if (mode.kind === "pan" && mode.id === p.id) {
+      this.rest(p.x, p.y);
+      this.mode = IDLE;
+    } else if (mode.kind === "nav" && t.type === "touch") {
+      if (this.liveTouches().length) {
+        this.mode = this.navStart();
+      } else {
+        this.rest(mode.cx, mode.cy);
+        this.mode = IDLE;
+      }
+    }
+    if (t.type !== "touch") return;
+    if (cancelled) this.tap = undefined;
+    if (this.tap && !this.liveTouches().length) {
+      const { start, fingers, moved } = this.tap;
+      this.tap = undefined;
+      if (!moved && p.time - start <= TAP_MS) {
+        if (fingers === 2) this.host.undo();
+        else if (fingers === 3) this.host.redo();
+      }
+    }
+  }
+
+  private startTool(p: RawPointer, button: ToolEvent["button"]): void {
+    const tool = this.host.tool();
+    const last = this.worldPoint(p.x, p.y);
+    const mode: Mode = {
+      kind: "tool",
+      id: p.id,
+      tool,
+      pointer: p.type,
+      button,
+      start: p.time,
+      last,
+    };
+    this.mode = mode;
+    tool?.down?.(this.event(mode, { x: p.x, y: p.y }, p));
+  }
+
+  /** Sends every new coalesced point as integer world pixels, skipping repeats. */
+  private toolMove(mode: Extract<Mode, { kind: "tool" }>, p: RawPointer): void {
+    const points: Point[] = [];
+    let last = mode.last;
+    for (const s of p.coalesced?.length ? p.coalesced : [p]) {
+      const point = this.worldPoint(s.x, s.y);
+      if (point[0] === last[0] && point[1] === last[1]) continue;
+      points.push(point);
+      last = point;
+    }
+    if (!points.length) return;
+    mode.last = last;
+    mode.tool?.move?.({ ...this.event(mode, p, p), points });
+  }
+
+  private event(
+    mode: Extract<Mode, { kind: "tool" }>,
+    at: { x: number; y: number },
+    p: RawPointer,
+  ): ToolEvent {
+    const [x, y] = this.worldPoint(at.x, at.y);
+    return {
+      x,
+      y,
+      pointer: mode.pointer,
+      button: mode.button,
+      shift: p.shift,
+      ctrl: p.ctrl,
+      alt: p.alt,
+      meta: p.meta,
+    };
+  }
+
+  private worldPoint(sx: number, sy: number): Point {
+    const [wx, wy] = screenToWorld(this.host.view.getCamera(), sx, sy);
+    return [Math.floor(wx), Math.floor(wy)];
+  }
+
+  private liveTouches(): Tracked[] {
+    return [...this.pointers.values()].filter((t) => t.type === "touch" && !t.ignored);
+  }
+
+  private touchDriven(): boolean {
+    const mode = this.mode;
+    return mode.kind === "nav" || (mode.kind === "tool" && mode.pointer === "touch");
+  }
+
+  /** Ends whatever the fingers were doing, without keeping it, and ignores them until they lift. */
+  private dropTouches(): void {
+    const mode = this.mode;
+    if (mode.kind === "tool") mode.tool?.cancel?.();
+    if (mode.kind === "nav") this.rest(mode.cx, mode.cy);
+    for (const t of this.pointers.values()) if (t.type === "touch") t.ignored = true;
+    this.tap = undefined;
+    this.mode = IDLE;
+  }
+
+  /** A navigation baseline from the live touches; call again whenever a finger lands or lifts. */
+  private navStart(): Extract<Mode, { kind: "nav" }> {
+    return { kind: "nav", ...measure(this.liveTouches()) };
+  }
+
+  /** Moves the camera so the world point under the old centroid follows the new one, scaled by the spread. */
+  private navigate(mode: Extract<Mode, { kind: "nav" }>): void {
+    const next = measure(this.liveTouches());
+    let cam = this.host.view.getCamera();
+    if (mode.spread > 0 && next.spread > 0) {
+      cam = zoomAt(cam, mode.cx, mode.cy, (cam.zoom * next.spread) / mode.spread);
+    }
+    cam = {
+      ...cam,
+      x: cam.x - (next.cx - mode.cx) / cam.zoom,
+      y: cam.y - (next.cy - mode.cy) / cam.zoom,
+    };
+    this.host.view.setCamera(cam, false);
+    Object.assign(mode, next);
+  }
+
+  private rest(x: number, y: number): void {
+    clearTimeout(this.restTimer);
+    this.restTimer = undefined;
+    this.host.view.setCamera(this.host.view.getCamera(), true, [x, y]);
+  }
+
+  private restLater(x: number, y: number): void {
+    clearTimeout(this.restTimer);
+    this.restTimer = setTimeout(() => this.rest(x, y), REST_MS);
+  }
+}
+
+/** Mouse: left primary, right secondary. Pen: tip primary, barrel secondary, eraser end eraser. */
+function buttonOf(p: RawPointer): ToolEvent["button"] | undefined {
+  if (p.type === "pen") {
+    if (p.button === 5 || p.buttons & 32) return "eraser";
+    if (p.button === 2 || p.buttons & 2) return "secondary";
+    return "primary";
+  }
+  if (p.button === 0) return "primary";
+  if (p.button === 2) return "secondary";
+  return undefined;
+}
+
+/** Centroid and mean distance from it. */
+function measure(touches: readonly Tracked[]): { cx: number; cy: number; spread: number } {
+  let cx = 0;
+  let cy = 0;
+  for (const t of touches) {
+    cx += t.x;
+    cy += t.y;
+  }
+  const n = touches.length || 1;
+  cx /= n;
+  cy /= n;
+  let spread = 0;
+  for (const t of touches) spread += Math.hypot(t.x - cx, t.y - cy);
+  return { cx, cy, spread: touches.length > 1 ? spread / n : 0 };
+}

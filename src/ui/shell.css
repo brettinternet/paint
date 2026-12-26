@@ -218,6 +218,7 @@ button:disabled .icon {
   display: block;
   width: calc(100% - 4px);
   height: calc(100% - 4px);
+  touch-action: none;
 }
 
 .palette {
