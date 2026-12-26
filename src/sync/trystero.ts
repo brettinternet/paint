@@ -1,4 +1,5 @@
 import { joinRoom } from "trystero";
+import { roomLoaded } from "../persist";
 import { onRoomClose, onRoomOpen, type Room } from "../room";
 import { syncDoc } from "./sync";
 
@@ -31,11 +32,16 @@ function join(room: Room): () => void {
 export function startSync(): void {
   const leaves = new Map<Room, () => void>();
   onRoomOpen((room) => {
-    try {
-      leaves.set(room, join(room));
-    } catch {
-      // No WebRTC or WebCrypto: stay local.
-    }
+    // Join once stored state is applied, so the first state vector offers what this device holds.
+    leaves.set(room, ignore);
+    roomLoaded(room).then(() => {
+      if (!leaves.has(room)) return;
+      try {
+        leaves.set(room, join(room));
+      } catch {
+        // No WebRTC or WebCrypto: stay local.
+      }
+    });
   });
   onRoomClose((room) => {
     leaves.get(room)?.();
