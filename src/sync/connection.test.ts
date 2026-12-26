@@ -4,6 +4,7 @@ import { type ConnectionInputs, connectionState } from "./connection";
 const base: ConnectionInputs = {
   online: true,
   relays: 0,
+  relayLog: false,
   peers: 0,
   relayFailed: false,
   unreachable: false,
@@ -22,6 +23,8 @@ test("each state comes from the right inputs", () => {
 
 test("a relay that opens after relay-failed clears it; offline wins over everything", () => {
   expect(state({ relayFailed: true, relays: 1 })).toEqual({ kind: "alone" });
+  // The relay log reaching this device is enough to not be stuck, never needed to be usable.
+  expect(state({ relayFailed: true, relayLog: true })).toEqual({ kind: "alone" });
   expect(state({ relayFailed: true, peers: 1 })).toEqual({ kind: "connected", count: 2 });
   expect(
     state({ online: false, relays: 5, peers: 2, relayFailed: true, unreachable: true }),

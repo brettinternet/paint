@@ -1,0 +1,359 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import * as Y from "yjs";
+import { MAX_BLOB } from "../../relay/src/limits";
+import { PaintDoc } from "../doc";
+import type { RoomStore } from "../persist";
+import { base58Encode, deriveBits, deriveName } from "../room";
+import { openRelay, type Relay, type RelayKeys, relayKeys, seal, unseal } from "./relay";
+
+/** The relay Worker's protocol (relay/src/index.ts) in memory, with a switch to take it down. */
+class FakeRelay {
+  log: { seq: number; blob: string }[] = [];
+  last = 0;
+  /** Entries sent in reply to `hello`. */
+  served = 0;
+  up = true;
+  sockets = new Set<FakeSocket>();
+
+  connect = (_url: string): WebSocket => {
+    const socket = new FakeSocket(this);
+    queueMicrotask(() => {
+      if (!this.up) return socket.close();
+      this.sockets.add(socket);
+      socket.readyState = 1;
+      socket.onopen?.();
+    });
+    return socket as unknown as WebSocket;
+  };
+
+  down(): void {
+    this.up = false;
+    for (const socket of [...this.sockets]) socket.close();
+  }
+
+  head(): number {
+    return this.log.at(-1)?.seq ?? 0;
+  }
+
+  handle(from: FakeSocket, data: string) {
+    if (data === "ping") return from.deliver("pong");
+    const frame = JSON.parse(data);
+    const reply = (value: object) => from.deliver(JSON.stringify(value));
+    if (frame.type === "hello") {
+      for (const { seq, blob } of this.log.filter((e) => e.seq > frame.after)) {
+        this.served++;
+        reply({ type: "entry", seq, blob });
+      }
+      return reply({ type: "synced", head: this.head() });
+    }
+    if (atob(frame.blob).length > MAX_BLOB) return reply({ type: "error", code: "blob_too_large" });
+    if (frame.type === "snapshot" && frame.upto > this.head()) {
+      return reply({ type: "error", code: "bad_request" });
+    }
+    const seq = ++this.last;
+    this.log.push({ seq, blob: frame.blob });
+    if (frame.type === "snapshot") {
+      this.log = this.log.filter((e) => e.seq > frame.upto);
+      return reply({ type: "ack", seq });
+    }
+    reply({ type: "ack", seq });
+    const entry = JSON.stringify({ type: "entry", seq, blob: frame.blob });
+    for (const other of this.sockets) if (other !== from) other.deliver(entry);
+  }
+}
+
+class FakeSocket {
+  readyState = 0;
+  onopen: (() => void) | null = null;
+  onmessage: ((event: { data: string }) => void) | null = null;
+  onclose: (() => void) | null = null;
+  constructor(readonly relay: FakeRelay) {}
+
+  send(data: string): void {
+    if (this.readyState !== 1) throw new Error("not open");
+    queueMicrotask(() => this.relay.handle(this, data));
+  }
+  deliver(data: string): void {
+    queueMicrotask(() => {
+      if (this.readyState === 1) this.onmessage?.({ data });
+    });
+  }
+  close(): void {
+    if (this.readyState === 3) return;
+    this.readyState = 3;
+    this.relay.sockets.delete(this);
+    queueMicrotask(() => this.onclose?.());
+  }
+}
+
+function memoryStore(): RoomStore {
+  const values = new Map<unknown, unknown>();
+  return {
+    get: async (key) => values.get(key),
+    set: async (key, value) => {
+      values.set(key, value);
+      return value;
+    },
+  };
+}
+
+const rect = (id: string, x = 0) => ({
+  id,
+  type: "rect" as const,
+  x,
+  y: 0,
+  w: 10,
+  h: 10,
+  stroke: 1,
+});
+const ids = (doc: PaintDoc) =>
+  doc
+    .shapes()
+    .map((s) => s.id)
+    .sort();
+
+async function until(condition: () => boolean, timeout = 3000): Promise<void> {
+  const start = Date.now();
+  while (!condition()) {
+    if (Date.now() - start > timeout) throw new Error("timed out");
+    await Bun.sleep(5);
+  }
+}
+
+const relays: Relay[] = [];
+afterEach(() => {
+  for (const relay of relays.splice(0)) relay.close();
+});
+
+let keys: RelayKeys;
+async function client(
+  relay: FakeRelay,
+  options: { doc?: PaintDoc; store?: RoomStore; recheckMs?: number; compactAt?: number } = {},
+) {
+  keys ??= await relayKeys("room-under-test");
+  const doc = options.doc ?? new PaintDoc();
+  const handle = await openRelay({
+    url: "ws://relay.test/room/x",
+    keys,
+    doc: doc.ydoc,
+    store: options.store,
+    connect: relay.connect,
+    recheckMs: options.recheckMs ?? 60_000,
+    compactAt: { entries: options.compactAt ?? 1e9, bytes: 1e12 },
+  });
+  relays.push(handle);
+  await until(() => handle.up);
+  return { doc, relay: handle };
+}
+
+/** Lets paced appends reach the relay. */
+const settle = () => Bun.sleep(400);
+
+/** A device that opens the link later, with nobody else online. */
+async function joiner(relay: FakeRelay) {
+  const fresh = await client(relay);
+  await Bun.sleep(20);
+  return fresh.doc;
+}
+
+describe("relay encryption", () => {
+  const text = new TextEncoder().encode("a committed stroke");
+
+  test("round-trips, and fails for another room or any altered byte", async () => {
+    const a = await relayKeys("room-a");
+    const b = await relayKeys("room-b");
+    const blob = await seal(a, text);
+    expect(await unseal(a, blob)).toEqual(text);
+    expect(unseal(b, blob)).rejects.toThrow();
+    // Same key, other room name as additional data.
+    expect(unseal({ key: a.key, name: b.name }, blob)).rejects.toThrow();
+    for (const index of [0, 12, blob.length - 1]) {
+      const tampered = blob.slice();
+      tampered[index] = (tampered[index] as number) ^ 1;
+      expect(unseal(a, tampered)).rejects.toThrow();
+    }
+    // A fresh nonce each time.
+    expect(await seal(a, text)).not.toEqual(blob);
+  });
+
+  test("the room name and the key derive differently from one id", async () => {
+    const id = "one-room-id";
+    const { name } = await relayKeys(id);
+    expect(name).toBe(await deriveName(id, "relay-room"));
+    expect(name).not.toBe(base58Encode(await deriveBits(id, "relay-key")));
+    expect(name).not.toBe(await deriveName(id, "indexeddb"));
+    expect(name).not.toContain(id);
+  });
+
+  test("a tampered entry is skipped and leaves the document unchanged", async () => {
+    const relay = new FakeRelay();
+    const a = await client(relay);
+    a.doc.add(rect("real"));
+    await settle();
+    for (const entry of relay.log) {
+      const bytes = Uint8Array.from(atob(entry.blob), (c) => c.charCodeAt(0));
+      bytes[20] = (bytes[20] as number) ^ 1;
+      entry.blob = btoa(String.fromCharCode(...bytes));
+    }
+
+    const b = await joiner(relay);
+    expect(ids(b)).toEqual([]);
+    // Nothing from A's client was applied.
+    expect(Y.decodeStateVector(Y.encodeStateVector(b.ydoc)).has(a.doc.ydoc.clientID)).toBe(false);
+  });
+});
+
+describe("relay log", () => {
+  test("a drawing reaches a device that opens the link after its author left", async () => {
+    const relay = new FakeRelay();
+    const a = await client(relay);
+    a.doc.add(rect("one"));
+    a.doc.add(rect("two"));
+    await settle();
+    a.relay.close();
+    expect(relay.sockets.size).toBe(0);
+
+    expect(ids(await joiner(relay))).toEqual(["one", "two"]);
+  });
+
+  test("live edits flow both ways and a reopened device fetches only what it lacks", async () => {
+    const relay = new FakeRelay();
+    const store = memoryStore();
+    const a = await client(relay, { store });
+    const b = await client(relay);
+    a.doc.add(rect("from-a"));
+    await until(() => b.doc.get("from-a") !== undefined);
+    b.doc.add(rect("from-b"));
+    await until(() => a.doc.get("from-b") !== undefined);
+    await settle();
+    a.relay.close();
+
+    // Reopen A's replica: the saved seq skips the entries it already applied, and the log
+    // already holds everything the replica has.
+    const stored = new Y.Doc();
+    Y.applyUpdate(stored, Y.encodeStateAsUpdate(a.doc.ydoc));
+    const replica = new PaintDoc(stored);
+    b.doc.add(rect("later"));
+    await settle();
+    const [served, entries] = [relay.served, relay.log.length];
+    await client(relay, { doc: replica, store });
+    await until(() => replica.get("later") !== undefined);
+    expect(ids(replica)).toEqual(["from-a", "from-b", "later"]);
+    expect(relay.served - served).toBe(1);
+    await settle();
+    expect(relay.log.length).toBe(entries);
+  });
+
+  test("a device returning after the log expired reads the new log and re-seeds it", async () => {
+    const relay = new FakeRelay();
+    const store = memoryStore();
+    const a = await client(relay, { store });
+    for (const id of ["a1", "a2", "a3"]) {
+      a.doc.add(rect(id));
+      await Bun.sleep(110);
+    }
+    await settle();
+    a.relay.close();
+
+    // Expiry deletes everything; the seq restarts, and someone else starts drawing again.
+    relay.log = [];
+    relay.last = 0;
+    const b = await client(relay);
+    b.doc.add(rect("b1"));
+    await settle();
+    b.relay.close();
+
+    const replica = new Y.Doc();
+    Y.applyUpdate(replica, Y.encodeStateAsUpdate(a.doc.ydoc));
+    const reopened = await client(relay, { doc: new PaintDoc(replica), store });
+    await settle();
+    expect(ids(reopened.doc)).toEqual(["a1", "a2", "a3", "b1"]);
+    expect(ids(await joiner(relay))).toEqual(["a1", "a2", "a3", "b1"]);
+  });
+
+  test("edits made offline reach the log after reconnect", async () => {
+    const relay = new FakeRelay();
+    const a = await client(relay);
+    relay.down();
+    await until(() => !a.relay.up);
+    a.doc.add(rect("offline"));
+    a.doc.remove("offline");
+    a.doc.add(rect("kept"));
+
+    relay.up = true;
+    a.relay.resume();
+    await until(() => a.relay.up);
+    await settle();
+    expect(ids(await joiner(relay))).toEqual(["kept"]);
+  });
+
+  test("edits that arrived only peer to peer land in the log at the next re-check", async () => {
+    const relay = new FakeRelay();
+    const a = await client(relay, { recheckMs: 600 });
+    const peer = new PaintDoc();
+    peer.add(rect("p2p"));
+    a.doc.add(rect("local"));
+    peer.remove("p2p");
+    peer.add(rect("p2p-kept"));
+    // As the Trystero sync applies it: a remote origin, not appended on arrival.
+    Y.applyUpdate(a.doc.ydoc, Y.encodeStateAsUpdate(peer.ydoc), {});
+    await settle();
+    expect(ids(await joiner(relay))).toEqual(["local"]);
+
+    await Bun.sleep(600);
+    expect(ids(await joiner(relay))).toEqual(["local", "p2p-kept"]);
+    // Once the log holds everything, re-checks append nothing.
+    const entries = relay.log.length;
+    await Bun.sleep(700);
+    expect(relay.log.length).toBe(entries);
+  });
+});
+
+describe("relay compaction", () => {
+  test("a new joiner gets the snapshot plus the tail", async () => {
+    const relay = new FakeRelay();
+    const a = await client(relay, { compactAt: 5 });
+    for (let i = 0; i < 6; i++) {
+      a.doc.add(rect(`s${i}`, i));
+      await Bun.sleep(110);
+    }
+    a.doc.remove("s0");
+    await until(() => relay.log.length < relay.last);
+    a.doc.add(rect("tail"));
+    await settle();
+
+    const b = await joiner(relay);
+    expect(ids(b)).toEqual(["s1", "s2", "s3", "s4", "s5", "tail"]);
+  });
+
+  test("two clients compacting at once lose nothing", async () => {
+    const relay = new FakeRelay();
+    const a = await client(relay, { compactAt: 4 });
+    const b = await client(relay, { compactAt: 4 });
+    for (let i = 0; i < 6; i++) {
+      a.doc.add(rect(`a${i}`));
+      b.doc.add(rect(`b${i}`));
+      await Bun.sleep(110);
+    }
+    await until(() => a.doc.shapes().length === 12 && b.doc.shapes().length === 12);
+    await settle();
+    await settle();
+    expect(relay.log.length).toBeLessThan(relay.last);
+
+    const c = await joiner(relay);
+    expect(c.shapes()).toHaveLength(12);
+    expect(ids(c)).toEqual(ids(a.doc));
+  });
+
+  test("a document larger than one blob compacts in parts and arrives whole", async () => {
+    const relay = new FakeRelay();
+    const a = await client(relay, { compactAt: 3 });
+    a.doc.add({ ...rect("big"), type: "text", text: "x".repeat(MAX_BLOB * 2) });
+    await until(() => relay.log.length < relay.last, 5000);
+    await settle();
+
+    const b = await joiner(relay);
+    expect(ids(b)).toEqual(["big"]);
+    expect(b.get("big")?.text).toHaveLength(MAX_BLOB * 2);
+  });
+});

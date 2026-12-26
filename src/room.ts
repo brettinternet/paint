@@ -71,8 +71,8 @@ export function roomFromHash(hash: string): { id: string; replace?: string } {
   return { id: fresh, replace: formatHash(params) };
 }
 
-/** A stable name for one purpose (an IndexedDB name, a relay room) that does not reveal the id. */
-export async function deriveName(id: string, purpose: string): Promise<string> {
+/** 256 bits for one purpose (a storage name, a key) that do not reveal the id. */
+export async function deriveBits(id: string, purpose: string): Promise<Uint8Array<ArrayBuffer>> {
   const encoder = new TextEncoder();
   const key = await crypto.subtle.importKey("raw", encoder.encode(id), "HKDF", false, [
     "deriveBits",
@@ -82,7 +82,12 @@ export async function deriveName(id: string, purpose: string): Promise<string> {
     key,
     256,
   );
-  return base58Encode(new Uint8Array(bits));
+  return new Uint8Array(bits);
+}
+
+/** A stable name for one purpose (an IndexedDB name, a relay room) that does not reveal the id. */
+export async function deriveName(id: string, purpose: string): Promise<string> {
+  return base58Encode(await deriveBits(id, purpose));
 }
 
 export type Room = { readonly id: string; readonly doc: PaintDoc };

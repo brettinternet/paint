@@ -4,8 +4,10 @@
 export type ConnectionInputs = {
   /** `navigator.onLine`. */
   online: boolean;
-  /** Relay sockets that are open. */
+  /** Signaling relay sockets that are open. */
   relays: number;
+  /** The relay Worker's encrypted room log is connected and caught up (never required). */
+  relayLog: boolean;
   /** Peers with a live connection. */
   peers: number;
   /** Every relay failed (`relay-failed`) and none has opened since. */
@@ -26,7 +28,7 @@ export function connectionState(inputs: ConnectionInputs): ConnectionState {
   if (!inputs.online) return { kind: "offline" };
   if (inputs.unreachable) return { kind: "failed", reason: "peer" };
   if (inputs.peers > 0) return { kind: "connected", count: inputs.peers + 1 };
-  if (inputs.relays > 0) return { kind: "alone" };
+  if (inputs.relays > 0 || inputs.relayLog) return { kind: "alone" };
   if (inputs.relayFailed) return { kind: "failed", reason: "relay" };
   return { kind: "connecting" };
 }
