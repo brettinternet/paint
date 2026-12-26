@@ -1,7 +1,8 @@
 import type { PaintDoc, Shape } from "../doc";
+import { onEmojiLoad } from "../raster/emoji";
 import { rgbaTable } from "../raster/palette";
 import { EMPTY, type Raster } from "../raster/raster";
-import { type Bounds, drawShape, shapeBounds } from "../raster/shape";
+import { type Bounds, drawShape, drawsEmoji, shapeBounds } from "../raster/shape";
 import { type Camera, clampZoom, DEFAULT_ZOOM, settle } from "./camera";
 import { TILE, TileIndex, tileKey } from "./tiles";
 
@@ -114,6 +115,13 @@ export class Renderer {
       budgetBytes,
     };
     this.observeSize();
+    // Emoji drew as placeholders until the table arrived.
+    this.cleanup.push(
+      onEmojiLoad(() => {
+        this.index.redraw(drawsEmoji);
+        this.invalidate();
+      }),
+    );
     this.invalidate();
   }
 

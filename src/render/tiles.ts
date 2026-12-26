@@ -80,6 +80,14 @@ export class TileIndex {
     this.hidden = new Set(ids);
   }
 
+  /** Dirties the tiles of visible shapes matching `test`, so they are rasterized again. */
+  redraw(test: (shape: Shape) => boolean): void {
+    for (const [id, shape] of this.shapes) {
+      if (this.hidden.has(id) || !test(shape)) continue;
+      for (const tile of this.shapeTiles.get(id) ?? []) this.dirty.add(tileKey(tile.tx, tile.ty));
+    }
+  }
+
   /** Committed shapes, hidden or not, whose bounds overlap `b`, in stacking order. */
   query(b: Bounds): Shape[] {
     const ids = new Set<string>();

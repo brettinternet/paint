@@ -26,6 +26,8 @@ The UI font is [Pixelify Sans](https://github.com/eifetx/Pixelify-Sans) by the P
 
 Text on the canvas is drawn from [Spleen](https://github.com/fcambus/spleen) 6×12 by Frederic Cambus, under the BSD 2-Clause License. The BDF source is in `src/raster/font/` beside its license, `LICENSE`; `bun run glyphs` (part of every build) converts it to the glyph table in `src/raster/glyphs.ts`.
 
+Emoji on the canvas are downscaled to 12 px and the 16 colors from the 72 px images of [Noto Emoji](https://github.com/googlefonts/noto-emoji) v2.042 by Google, under the Apache License 2.0 (the last release whose license file is Apache rather than the OFL). The license is in `src/raster/noto-emoji/LICENSE` beside the generated table; `task emoji:build` regenerates it reproducibly from that pinned version.
+
 ## Trade-offs of peer to peer
 
 - **Strict NATs.** Without TURN, roughly one peer pair in eight (carrier-grade NAT, locked-down corporate networks) can't connect directly.

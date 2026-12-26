@@ -1,4 +1,5 @@
 import type { Shape } from "../doc";
+import { hasEmoji, loadEmoji } from "./emoji";
 import { drawFill } from "./fill";
 import { ellipse, line, type Raster, rect, spray, stamp, type Tip, tipOffset } from "./raster";
 import { clampScale, text, textSize } from "./text";
@@ -103,6 +104,15 @@ export function shapeBounds(shape: Shape): Bounds | undefined {
     default:
       return undefined;
   }
+}
+
+/** Whether the shape draws an emoji, whose pixels arrive with the lazily loaded table. */
+export const drawsEmoji = (shape: Shape) =>
+  shape.type === "text" && typeof shape.text === "string" && hasEmoji(shape.text);
+
+/** Loads the emoji table when any of `shapes` needs it, so drawing them shows every emoji. */
+export async function loadEmojiFor(shapes: readonly Shape[]): Promise<void> {
+  if (shapes.some(drawsEmoji)) await loadEmoji();
 }
 
 /** Union of the shapes' pixels; shapes without drawn bounds count as their anchor pixel. */

@@ -1,9 +1,11 @@
 // The text tool's editor: a real <textarea> over the canvas, so IME, paste, selection, and phone
 // keyboards work. Its glyphs are transparent and laid out on the bitmap font's cell grid; the
-// rasterizer draws the visible text as a draft, so committing it changes no pixel.
+// rasterizer draws the visible text as a draft, so committing it changes no pixel. Browsers hide
+// transparent emoji too, so the draft draws ours; the field's own emoji advance is close to, not
+// exactly, our two cells, so a caret after an emoji can sit a few pixels off.
 
 import { GLYPH_HEIGHT, GLYPH_WIDTH } from "../raster/glyphs";
-import { MAX_TEXT, textLines } from "../raster/text";
+import { lineColumns, MAX_TEXT, textLines } from "../raster/text";
 import type { Renderer } from "../render/renderer";
 import type { TextEdit } from "../tools/text";
 
@@ -49,7 +51,7 @@ export function createTextEditor(
     const left = canvas.offsetLeft + Math.round((e.x - cam.x) * k) / dpr;
     const top = canvas.offsetTop + Math.round((e.y - cam.y) * k) / dpr;
     const lines = textLines(e.text);
-    const columns = Math.max(...lines.map((l) => l.length)) + 1;
+    const columns = Math.max(...lines.map(lineColumns)) + 1;
     const { w, h } = cell(e);
     // Laid out at least MIN_FIELD_FONT and scaled down to size.
     const font = h * 0.75;
@@ -87,7 +89,7 @@ export function createTextEditor(
     }
     const before = area.value.slice(0, area.selectionEnd);
     const line = before.split("\n").length - 1;
-    const column = [...before.slice(before.lastIndexOf("\n") + 1)].length;
+    const column = lineColumns(textLines(before.slice(before.lastIndexOf("\n") + 1))[0] ?? []);
     const { w, h } = cell(e);
     const box = area.getBoundingClientRect();
     const x0 = box.left + column * w;

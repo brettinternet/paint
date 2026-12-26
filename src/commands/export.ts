@@ -1,5 +1,6 @@
 import type { Shape } from "../doc";
 import { encodePng, exportBounds, exportScale, rasterizeShapes } from "../raster/png";
+import { loadEmojiFor } from "../raster/shape";
 import { currentRoom } from "../room";
 import { showMessage } from "../ui/status";
 import { getState } from "../ui/store";
@@ -28,9 +29,9 @@ function renderPng(): Promise<Blob> | undefined {
     showMessage(TOO_LARGE);
     return undefined;
   }
-  return encodePng(rasterizeShapes(shapes, bounds), scale).then(
-    (png) => new Blob([png], { type: "image/png" }),
-  );
+  return loadEmojiFor(shapes)
+    .then(() => encodePng(rasterizeShapes(shapes, bounds), scale))
+    .then((png) => new Blob([png], { type: "image/png" }));
 }
 
 function fileName(): string {
