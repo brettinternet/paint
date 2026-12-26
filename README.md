@@ -40,6 +40,7 @@ The optional relay closes the first three: a free Cloudflare Worker keeps an enc
 task init        # tools, dependencies, git hooks
 bun run dev      # local dev server
 bun run build    # static build to dist/
+task relay:dev   # relay Worker on wrangler dev
 task ci          # full gate
 ```
 

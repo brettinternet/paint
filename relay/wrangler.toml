@@ -1,0 +1,17 @@
+name = "paint-relay"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+workers_dev = false
+routes = [{ pattern = "brett.cloud/paint-relay/*", zone_name = "brett.cloud" }]
+
+[vars]
+PAGES_ORIGIN = "https://brett.cloud"
+PATH_PREFIX = "/paint-relay"
+
+[[durable_objects.bindings]]
+name = "ROOM"
+class_name = "Room"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room"]

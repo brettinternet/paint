@@ -1,0 +1,236 @@
+// Blind relay: an append-only log of client-encrypted blobs, one Durable Object per room.
+//
+// Protocol: JSON text frames over one hibernating WebSocket per client. Blobs are base64.
+//   client → relay   {type: "hello", after}       entries with seq > after, then synced
+//                    {type: "append", blob}       store, ack, forward to the room's other sockets
+//                    {type: "snapshot", upto, blob}  store, delete entries with seq <= upto, ack
+//   relay → client   {type: "entry", seq, blob}
+//                    {type: "synced", head}       head < after means the log was reset (expired)
+//                    {type: "ack", seq}
+//                    {type: "error", code}
+// Every request gets exactly one ack, synced, or error, in request order.
+// The text frame "ping" is answered with "pong" without waking a hibernating room.
+
+import { DurableObject } from "cloudflare:workers";
+import { EXPIRY_MS, MAX_BLOB, MAX_ROOM, MAX_SOCKETS, RATE_PER_SECOND } from "./limits";
+
+// Base64 of a maximal blob plus the JSON envelope; longer frames are rejected before parsing.
+const MAX_FRAME = Math.ceil(MAX_BLOB / 3) * 4 + 256;
+const ROOM_NAME = /^[A-Za-z0-9_-]{16,128}$/;
+
+type ErrorCode =
+  | "bad_request"
+  | "blob_too_large"
+  | "room_full"
+  | "too_many_sockets"
+  | "rate_limited";
+
+type ClientFrame =
+  | { type: "hello"; after: number }
+  | { type: "append"; blob: string }
+  | { type: "snapshot"; upto: number; blob: string };
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const prefix = `${env.PATH_PREFIX}/room/`;
+    const name = url.pathname.startsWith(prefix) ? url.pathname.slice(prefix.length) : "";
+    if (!ROOM_NAME.test(name)) return new Response("Not found", { status: 404 });
+    if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+      return new Response("Expected WebSocket", { status: 426 });
+    }
+    if (!allowedOrigin(request.headers.get("Origin"), env)) {
+      return new Response("Forbidden", { status: 403 });
+    }
+    return env.ROOM.getByName(name).fetch(request);
+  },
+} satisfies ExportedHandler<Cloudflare.Env>;
+
+function allowedOrigin(origin: string | null, env: Cloudflare.Env): boolean {
+  if (origin === null) return false;
+  if (origin === env.PAGES_ORIGIN) return true;
+  if (env.DEV !== "true") return false;
+  const url = URL.parse(origin);
+  return (
+    url?.protocol === "http:" && (url.hostname === "localhost" || url.hostname === "127.0.0.1")
+  );
+}
+
+export class Room extends DurableObject<Cloudflare.Env> {
+  #bytes: number | undefined;
+  #buckets = new WeakMap<WebSocket, { tokens: number; at: number }>();
+
+  constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
+    super(ctx, env);
+    this.#createSchema();
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+  }
+
+  override async fetch(_request: Request): Promise<Response> {
+    const [client, server] = Object.values(new WebSocketPair()) as [WebSocket, WebSocket];
+    if (this.ctx.getWebSockets().length >= MAX_SOCKETS) {
+      server.accept();
+      send(server, { type: "error", code: "too_many_sockets" });
+      server.close(1008, "too_many_sockets");
+    } else {
+      this.ctx.acceptWebSocket(server);
+    }
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  override webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): void {
+    const error = this.#handle(ws, message);
+    if (error !== undefined) send(ws, { type: "error", code: error });
+  }
+
+  override async alarm(): Promise<void> {
+    await this.ctx.storage.deleteAll();
+    this.#bytes = 0;
+    this.#createSchema();
+    for (const ws of this.ctx.getWebSockets()) ws.close(4000, "expired");
+  }
+
+  #handle(ws: WebSocket, message: string | ArrayBuffer): ErrorCode | undefined {
+    if (!this.#take(ws)) return "rate_limited";
+    if (typeof message !== "string") return "bad_request";
+    if (message.length > MAX_FRAME) return "blob_too_large";
+    const request = parse(message);
+    if (request === undefined) return "bad_request";
+    if (request.type === "hello") return this.#hello(ws, request.after);
+
+    const blob = decode(request.blob);
+    if (blob === undefined) return "bad_request";
+    if (blob.byteLength > MAX_BLOB) return "blob_too_large";
+    if (request.type === "append") return this.#append(ws, blob, request.blob);
+    return this.#snapshot(ws, request.upto, blob);
+  }
+
+  #hello(ws: WebSocket, after: number): undefined {
+    const rows = this.ctx.storage.sql.exec<{ seq: number; blob: ArrayBuffer }>(
+      "SELECT seq, blob FROM entries WHERE seq > ? ORDER BY seq",
+      after,
+    );
+    for (const { seq, blob } of rows) send(ws, { type: "entry", seq, blob: encode(blob) });
+    send(ws, { type: "synced", head: this.#head() });
+  }
+
+  #append(ws: WebSocket, blob: Uint8Array, base64: string): ErrorCode | undefined {
+    const size = this.#size() + blob.byteLength;
+    if (size > MAX_ROOM) return "room_full";
+    const seq = this.#insert(blob);
+    this.#bytes = size;
+    send(ws, { type: "ack", seq });
+    const entry = JSON.stringify({ type: "entry", seq, blob: base64 });
+    for (const other of this.ctx.getWebSockets()) {
+      if (other !== ws) trySend(other, entry);
+    }
+  }
+
+  #snapshot(ws: WebSocket, upto: number, blob: Uint8Array): ErrorCode | undefined {
+    if (upto > this.#head()) return "bad_request";
+    const freed = this.ctx.storage.sql
+      .exec<{ n: number }>(
+        "SELECT COALESCE(SUM(length(blob)), 0) AS n FROM entries WHERE seq <= ?",
+        upto,
+      )
+      .one().n;
+    const size = this.#size() - freed + blob.byteLength;
+    if (size > MAX_ROOM) return "room_full";
+    const seq = this.ctx.storage.transactionSync(() => {
+      const seq = this.#insert(blob);
+      this.ctx.storage.sql.exec("DELETE FROM entries WHERE seq <= ?", upto);
+      return seq;
+    });
+    this.#bytes = size;
+    send(ws, { type: "ack", seq });
+  }
+
+  #insert(blob: Uint8Array): number {
+    const now = Date.now();
+    const { seq } = this.ctx.storage.sql
+      .exec<{ seq: number }>(
+        "INSERT INTO entries (ts, blob) VALUES (?, ?) RETURNING seq",
+        now,
+        blob.buffer,
+      )
+      .one();
+    void this.ctx.storage.setAlarm(now + EXPIRY_MS);
+    return seq;
+  }
+
+  #createSchema(): void {
+    this.ctx.storage.sql.exec(
+      "CREATE TABLE IF NOT EXISTS entries (seq INTEGER PRIMARY KEY, ts INTEGER NOT NULL, blob BLOB NOT NULL)",
+    );
+  }
+
+  #head(): number {
+    return this.ctx.storage.sql
+      .exec<{ n: number }>("SELECT COALESCE(MAX(seq), 0) AS n FROM entries")
+      .one().n;
+  }
+
+  #size(): number {
+    this.#bytes ??= this.ctx.storage.sql
+      .exec<{ n: number }>("SELECT COALESCE(SUM(length(blob)), 0) AS n FROM entries")
+      .one().n;
+    return this.#bytes;
+  }
+
+  // Token bucket per socket. In-memory: a socket idle long enough to hibernate has a full bucket.
+  #take(ws: WebSocket): boolean {
+    const now = Date.now();
+    const bucket = this.#buckets.get(ws) ?? { tokens: RATE_PER_SECOND, at: now };
+    bucket.tokens = Math.min(
+      RATE_PER_SECOND,
+      bucket.tokens + ((now - bucket.at) * RATE_PER_SECOND) / 1000,
+    );
+    bucket.at = now;
+    this.#buckets.set(ws, bucket);
+    if (bucket.tokens < 1) return false;
+    bucket.tokens -= 1;
+    return true;
+  }
+}
+
+function parse(message: string): ClientFrame | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(message);
+  } catch {
+    return undefined;
+  }
+  if (typeof value !== "object" || value === null) return undefined;
+  const { type, after, upto, blob } = value as Record<string, unknown>;
+  if (type === "hello" && isSeq(after)) return { type, after };
+  if (type === "append" && typeof blob === "string") return { type, blob };
+  if (type === "snapshot" && isSeq(upto) && typeof blob === "string") return { type, upto, blob };
+  return undefined;
+}
+
+function isSeq(value: unknown): value is number {
+  return Number.isSafeInteger(value) && (value as number) >= 0;
+}
+
+function decode(base64: string): Uint8Array | undefined {
+  try {
+    return Uint8Array.fromBase64(base64);
+  } catch {
+    return undefined;
+  }
+}
+
+function encode(blob: ArrayBuffer): string {
+  return new Uint8Array(blob).toBase64();
+}
+
+function send(ws: WebSocket, frame: object): void {
+  trySend(ws, JSON.stringify(frame));
+}
+
+// A peer may close between getWebSockets() and send(); that must not fail the sender's request.
+function trySend(ws: WebSocket, data: string): void {
+  try {
+    ws.send(data);
+  } catch {}
+}
