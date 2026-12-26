@@ -1,3 +1,4 @@
+import { setState } from "../ui/store";
 import { brushTool } from "./brush";
 import { eraserTool } from "./eraser";
 import { lineTool } from "./line";
@@ -34,5 +35,7 @@ export function registerTools(host: SelectHost & TextHost): {
   ]) {
     registerTool(tool);
   }
+  // Like Paint, open ready to draw: a room link's first stroke is a stroke.
+  setState({ tool: "pencil" });
   return { select, text };
 }
