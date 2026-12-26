@@ -14,8 +14,9 @@ export type Command = {
   menu?: MenuName;
   /**
    * The first is displayed; every one triggers it. `Ctrl` means Ctrl or Cmd. Letters ignore case,
-   * digits match the physical key (so `Shift+1` works on any layout), and symbols such as `+`
-   * match the character typed, whatever modifiers produced it.
+   * digits match the physical key (so `Shift+1` works on any layout), symbols such as `+` match
+   * the character typed, whatever modifiers produced it, and named keys such as `ArrowLeft` match
+   * `KeyboardEvent.key` with Shift exact.
    */
   shortcut?: string | readonly string[];
   enabled?(): boolean;
@@ -51,7 +52,7 @@ function matches(chord: Chord, press: KeyPress): boolean {
       (press.code === `Digit${key}` || press.code === `Numpad${key}`)
     );
   }
-  if (/^[a-z]$/i.test(key)) {
+  if (/^[a-z]$/i.test(key) || key.length > 1) {
     return chord.shift === press.shiftKey && press.key.toLowerCase() === key.toLowerCase();
   }
   return press.key === key;

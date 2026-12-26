@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { beforeEach, describe, expect, setSystemTime, test } from "bun:test";
+import * as Y from "yjs";
 import { runCommand } from "../commands/registry";
 import { type NewShape, PaintDoc, type Shape } from "../doc";
 import { Input, type RawPointer } from "../input/input";
@@ -390,23 +391,41 @@ describe("colors and fill modes", () => {
 });
 
 describe("select", () => {
-  function selectSetup(zoom = 1) {
-    const { doc, host } = setup();
-    const index = new TileIndex();
+  // Commands register once, globally, so one tool follows each test's document.
+  let current = setup();
+  let zoom = 1;
+  let index = new TileIndex();
+  let detach = () => {};
+  const select = selectTool({
+    get doc() {
+      return current.doc;
+    },
+    setDrafts: (shapes) => current.host.setDrafts(shapes),
+    zoom: () => zoom,
+    query: (b) => index.query(b),
+    setHidden: () => {},
+    setOverlay: () => {},
+    center: () => [100, 100],
+  });
+  select.registerCommands();
+
+  /** Points the tool at `doc`, as a room switch does. */
+  function use(doc: PaintDoc) {
+    index = new TileIndex();
     index.attach(doc);
-    const select = selectTool({
-      ...host,
-      zoom: () => zoom,
-      query: (b) => index.query(b),
-      setHidden: () => {},
-      setOverlay: () => {},
-    });
-    select.attach(doc);
+    detach();
+    detach = select.attach(doc);
+  }
+
+  function selectSetup(z = 1) {
+    current = setup();
+    zoom = z;
+    use(current.doc);
     const tap = (x: number, y: number, extra: Partial<ToolEvent> = {}) => {
       drag(select.tool, [[x, y]], extra);
       return getState().selection;
     };
-    return { doc, host, select, tap };
+    return { ...current, select, tap };
   }
 
   test("a tap hits drawn pixels within 4 CSS px for mouse and pen, 12 for touch, at any zoom", () => {
@@ -492,8 +511,7 @@ describe("select", () => {
   });
 
   test("Delete removes the selection and undo restores it in the same stacking order", () => {
-    const { doc, select, tap } = selectSetup();
-    select.registerCommands();
+    const { doc, tap } = selectSetup();
     const [a, b, c] = [0, 10, 20].map((x) =>
       doc.add({ type: "rect", x, y: 0, w: 15, h: 15, fill: 1 }),
     ) as [string, string, string];
@@ -507,6 +525,115 @@ describe("select", () => {
     expect(getState().selection).toEqual([]);
     doc.undo();
     expect(doc.shapes()).toEqual(before);
+  });
+
+  test("paste adds independent copies on top at the view center, stepped, selected, one step each", () => {
+    const { doc } = selectSetup();
+    const a = doc.add({ type: "rect", x: 0, y: 0, w: 10, h: 10, fill: 1 });
+    const b = doc.add({ type: "line", x: 20, y: 0, points: [0, 0, 9, 9], stroke: 0 });
+    doc.add({ type: "rect", x: 50, y: 50, w: 5, h: 5, fill: 2 });
+    setState({ selection: [a, b] });
+    expect(runCommand("edit.copy")).toBe(true);
+    const originals = doc.shapes();
+    const steps = doc.undoManager.undoStack.length;
+
+    // The copied pair spans [0, 30) × [0, 10), so the center (100, 100) puts it at (85, 95).
+    const paste = () => {
+      expect(runCommand("edit.paste")).toBe(true);
+      const ids = getState().selection;
+      const top = doc.shapes().slice(-ids.length);
+      expect(top.map((s) => s.id)).toEqual([...ids]);
+      expect(ids.some((id) => originals.some((s) => s.id === id))).toBe(false);
+      return top.map((s) => [s.type, s.x, s.y]);
+    };
+    expect(paste()).toEqual([
+      ["rect", 85, 95],
+      ["line", 105, 95],
+    ]);
+    expect(paste()).toEqual([
+      ["rect", 93, 103],
+      ["line", 113, 103],
+    ]);
+    expect(doc.undoManager.undoStack).toHaveLength(steps + 2);
+
+    doc.patch(getState().selection[0] as string, { x: 0 });
+    expect(doc.get(a)).toEqual(originals[0]);
+    doc.undo();
+    doc.undo();
+    doc.undo();
+    expect(doc.shapes()).toEqual(originals);
+
+    // The clipboard outlives the document, as it does a room switch.
+    const other = selectSetup().doc;
+    expect(runCommand("edit.paste")).toBe(true);
+    expect(other.shapes().map((s) => s.type)).toEqual(["rect", "line"]);
+  });
+
+  test("duplicate offsets by 8px; nudges within 500 ms of each other are one undo step", () => {
+    const { doc } = selectSetup();
+    const a = doc.add({ type: "rect", x: 0, y: 0, w: 10, h: 10, fill: 1 });
+    setState({ selection: [a] });
+    expect(runCommand("edit.duplicate")).toBe(true);
+    const [copy] = getState().selection as [string];
+    expect(copy).not.toBe(a);
+    expect(doc.get(copy)).toMatchObject({ x: 8, y: 8, z: 2 });
+
+    const steps = doc.undoManager.undoStack.length;
+    const position = () => [doc.get(copy)?.x, doc.get(copy)?.y];
+    try {
+      const t0 = Date.now() + 1000;
+      setSystemTime(new Date(t0));
+      runCommand("edit.nudge-right");
+      setSystemTime(new Date(t0 + 400));
+      runCommand("edit.nudge-down-far");
+      setSystemTime(new Date(t0 + 800));
+      runCommand("edit.nudge-right");
+      expect(position()).toEqual([10, 16]);
+      expect(doc.undoManager.undoStack).toHaveLength(steps + 1);
+      setSystemTime(new Date(t0 + 1400));
+      runCommand("edit.nudge-left-far");
+      expect(position()).toEqual([2, 16]);
+      expect(doc.undoManager.undoStack).toHaveLength(steps + 2);
+    } finally {
+      setSystemTime();
+    }
+    doc.undo();
+    expect(position()).toEqual([10, 16]);
+    doc.undo();
+    expect(position()).toEqual([8, 8]);
+    // The touch toggle makes the plain nudge a large one.
+    setToolOption("select", "nudgeStep", 8);
+    runCommand("edit.nudge-up");
+    expect(position()).toEqual([8, 0]);
+  });
+
+  test("bring to front and send to back restack the selection; concurrent reorders converge", () => {
+    const { doc } = selectSetup();
+    const [a, b, c, d] = [0, 1, 2, 3].map((i) =>
+      doc.add({ type: "rect", x: i * 20, y: 0, w: 10, h: 10, fill: 1 }),
+    ) as [string, string, string, string];
+    const order = (target: PaintDoc) => target.shapes().map((s) => s.id);
+    setState({ selection: [a, b] });
+    expect(runCommand("edit.bring-to-front")).toBe(true);
+    expect(order(doc)).toEqual([c, d, a, b]);
+    setState({ selection: [d, b] });
+    expect(runCommand("edit.send-to-back")).toBe(true);
+    expect(order(doc)).toEqual([d, b, c, a]);
+    expect(doc.undoManager.undoStack).toHaveLength(6);
+
+    const peer = new PaintDoc();
+    const sync = (from: PaintDoc, to: PaintDoc) =>
+      Y.applyUpdate(to.ydoc, Y.encodeStateAsUpdate(from.ydoc, Y.encodeStateVector(to.ydoc)));
+    sync(doc, peer);
+    setState({ selection: [d] });
+    runCommand("edit.bring-to-front");
+    use(peer);
+    setState({ selection: [a, d] });
+    runCommand("edit.send-to-back");
+    sync(doc, peer);
+    sync(peer, doc);
+    expect(order(peer)).toEqual(order(doc));
+    expect(doc.shapes()).toEqual(peer.shapes());
   });
 });
 

@@ -34,6 +34,8 @@ export function createToolbox(): { toolbox: HTMLElement; options: HTMLElement } 
       (tool.actions ?? []).map(({ command, icon }) => commandButton(command, icon)),
     ]),
   );
+  const actionGroup = document.createElement("div");
+  actionGroup.className = "actions";
   const enabled = (id: string) => {
     const command = getCommand(id);
     return command !== undefined && isEnabled(command);
@@ -122,8 +124,10 @@ export function createToolbox(): { toolbox: HTMLElement; options: HTMLElement } 
           }
           return group;
         }),
-        ...(actions.get(current.tool) ?? []),
       );
+      const buttons = actions.get(current.tool) ?? [];
+      actionGroup.replaceChildren(...buttons);
+      if (buttons.length) options.append(actionGroup);
     }
     for (const button of actions.get(current.tool) ?? []) {
       button.hidden = !enabled(button.dataset.command ?? "");

@@ -91,6 +91,23 @@ export function shapeBounds(shape: Shape): Bounds | undefined {
   }
 }
 
+/** Union of the shapes' pixels; shapes without drawn bounds count as their anchor pixel. */
+export function unionBounds(shapes: Iterable<Shape>): Bounds | undefined {
+  let out: Bounds | undefined;
+  for (const shape of shapes) {
+    const b = shapeBounds(shape) ?? { x0: shape.x, y0: shape.y, x1: shape.x + 1, y1: shape.y + 1 };
+    out = out
+      ? {
+          x0: Math.min(out.x0, b.x0),
+          y0: Math.min(out.y0, b.y0),
+          x1: Math.max(out.x1, b.x1),
+          y1: Math.max(out.y1, b.y1),
+        }
+      : b;
+  }
+  return out;
+}
+
 /** Draws one shape into `r`. Text and fills draw nothing yet. */
 export function drawShape(r: Raster, shape: Shape): void {
   switch (shape.type) {
