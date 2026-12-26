@@ -271,6 +271,60 @@ button[aria-disabled="true"] .icon {
   display: none;
 }
 
+.about {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(260px, calc(100vw - 40px));
+}
+
+.about-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.about-icon {
+  display: block;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  image-rendering: pixelated;
+}
+
+.about-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.about-title {
+  margin: 0;
+  font-weight: 700;
+}
+
+.about-link {
+  align-self: flex-start;
+  color: #000080;
+  text-decoration: underline;
+  word-break: break-all;
+}
+
+.about-link:focus-visible {
+  outline: 1px dotted #000;
+  outline-offset: 2px;
+}
+
+.about-rule {
+  width: 100%;
+  height: 0;
+  margin: 2px 0;
+  border: 0;
+  border-top: 1px solid #808080;
+  border-bottom: 1px solid #fff;
+}
+
 /* The status bar says it on the wide layout; phones without one show it here. */
 .connection {
   display: none;

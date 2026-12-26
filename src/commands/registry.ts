@@ -1,5 +1,5 @@
-export type MenuName = "File" | "Edit" | "View" | "Room";
-export const MENUS: readonly MenuName[] = ["File", "Edit", "View", "Room"];
+export type MenuName = "File" | "Edit" | "View" | "Room" | "Help";
+export const MENUS: readonly MenuName[] = ["File", "Edit", "View", "Room", "Help"];
 
 /**
  * One action, however it is invoked: menu item, keyboard shortcut, bound button, tooltip, and
