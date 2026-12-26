@@ -1,5 +1,6 @@
 // Shared pieces of the drawing tools: the canvas they draw on, color roles, constrain, options.
 import type { NewShape, PaintDoc, Shape } from "../doc";
+import { createRaster, EMPTY, type Raster } from "../raster/raster";
 import { pixelIcon } from "../ui/icon";
 import { getState } from "../ui/store";
 import type { Point, Tool, ToolEvent, ToolOption } from "./registry";
@@ -28,6 +29,17 @@ function boxIcon(edge: string, inside: string): string {
       if (y === 4 || y === 11) return `..${edge.repeat(12)}..`;
       return `..${edge}${inside.repeat(10)}${edge}..`;
     }),
+  );
+}
+
+/** A 16×16 icon drawn in black by the rasterizer. */
+export function rasterIcon(draw: (r: Raster) => void): string {
+  const r = createRaster(0, 0, 16, 16);
+  draw(r);
+  return pixelIcon(
+    Array.from({ length: 16 }, (_, y) =>
+      Array.from(r.data.subarray(y * 16, y * 16 + 16), (v) => (v === EMPTY ? "." : "k")).join(""),
+    ),
   );
 }
 
@@ -91,6 +103,82 @@ export function colors(event: ToolEvent): { act: number; other: number } {
   return event.button === "secondary"
     ? { act: secondary, other: primary }
     : { act: primary, other: secondary };
+}
+
+/** Points in one path (SPEC "Data model"); a longer stroke continues as a new shape. */
+export const MAX_POINTS = 4096;
+
+/** A path shape whose points are relative to its origin. */
+export type PathShape = NewShape & { points: number[] };
+
+/**
+ * A path being drawn: a draft until `commit`, nothing at all after `cancel`. `begin` takes a
+ * factory for an empty path at an origin. A path full at MAX_POINTS is committed and continues
+ * as a fresh one: from its last point when `joined`, so the stroke stays connected, otherwise
+ * from the next point.
+ */
+export function pathStroke(host: DrawHost, joined: boolean) {
+  let shape: PathShape | undefined;
+  let make: ((x: number, y: number) => PathShape) | undefined;
+  const end = () => {
+    shape = undefined;
+    make = undefined;
+    host.setDrafts([]);
+  };
+  const add = (points: readonly Point[]) => {
+    let s = shape;
+    if (!s || !make) return;
+    for (const [x, y] of points) {
+      if (s.points.length / 2 >= MAX_POINTS) {
+        host.doc.add(s);
+        if (joined) {
+          s = make(s.x + (s.points.at(-2) as number), s.y + (s.points.at(-1) as number));
+          s.points.push(0, 0);
+        } else {
+          s = make(x, y);
+        }
+        shape = s;
+      }
+      s.points.push(x - s.x, y - s.y);
+    }
+    host.setDrafts([draft(s)]);
+  };
+  return {
+    begin(factory: (x: number, y: number) => PathShape, x: number, y: number) {
+      make = factory;
+      shape = factory(x, y);
+      add([[x, y]]);
+    },
+    add,
+    commit() {
+      if (shape) host.doc.add(shape);
+      end();
+    },
+    cancel: end,
+  };
+}
+
+/**
+ * A freehand path tool: `make` turns the press event into a factory for the stroke's empty paths,
+ * and every coalesced pointer point is added. A tap draws a single dot.
+ */
+export function freehandTool(
+  host: DrawHost,
+  spec: Omit<Tool, "down" | "move" | "up" | "cancel">,
+  make: (event: ToolEvent) => (x: number, y: number) => PathShape,
+): Tool {
+  const stroke = pathStroke(host, true);
+  return {
+    ...spec,
+    down(event) {
+      if (event.button !== "eraser") stroke.begin(make(event), event.x, event.y);
+    },
+    move(event) {
+      stroke.add(event.points);
+    },
+    up: stroke.commit,
+    cancel: stroke.cancel,
+  };
 }
 
 /** A new shape as the draft layer draws it. */

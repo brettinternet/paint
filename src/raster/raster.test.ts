@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Shape } from "../doc";
-import { createRaster, EMPTY, ellipse, line, type Raster, rect } from "./raster";
+import { createRaster, EMPTY, ellipse, line, type Raster, rect, spray, type Tip } from "./raster";
 import { drawShape, shapeBounds } from "./shape";
 
 /** One line per row: `.` for empty, otherwise the palette index in hex. */
@@ -92,6 +92,163 @@ describe("golden buffers", () => {
   });
 });
 
+describe("brush tips", () => {
+  const brush = (tip: Tip, size: number): Shape => ({
+    id: "b",
+    type: "path",
+    z: 1,
+    x: 0,
+    y: 0,
+    points: [4, 4, 8, 8],
+    stroke: 1,
+    brush: "brush",
+    tip,
+    size,
+  });
+
+  test("every tip at medium size stamps its mask along a diagonal stroke", () => {
+    const out = Object.fromEntries(
+      (["square", "round", "slash", "backslash"] as const).map((tip) => [
+        tip,
+        draw(13, 13, (r) => drawShape(r, brush(tip, 2))),
+      ]),
+    );
+    expect(out).toEqual({
+      square: [
+        ".............",
+        ".............",
+        "..11111......",
+        "..111111.....",
+        "..1111111....",
+        "..11111111...",
+        "..111111111..",
+        "...11111111..",
+        "....1111111..",
+        ".....111111..",
+        "......11111..",
+        ".............",
+        ".............",
+      ],
+      round: [
+        ".............",
+        ".............",
+        ".............",
+        "....11.......",
+        "...1111......",
+        "...11111.....",
+        "....11111....",
+        ".....11111...",
+        "......11111..",
+        ".......1111..",
+        "........11...",
+        ".............",
+        ".............",
+      ],
+      // Across the tip: corners between diagonal steps keep the ribbon solid.
+      slash: [
+        ".............",
+        ".............",
+        "......11.....",
+        ".....1111....",
+        "....111111...",
+        "...11111111..",
+        "..111111111..",
+        "...1111111...",
+        "....11111....",
+        ".....111.....",
+        "......1......",
+        ".............",
+        ".............",
+      ],
+      // Along the tip: a one-pixel line.
+      backslash: [
+        ".............",
+        ".............",
+        "..1..........",
+        "...1.........",
+        "....1........",
+        ".....1.......",
+        "......1......",
+        ".......1.....",
+        "........1....",
+        ".........1...",
+        "..........1..",
+        ".............",
+        ".............",
+      ],
+    });
+  });
+
+  test("the round tip at all three sizes", () => {
+    const out = [1, 2, 3].map((size) => draw(13, 13, (r) => drawShape(r, brush("round", size))));
+    expect(out).toEqual([
+      [
+        ".............",
+        ".............",
+        ".............",
+        ".............",
+        "....1........",
+        ".....1.......",
+        "......1......",
+        ".......1.....",
+        "........1....",
+        ".............",
+        ".............",
+        ".............",
+        ".............",
+      ],
+      [
+        ".............",
+        ".............",
+        ".............",
+        "....11.......",
+        "...1111......",
+        "...11111.....",
+        "....11111....",
+        ".....11111...",
+        "......11111..",
+        ".......1111..",
+        "........11...",
+        ".............",
+        ".............",
+      ],
+      [
+        ".............",
+        "...111.......",
+        "..11111......",
+        ".1111111.....",
+        ".11111111....",
+        ".111111111...",
+        "..111111111..",
+        "...111111111.",
+        "....11111111.",
+        ".....1111111.",
+        "......11111..",
+        ".......111...",
+        ".............",
+      ],
+    ]);
+  });
+});
+
+describe("spray", () => {
+  const count = (points: number[], seed: number) => {
+    const r = createRaster(-20, -20, 40, 40);
+    spray(r, 0, 0, points, seed, 8, 12, 1);
+    return { data: r.data, dots: r.data.filter((v) => v !== EMPTY).length };
+  };
+
+  test("dots are a pure function of points, seed, and size; dwelling adds dots", () => {
+    const points = [0, 0, 3, 1, 3, 1];
+    expect(count(points, 42).data).toEqual(count([...points], 42).data);
+    expect(count(points, 42).data).not.toEqual(count(points, 43).data);
+    const once = count([0, 0], 7).dots;
+    const dwelt = count([0, 0, 0, 0, 0, 0, 0, 0], 7).dots;
+    expect(once).toBeGreaterThan(0);
+    expect(dwelt).toBeGreaterThan(once);
+  });
+});
+
 describe("tile boundaries", () => {
   const shapes: Shape[] = [
     { id: "l", type: "line", z: 1, x: -9, y: -7, points: [0, 0, 19, 13], stroke: 3, width: 5 },
@@ -106,6 +263,30 @@ describe("tile boundaries", () => {
       points: [-8, 6, -1, -1, 6, 4],
       stroke: 10,
       brush: "pencil",
+    },
+    {
+      id: "b",
+      type: "path",
+      z: 5,
+      x: 2,
+      y: -3,
+      points: [-7, 0, 5, 9, 9, -6],
+      stroke: 12,
+      brush: "brush",
+      tip: "round",
+      size: 3,
+    },
+    {
+      id: "s",
+      type: "path",
+      z: 6,
+      x: -1,
+      y: 1,
+      points: [-3, -3, -3, -3, 0, 2, 4, 4],
+      stroke: 4,
+      brush: "spray",
+      seed: 99,
+      size: 3,
     },
   ];
 
