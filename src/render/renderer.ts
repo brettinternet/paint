@@ -22,6 +22,33 @@ type CachedTile = {
 /** Inclusive range of tile coordinates in view. */
 type TileRange = { tx0: number; ty0: number; tx1: number; ty1: number };
 
+/** Another person's pointer: world position, name tag, and CSS color. */
+export type RemoteCursor = { x: number; y: number; name: string; color: string };
+
+/** Windows' arrow, 12 × 17: outline `k`, fill `c` in the person's color. */
+const ARROW = [
+  "k...........",
+  "kk..........",
+  "kck.........",
+  "kcck........",
+  "kccck.......",
+  "kcccck......",
+  "kccccck.....",
+  "kcccccck....",
+  "kccccccck...",
+  "kcccccccck..",
+  "kccccckkkkk.",
+  "kcckcck.....",
+  "kck.kcck....",
+  "kk..kcck....",
+  "k....kcck...",
+  ".....kcck...",
+  "......kk....",
+];
+
+/** Palette colors light enough to need black text. */
+const LIGHT = new Set(["#ffff00", "#00ff00", "#00ffff"]);
+
 export type RenderStats = {
   /** Frames that drew to the canvas. */
   draws: number;
@@ -60,7 +87,9 @@ export class Renderer {
   private readonly draftCtx = context(this.draftCanvas);
   private draftBuffer = new Uint8Array(0);
   private draftImage: ImageData | undefined;
-  private drafts: readonly Shape[] = [];
+  /** Drafts by owner: the local tool, other people. */
+  private readonly drafts = new Map<string, readonly Shape[]>();
+  private cursors: readonly RemoteCursor[] = [];
   private overlay: readonly Bounds[] = [];
   private camera: Camera = { x: 0, y: 0, zoom: DEFAULT_ZOOM };
   private dpr = 1;
@@ -95,7 +124,7 @@ export class Renderer {
     this.cache.clear();
     this.updateCacheStats();
     this.index = new TileIndex();
-    this.drafts = [];
+    this.drafts.clear();
     const detachIndex = this.index.attach(doc);
     const unsubscribe = doc.subscribe(this.invalidate);
     this.detachDoc = () => {
@@ -139,9 +168,19 @@ export class Renderer {
     for (const fn of this.cameraListeners) fn(this.getCamera());
   }
 
-  /** Transient shapes drawn above the committed tiles, in the given order. */
-  setDrafts(shapes: readonly Shape[]): void {
-    this.drafts = shapes;
+  /**
+   * Transient shapes drawn above the committed tiles, in the given order, replacing those `owner`
+   * set before. Owners draw in the order they first set drafts.
+   */
+  setDrafts(shapes: readonly Shape[], owner = "local"): void {
+    this.drafts.set(owner, shapes);
+    this.invalidate();
+  }
+
+  /** Other people's pointers, drawn on the screen-space overlay. */
+  setCursors(cursors: readonly RemoteCursor[]): void {
+    if (!cursors.length && !this.cursors.length) return;
+    this.cursors = cursors;
     this.invalidate();
   }
 
@@ -360,6 +399,7 @@ export class Renderer {
       ctx.drawImage(this.draftCanvas, 0, 0, w, h, dx(x0), dy(y0), dx(x1) - dx(x0), dy(y1) - dy(y0));
     }
     this.drawOverlay(dx, dy);
+    this.drawCursors(dx, dy);
     this.stats.draws++;
   }
 
@@ -386,9 +426,41 @@ export class Renderer {
     ctx.setLineDash([]);
   }
 
+  /** Each cursor as the arrow, its tip on the point, with a name tag below it. */
+  private drawCursors(dx: (wx: number) => number, dy: (wy: number) => number): void {
+    if (!this.cursors.length) return;
+    const { ctx } = this;
+    const s = Math.max(1, Math.round(this.dpr));
+    ctx.font = `${12 * s}px "Pixelify Sans", sans-serif`;
+    ctx.textBaseline = "middle";
+    for (const cursor of this.cursors) {
+      const x = dx(cursor.x);
+      const y = dy(cursor.y);
+      ARROW.forEach((row, j) => {
+        for (let i = 0; i < row.length; i++) {
+          const c = row[i];
+          if (c === ".") continue;
+          ctx.fillStyle = c === "k" ? "#000000" : cursor.color;
+          ctx.fillRect(x + i * s, y + j * s, s, s);
+        }
+      });
+      const tx = x + 8 * s;
+      const ty = y + 18 * s;
+      const w = Math.ceil(ctx.measureText(cursor.name).width) + 6 * s;
+      const h = 15 * s;
+      ctx.fillStyle = "#000000";
+      ctx.fillRect(tx - s, ty - s, w + 2 * s, h + 2 * s);
+      ctx.fillStyle = cursor.color;
+      ctx.fillRect(tx, ty, w, h);
+      ctx.fillStyle = LIGHT.has(cursor.color) ? "#000000" : "#ffffff";
+      ctx.fillText(cursor.name, tx + 3 * s, ty + h / 2);
+    }
+  }
+
   /** Rasterizes the drafts' visible part into the top-left of the draft canvas. */
   private rasterizeDrafts(): Bounds | undefined {
-    if (!this.drafts.length) return undefined;
+    const drafts = [...this.drafts.values()].flat();
+    if (!drafts.length) return undefined;
     const { x, y, zoom } = this.camera;
     const b: Bounds = {
       x0: Number.POSITIVE_INFINITY,
@@ -396,7 +468,7 @@ export class Renderer {
       x1: Number.NEGATIVE_INFINITY,
       y1: Number.NEGATIVE_INFINITY,
     };
-    for (const shape of this.drafts) {
+    for (const shape of drafts) {
       const s = shapeBounds(shape);
       if (!s) continue;
       b.x0 = Math.min(b.x0, s.x0);
@@ -420,7 +492,7 @@ export class Renderer {
       height: h,
     };
     r.data.fill(EMPTY);
-    for (const shape of this.drafts) drawShape(r, shape);
+    for (const shape of drafts) drawShape(r, shape);
     if (this.draftImage?.width !== w || this.draftImage.height !== h)
       this.draftImage = new ImageData(w, h);
     const pixels = new Uint32Array(this.draftImage.data.buffer);

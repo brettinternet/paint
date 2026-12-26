@@ -50,6 +50,7 @@ export function mountShell(root: HTMLElement): void {
     appIcon,
     element("h1", "title", element("span", "document", "untitled - "), "Paint"),
     titleMessage,
+    slot("count"),
     slot("connection"),
     slot("share"),
   );
