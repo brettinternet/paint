@@ -22,6 +22,8 @@ A multiplayer whiteboard that looks like MS Paint from Windows 95/98. It runs en
 | Hosting                    | GitHub Pages via GitHub Actions                                                                    |
 | Relay (optional, M6)       | Cloudflare Worker + Durable Object on the free plan, storing end-to-end encrypted updates per room |
 
+The UI font is [Pixelify Sans](https://github.com/eifetx/Pixelify-Sans) by the Pixelify Sans Project Authors, under the SIL Open Font License 1.1. It is bundled in `src/ui/fonts/` beside its license, `OFL.txt`.
+
 ## Trade-offs of peer to peer
 
 - **Strict NATs.** Without TURN, roughly one peer pair in eight (carrier-grade NAT, locked-down corporate networks) can't connect directly.
