@@ -26,25 +26,31 @@ workflow:
 milestones:
   - key: m-1
     name: M1 - Solo canvas
-    description: Vite + TS scaffold, camera pan/zoom, pencil/line/rect/ellipse, select/move/delete, local undo, and GitHub Pages deploy.
+    description: Scaffold and Pages deploy, document model, indexed-color tile rasterizer and camera, pointer and touch input, responsive Win98 shell, command registry and menus, pencil/line/rect/ellipse, select/move/delete, and undo. Usable on a phone.
   - key: m-2
-    name: M2 - Multiplayer
-    description: Hash rooms, Trystero + Yjs provider, live strokes, awareness cursors, per-user undo, IndexedDB persistence, and Join Public Canvas.
+    name: M2 - Multiplayer and sharing
+    description: 256-bit hash rooms, Trystero + Yjs sync, cursors and live strokes, IndexedDB persistence, connection state and resume, share link/QR/share sheet, and a real-device pass.
   - key: m-3
-    name: M3 - Paint look
-    description: Win98 chrome, 16-color palette with left/right swatches, pixel-art SVG icons, retro rasterizer, and status bar.
+    name: M3 - Full toolbox
+    description: Brush tips, spray can, eraser, fill bucket, text tool, and PNG export with copy and share.
   - key: m-4
-    name: M4 - Full toolbox
-    description: Brush sizes/shapes, spray can, fill bucket, vector eraser, text tool, and PNG/SVG export.
+    name: M4 - Productivity and install
+    description: Copy/paste, duplicate, nudge, reorder, and an installable offline PWA.
   - key: m-5
     name: M5 - Hardening
-    description: Trystero strategy fallback, reconnect handling, public room size caps, and basic rate limiting of incoming updates.
+    description: Signaling strategy pinned in the link, public lobby with safeguards, and a large-board performance pass.
+  - key: m-6
+    name: M6 - Always-on relay
+    description: End-to-end encrypted room log on a free Cloudflare Worker + Durable Object, client relay provider, TURN credentials, and deploy.
 labels:
   - scaffold
   - render
+  - input
   - tools
   - sync
+  - relay
   - ui
+  - perf
   - export
   - deploy
   - hardening

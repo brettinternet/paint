@@ -1,20 +1,28 @@
 ---
 id: PAINT-14
-title: Trystero strategy fallback and reconnect handling
-status: draft
+title: Signaling strategy pinned in the room link
+status: todo
 labels: [hardening, sync]
 milestone: m-5
-blocked_by: [PAINT-6]
+blocked_by: [PAINT-20, PAINT-21]
+rank: q
 created: 2026-12-26T05:47:58Z
-updated: 2026-12-26T05:47:58Z
+updated: 2026-12-26T06:27:54Z
 ---
 
-Add Torrent and MQTT fallback strategies alongside Nostr (selectable via ?strategy= query param and automatic fallback on relay failure) plus resilient reconnect and peer-cleanup handling.
+Public Nostr relays can have a bad day. Trystero ships BitTorrent and MQTT strategies as separate packages, but peers on different strategies cannot find each other, so a client must never switch on its own. The strategy is part of the link (SPEC "Networking").
+
+- `#room=<id>&via=torrent` or `&via=mqtt` selects that strategy package with a dynamic import, so unused strategies cost nothing. No `via` means Nostr.
+- When the connection state is `failed` because every relay failed, the status message offers "Try another network". Accepting reopens the room with the next strategy and tells the user to share the link again.
+- Share, Copy link, and the QR code always carry the current `via`.
+- TURN is not part of this item; it comes from the relay Worker in M6.
 
 ## Acceptance criteria
 
-- [ ] ?strategy=nostr|torrent|mqtt selects the corresponding Trystero strategy
-- [ ] Relay disconnects or strategy failures surface status and recover cleanly without losing local edits
+- [ ] `via=torrent` and `via=mqtt` each connect two browser contexts and sync; an unknown value uses Nostr and logs a warning. Verify: two browser contexts per strategy.
+- [ ] Two contexts on different strategies do not connect, and nothing switches strategy without the user acting. Verify: two contexts, one with `via=torrent`, over 30 s.
+- [ ] With every Nostr relay host blocked, the status offers "Try another network"; accepting adds `via` to the URL, and Share emits that URL. Verify: block the relay hosts in browser tooling.
+- [ ] Strategy packages other than Nostr are absent from the entry chunk and the default networking chunk. Verify: inspect `dist/` chunks after `bun run build`.
 
 ## Definition of done
 

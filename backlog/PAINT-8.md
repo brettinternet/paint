@@ -1,23 +1,37 @@
 ---
 id: PAINT-8
-title: Win95/98 CSS chrome, menu bar, status bar, and 16-color palette
-status: draft
+title: "Responsive Win98 shell: toolbox, options well, and palette on desktop and phone"
+status: todo
 labels: [ui]
-milestone: m-3
-blocked_by: [PAINT-4]
+milestone: m-1
+blocked_by: [PAINT-1]
+rank: "4"
 created: 2026-12-26T05:47:58Z
-updated: 2026-12-26T05:47:58Z
+updated: 2026-12-26T06:28:53Z
 ---
 
-Build pure DOM + CSS Win95/98 chrome (#c0c0c0 face, 2px outset/inset bevels, navy title bar), left toolbox + options well, bottom 16-color Win95 palette with left-click primary and right-click secondary swatches, File/Edit/View/Room menus (including Join Public Canvas, Copy link, set name), status bar (cursor coords, peer count), and custom 16x16 pixel-art SVG icons in public/icons/.
+Build the Paint window as static DOM and CSS around the canvas: one DOM tree, two CSS grid arrangements (SPEC "UI", with layout diagrams).
+
+- Chrome: `#c0c0c0` face, 2px outset and inset bevels, navy title bar, a bundled pixel UI font with a permissive license and a system fallback.
+- Wide layout (landscape, or at least 640 CSS px wide): title bar, menu bar slot, toolbox on the left with the options well under it, palette along the bottom, status bar slot.
+- Phone portrait layout: title bar, menu bar slot with undo and redo buttons, canvas, a one-row tool strip, palette. Tapping the active tool again opens its options as a popup above the strip. The status bar is hidden.
+- The title bar has slots at the right for the connection indicator and the Share button, filled in M2.
+- Tool registry: each tool supplies id, label, 16×16 icon, shortcut, and options panel, and the toolbox renders from the registry. Tools register themselves in their own items. Icons are our own pixel-art SVGs, scaled by whole numbers with `image-rendering: pixelated`.
+- Palette: the 16 Win95 colors in 2 rows of 8 plus the primary/secondary swatch. Click or tap sets primary, right-click or long-press sets secondary, activating the swatch swaps them.
+- A small state store for the active tool, primary and secondary color, and per-tool options, readable by tools.
+- Sizing on coarse pointers: tool and command targets at least 32×44 CSS px, palette cells at least 36×28. Safe-area insets are padded. Controls are real `<button>` elements with accessible names and visible focus.
+
+Out of scope: menu contents and shortcuts (next item), Share behavior (M2), concrete tools.
 
 ## Acceptance criteria
 
-- [ ] Layout matches Paint: menu bar, left toolbox with options well, bottom 16-color palette, and status bar
-- [ ] Left-click sets primary color and right-click sets secondary color across all 16 Win95 palette colors
-- [ ] Custom 16x16 pixel-art SVG icons exist in public/icons/ for all tools
-- [ ] Menus expose File (New room, Export), Edit (Undo, Redo, Delete), View (Retro/Smooth, Zoom), and Room (Copy link, Join Public Canvas, Set name)
-- [ ] Status bar displays live world cursor coordinates and connected peer count
+- [ ] At 1280×800 the layout matches Paint: toolbox left with the options well, palette bottom, status bar, canvas filling the rest. Verify: browser screenshot.
+- [ ] At 390×844 portrait with touch emulation the toolbox is one row above the palette, ten registered stub tools are all visible without scrolling at 360 px width, total chrome is at most 220 CSS px tall, and nothing overflows horizontally. Verify: emulated screenshots at 390×844 and 360×740; measure with `getBoundingClientRect`.
+- [ ] At 844×390 landscape the wide layout is used and the canvas keeps at least 60% of the viewport height. Verify: emulated screenshot and measurement.
+- [ ] Click or tap sets the primary color, right-click and long-press set the secondary, and activating the swatch swaps them; the swatch always shows both. Verify: pointer and touch emulation; read the state store.
+- [ ] On coarse pointers every tool and command target is at least 32×44 CSS px and every palette cell at least 36×28. Verify: script over button rects under `(pointer: coarse)` emulation.
+- [ ] Tapping the active tool on the phone layout opens its options as a popup that closes on an outside tap; on the wide layout the same options sit in the well. Verify: emulated interaction with a stub tool that registers two options.
+- [ ] The bundled UI font's license permits redistribution and is recorded in the repo. Verify: the license file sits next to the font and README names it.
 
 ## Definition of done
 
