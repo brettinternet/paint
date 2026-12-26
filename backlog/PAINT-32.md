@@ -7,7 +7,7 @@ milestone: m-2
 blocked_by: [PAINT-4, PAINT-19, PAINT-20, PAINT-21]
 rank: g
 created: 2026-12-26T06:44:01Z
-updated: 2026-12-26T06:44:02Z
+updated: 2026-12-26T07:27:18Z
 ---
 
 Real phones wait until the final pass, so agents need the closest stand-ins they can drive themselves. This item builds one scripted smoke flow and runs it in three places. Later items re-run it whenever they touch input, layout, or sync.
@@ -17,7 +17,7 @@ Real phones wait until the final pass, so agents need the closest stand-ins they
 - WebKit through Playwright with an iPhone profile: the engine behind iOS Safari, for layout (`100dvh`, safe areas), Pointer Events, clipboard, and `visualViewport` behavior.
 - Mobile Safari in the iOS Simulator through `safaridriver` (`platformName: iOS`, `safari:useSimulator: true`): the real mobile browser chrome and viewport. WebDriver there offers single-finger touch only, so this leg draws, checks that the page neither scrolls nor zooms, takes a screenshot (`xcrun simctl io booted screenshot`), and joins the same room as a desktop Chromium client to check WebRTC across engines.
 - Blocked P2P: a dev flag makes every ICE attempt fail, which is the strict-NAT case. Both clients must say so in plain words and keep their local edits.
-- Host setup the owner does once: `safaridriver --enable`. If a session cannot be created, park this item with that exact command as the human step.
+- Host setup the owner does once: `safaridriver --enable`, which asks for the macOS login password of an admin account, or Safari → Settings → Developer → "Allow remote automation". Check first with `safaridriver --enable </dev/null` (exit 0 means enabled). If it is not enabled, park this item with those two options as the human step.
 - Fix small misses here; file larger ones as new items.
 
 ## Acceptance criteria
