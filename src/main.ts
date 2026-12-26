@@ -41,6 +41,13 @@ const input = new Input({
 });
 bindInput(canvas, input);
 
+// Networking never blocks drawing: load it after first paint and stay local if it fails.
+requestAnimationFrame(() => {
+  setTimeout(() => {
+    import("./sync/trystero").then(({ startSync }) => startSync()).catch(() => {});
+  });
+});
+
 if (import.meta.env.DEV) {
   const seed = Number(new URLSearchParams(location.search).get("seed"));
   if (seed > 0) {
