@@ -160,6 +160,16 @@ export class Input {
     this.end(p, true);
   }
 
+  /** Discards the tool gesture in progress (Esc). Its pointer is ignored until it lifts. */
+  cancelGesture(): void {
+    const mode = this.mode;
+    if (mode.kind !== "tool") return;
+    mode.tool?.cancel?.();
+    const t = this.pointers.get(mode.id);
+    if (t) t.ignored = true;
+    this.mode = IDLE;
+  }
+
   /** Wheel or two-finger scroll at canvas point (x, y), deltas in CSS px; `zoom` for Ctrl/Cmd or pinch. */
   wheel(x: number, y: number, dx: number, dy: number, zoom: boolean): void {
     if (zoom) {

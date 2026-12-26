@@ -1,8 +1,8 @@
-import "./tools/stubs";
 import { PaintDoc } from "./doc";
 import { bindInput } from "./input/dom";
 import { Input } from "./input/input";
 import { Renderer } from "./render/renderer";
+import { registerTools } from "./tools";
 import { getActiveTool, getTools } from "./tools/registry";
 import { mountShell } from "./ui/shell";
 import { getState, setState } from "./ui/store";
@@ -12,9 +12,11 @@ for (const type of ["gesturestart", "gesturechange"]) {
   document.addEventListener(type, (event) => event.preventDefault(), { passive: false });
 }
 
+const doc = new PaintDoc();
+// The renderer exists by the time a tool draws.
+registerTools({ doc, setDrafts: (shapes) => renderer.setDrafts(shapes) });
 mountShell(document.getElementById("app") as HTMLElement);
 
-const doc = new PaintDoc();
 const canvas = document.createElement("canvas");
 document.querySelector('[data-slot="canvas"]')?.append(canvas);
 const renderer = new Renderer(canvas, doc);
