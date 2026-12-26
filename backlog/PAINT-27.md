@@ -7,7 +7,7 @@ milestone: m-6
 blocked_by: [PAINT-1]
 rank: t
 created: 2026-12-26T06:27:46Z
-updated: 2026-12-26T06:44:01Z
+updated: 2026-12-26T07:34:21Z
 ---
 
 An always-on meeting point for a room, so a link works when no other tab is open and when two networks refuse a direct connection. It runs on Cloudflare's free plan (Workers and SQLite-backed Durable Objects) and deploys from this repo. The static site keeps working without it (SPEC "Relay").
@@ -21,6 +21,7 @@ The relay is a blind append-only log, not a Yjs peer. Clients encrypt every upda
 - Upgrade requests are accepted only from the origin in `PAGES_ORIGIN` (`https://brett.cloud`), or localhost in dev.
 - The Worker serves under a configurable path prefix (`/paint-relay` in production) so it can sit on a route of the site's own zone.
 - Taskfile targets `relay:dev` (wrangler dev) and `relay:test`; `task ci` runs the relay tests.
+- Tooling runs on the pinned Node, installed with bun. Wrangler and Miniflare refuse the Bun runtime and need Node 22.19 or later, and Durable Object tests (hibernation, alarms, SQLite rows) need Cloudflare's Vitest integration, not `bun test`.
 
 Out of scope: client code, deploy, TURN.
 
