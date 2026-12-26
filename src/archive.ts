@@ -269,7 +269,7 @@ function shapeToSvg(shape: Shape): string {
         const pad = notePadding(k);
         const fillHex = hexOf(n.fill) ?? "#ffffff";
         const shadow = `<rect x="${shape.x + NOTE_SHADOW}" y="${shape.y + NOTE_SHADOW}" width="${card.width}" height="${card.height}" fill="#808080"/>`;
-        const body = `<rect x="${shape.x}" y="${shape.y}" width="${card.width}" height="${card.height}" fill="${fillHex}"/>`;
+        const body = `<rect x="${shape.x + 0.5}" y="${shape.y + 0.5}" width="${card.width - 1}" height="${card.height - 1}" fill="${fillHex}" stroke="#808080" stroke-width="1"/>`;
         const tspans = card.lines
           .map(
             (clusters, row) =>

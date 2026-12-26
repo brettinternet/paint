@@ -4,7 +4,7 @@
 import type { TextFont } from "../doc";
 import { EMOJI_FONT, EMOJI_SIZE, hasEmoji } from "./emoji";
 import { GLYPH_HEIGHT, GLYPH_WIDTH, GLYPHS } from "./glyphs";
-import { fillRect, type Raster } from "./raster";
+import { fillRect, type Raster, rect } from "./raster";
 
 /** Characters a text shape holds (SPEC "Data model"); the rest is never drawn. */
 export const MAX_TEXT = 2000;
@@ -490,7 +490,7 @@ export function text(
   drawLines(r, x, y, textLines(value), scale, color);
 }
 
-/** Draws a sticky note's hard shadow and filled card into `r`. */
+/** Draws a sticky note's hard shadow and filled, 1 px Gray-bordered card into `r`. */
 export function noteCard(
   r: Raster,
   x: number,
@@ -500,7 +500,7 @@ export function noteCard(
   fill: number,
 ): void {
   fillRect(r, x + NOTE_SHADOW, y + NOTE_SHADOW, width, height, SHADOW_COLOR);
-  fillRect(r, x, y, width, height, fill);
+  rect(r, x, y, width, height, fill, SHADOW_COLOR, 1);
 }
 
 /**
