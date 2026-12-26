@@ -47,7 +47,8 @@ function context(canvas: HTMLCanvasElement, options?: CanvasRenderingContext2DSe
 export class Renderer {
   readonly stats: RenderStats;
   private readonly ctx: CanvasRenderingContext2D;
-  private readonly index = new TileIndex();
+  private index = new TileIndex();
+  private detachDoc = () => {};
   /** Rasterized tiles, least recently used first. */
   private readonly cache = new Map<string, CachedTile>();
   private readonly tileBuffer = new Uint8Array(TILE * TILE);
@@ -71,7 +72,6 @@ export class Renderer {
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
-    doc: PaintDoc,
     budgetBytes = DEFAULT_BUDGET,
   ) {
     this.ctx = context(canvas, { alpha: false });
@@ -83,8 +83,24 @@ export class Renderer {
       peakCachedBytes: 0,
       budgetBytes,
     };
-    this.cleanup.push(this.index.attach(doc), doc.subscribe(this.invalidate));
     this.observeSize();
+    this.invalidate();
+  }
+
+  /** Shows `doc` in place of the previous document, dropping its tiles, drafts, and hidden set. */
+  setDoc(doc: PaintDoc): void {
+    this.detachDoc();
+    for (const entry of this.cache.values()) entry.canvas.width = 0;
+    this.cache.clear();
+    this.updateCacheStats();
+    this.index = new TileIndex();
+    this.drafts = [];
+    const detachIndex = this.index.attach(doc);
+    const unsubscribe = doc.subscribe(this.invalidate);
+    this.detachDoc = () => {
+      detachIndex();
+      unsubscribe();
+    };
     this.invalidate();
   }
 
@@ -137,6 +153,7 @@ export class Renderer {
   destroy(): void {
     cancelAnimationFrame(this.frame);
     for (const fn of this.cleanup) fn();
+    this.detachDoc();
     this.cache.clear();
   }
 

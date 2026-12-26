@@ -9,6 +9,7 @@ import {
   zoomAt,
   zoomStep,
 } from "../render/camera";
+import { currentRoom, newRoom, onRoomOpen } from "../room";
 import { swapColors } from "../ui/store";
 import { commandsChanged, registerCommand } from "./registry";
 
@@ -37,12 +38,19 @@ function contentBounds(doc: PaintDoc): Bounds | undefined {
   return out;
 }
 
-/** The first command set: history, view, and colors. Tools register their own commands. */
-export function registerCoreCommands(doc: PaintDoc, view: CommandView): void {
-  const history = doc.undoManager;
-  for (const event of ["stack-item-added", "stack-item-popped", "stack-cleared"] as const) {
-    history.on(event, commandsChanged);
-  }
+/**
+ * The first command set: rooms, history, view, and colors, acting on the current room. Tools
+ * register their own commands.
+ */
+export function registerCoreCommands(view: CommandView): void {
+  const doc = () => currentRoom().doc;
+  const history = () => doc().undoManager;
+  onRoomOpen((room) => {
+    for (const event of ["stack-item-added", "stack-item-popped", "stack-cleared"] as const) {
+      room.doc.undoManager.on(event, commandsChanged);
+    }
+    commandsChanged();
+  });
 
   const zoomTo = (zoom: number) => {
     const [w, h] = view.getSize();
@@ -50,13 +58,20 @@ export function registerCoreCommands(doc: PaintDoc, view: CommandView): void {
   };
 
   registerCommand({
+    id: "file.new-room",
+    label: "New room",
+    hint: "Opens a new, empty room.",
+    menu: "File",
+    run: newRoom,
+  });
+  registerCommand({
     id: "edit.undo",
     label: "Undo",
     hint: "Undoes the last action.",
     menu: "Edit",
     shortcut: "Ctrl+Z",
-    enabled: () => history.canUndo(),
-    run: () => doc.undo(),
+    enabled: () => history().canUndo(),
+    run: () => doc().undo(),
   });
   registerCommand({
     id: "edit.redo",
@@ -64,8 +79,8 @@ export function registerCoreCommands(doc: PaintDoc, view: CommandView): void {
     hint: "Redoes the previously undone action.",
     menu: "Edit",
     shortcut: ["Ctrl+Shift+Z", "Ctrl+Y"],
-    enabled: () => history.canRedo(),
-    run: () => doc.redo(),
+    enabled: () => history().canRedo(),
+    run: () => doc().redo(),
   });
   registerCommand({
     id: "view.zoom-in",
@@ -99,9 +114,9 @@ export function registerCoreCommands(doc: PaintDoc, view: CommandView): void {
     hint: "Shows the whole picture.",
     menu: "View",
     shortcut: "Shift+1",
-    enabled: () => doc.shapes().length > 0,
+    enabled: () => doc().shapes().length > 0,
     run: () => {
-      const bounds = contentBounds(doc);
+      const bounds = contentBounds(doc());
       if (!bounds) return;
       const [w, h] = view.getSize();
       view.setCamera(fitCamera(bounds, w, h, view.getDpr(), DEFAULT_ZOOM));
