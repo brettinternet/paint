@@ -36,3 +36,32 @@ export function settle(cam: Camera, dpr: number, sx: number, sy: number): Camera
   const k = zoom * dpr;
   return { x: Math.round(next.x * k) / k, y: Math.round(next.y * k) / k, zoom };
 }
+
+/** The next power-of-two zoom above (`direction` 1) or below (-1) `zoom`, clamped. */
+export function zoomStep(zoom: number, direction: 1 | -1): number {
+  const level = Math.log2(zoom);
+  const next = direction > 0 ? Math.floor(level + 1e-6) + 1 : Math.ceil(level - 1e-6) - 1;
+  return clampZoom(2 ** next);
+}
+
+/**
+ * The camera that shows world bounds [x0, x1) × [y0, y1) whole and centered in a `width` ×
+ * `height` CSS px view with `margin` px to spare, zoomed in no further than `maxZoom`. Zoom at or
+ * above 100% rounds down to whole device pixels so settling cannot push content out of view.
+ */
+export function fitCamera(
+  bounds: { x0: number; y0: number; x1: number; y1: number },
+  width: number,
+  height: number,
+  dpr: number,
+  maxZoom: number,
+  margin = 16,
+): Camera {
+  const bw = Math.max(bounds.x1 - bounds.x0, 1);
+  const bh = Math.max(bounds.y1 - bounds.y0, 1);
+  let zoom = clampZoom(Math.min((width - 2 * margin) / bw, (height - 2 * margin) / bh, maxZoom));
+  if (zoom >= 1) zoom = Math.max(Math.floor(zoom * dpr) / dpr, MIN_ZOOM);
+  const cx = (bounds.x0 + bounds.x1) / 2;
+  const cy = (bounds.y0 + bounds.y1) / 2;
+  return { x: cx - width / 2 / zoom, y: cy - height / 2 / zoom, zoom };
+}

@@ -1,4 +1,4 @@
-import { getTools } from "../tools/registry";
+import { getTools, toolCommand } from "../tools/registry";
 import { iconImage } from "./icon";
 import { getState, setState, setToolOption, subscribe } from "./store";
 
@@ -31,7 +31,7 @@ export function createToolbox(): { toolbox: HTMLElement; options: HTMLElement } 
     button.type = "button";
     button.className = "tool";
     button.ariaLabel = tool.label;
-    button.title = `${tool.label} (${tool.shortcut})`;
+    button.dataset.command = toolCommand(tool.id);
     button.append(iconImage(tool.icon));
     button.addEventListener("click", () => {
       if (getState().tool !== tool.id) {

@@ -67,6 +67,7 @@ export class Renderer {
   private height = 0;
   private frame = 0;
   private readonly cleanup: (() => void)[] = [];
+  private readonly cameraListeners = new Set<(camera: Camera) => void>();
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -91,6 +92,22 @@ export class Renderer {
     return { ...this.camera };
   }
 
+  /** The canvas size in CSS px. */
+  getSize(): [width: number, height: number] {
+    return [this.width / this.dpr, this.height / this.dpr];
+  }
+
+  /** The device pixel ratio the canvas is drawn at. */
+  getDpr(): number {
+    return this.dpr;
+  }
+
+  /** Calls `fn` after every camera change. */
+  onCamera(fn: (camera: Camera) => void): () => void {
+    this.cameraListeners.add(fn);
+    return () => this.cameraListeners.delete(fn);
+  }
+
   /**
    * Moves the camera. A camera at rest settles so world pixels are whole device pixels; pass
    * `rest: false` while a gesture is in flight and set the final camera with `rest: true`. Settling
@@ -102,6 +119,7 @@ export class Renderer {
       ? settle(camera, this.dpr, ax, ay)
       : { ...camera, zoom: clampZoom(camera.zoom) };
     this.invalidate();
+    for (const fn of this.cameraListeners) fn(this.getCamera());
   }
 
   /** Transient shapes drawn above the committed tiles, in the given order. */

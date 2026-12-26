@@ -1,3 +1,4 @@
+import { registerCommand } from "../commands/registry";
 import { getState, type OptionValue, setState } from "../ui/store";
 
 export type ToolOption = {
@@ -48,7 +49,10 @@ export type Tool = {
 
 const tools: Tool[] = [];
 
-/** Adds a tool to the toolbox and seeds its option defaults. The first tool starts active. */
+/**
+ * Adds a tool to the toolbox, seeds its option defaults, and registers its `tool.<id>` command for
+ * the shortcut, tooltip, and hint. The first tool starts active.
+ */
 export function registerTool(tool: Tool): void {
   if (tools.some((t) => t.id === tool.id)) throw new Error(`tool "${tool.id}" already registered`);
   tools.push(tool);
@@ -60,6 +64,16 @@ export function registerTool(tool: Tool): void {
       [tool.id]: Object.fromEntries(tool.options.map((o) => [o.key, o.default])),
     },
   });
+  registerCommand({
+    id: toolCommand(tool.id),
+    label: tool.label,
+    ...(tool.shortcut ? { shortcut: tool.shortcut } : {}),
+    run: () => setState({ tool: tool.id }),
+  });
+}
+
+export function toolCommand(id: string): string {
+  return `tool.${id}`;
 }
 
 export function getTools(): readonly Tool[] {
