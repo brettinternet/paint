@@ -1,13 +1,13 @@
 ---
 id: PAINT-16
 title: Pointer input pipeline and navigation gestures (mouse, trackpad, touch, pen)
-status: todo
+status: done
 labels: [input]
 milestone: m-1
 blocked_by: [PAINT-9]
 rank: "3"
 created: 2026-12-26T06:27:46Z
-updated: 2026-12-26T06:27:54Z
+updated: 2026-12-26T08:25:24Z
 ---
 
 One input layer turns Pointer Events into navigation or tool events, so tools never see browser events (SPEC "Input").
@@ -24,16 +24,26 @@ Out of scope: any concrete tool, on-screen controls.
 
 ## Acceptance criteria
 
-- [ ] Mouse and trackpad: wheel pans, Ctrl/Cmd+wheel zooms, middle-drag and Space+drag pan, and the world point under the cursor stays under it while zooming. Verify: browser automation dispatching wheel and pointer events and reading the camera.
-- [ ] Touch: one finger delivers tool events; two fingers pan and pinch about the centroid with no tool event; dropping back to one finger does not start a stroke mid-gesture. Verify: touch emulation with a logging test tool.
-- [ ] Arbitration: a second finger at 100 ms sends `cancel`; a second finger at 600 ms after 50 px of travel sends `up` and then navigation starts. Verify: `bun test src/input` on the arbiter with synthetic timed events.
-- [ ] A two-finger tap calls undo and a three-finger tap calls redo, and neither fires at the end of a pinch or pan. Verify: `bun test src/input`, plus one touch-emulated check.
-- [ ] After a pen event a single touch pans; the barrel button reports secondary and the eraser end reports eraser. Verify: `bun test src/input` with synthetic `pointerType: 'pen'` events.
-- [ ] Tool `move` events carry every coalesced point as integer world pixels with consecutive duplicates removed. Verify: `bun test src/input`.
-- [ ] Long-press, double-tap, and edge drags on the canvas do not open a context menu, zoom the page, select text, or refresh. Verify: touch emulation at 390×844; `visualViewport.scale` stays 1 and `contextmenu` is prevented.
+- [x] Mouse and trackpad: wheel pans, Ctrl/Cmd+wheel zooms, middle-drag and Space+drag pan, and the world point under the cursor stays under it while zooming. Verify: browser automation dispatching wheel and pointer events and reading the camera.
+  Evidence: ran 4b79bd06ff2b: node /tmp/paint16-verify/browser.mjs ac1
+- [x] Touch: one finger delivers tool events; two fingers pan and pinch about the centroid with no tool event; dropping back to one finger does not start a stroke mid-gesture. Verify: touch emulation with a logging test tool.
+  Evidence: ran 4b79bd06ff2b: node /tmp/paint16-verify/browser.mjs ac2
+- [x] Arbitration: a second finger at 100 ms sends `cancel`; a second finger at 600 ms after 50 px of travel sends `up` and then navigation starts. Verify: `bun test src/input` on the arbiter with synthetic timed events.
+  Evidence: ran 4b79bd06ff2b: mise exec -- bun test src/input
+- [x] A two-finger tap calls undo and a three-finger tap calls redo, and neither fires at the end of a pinch or pan. Verify: `bun test src/input`, plus one touch-emulated check.
+  Evidence: ran 4b79bd06ff2b: sh -c 'mise exec -- bun test src/input && node /tmp/paint16-verify/browser.mjs ac4'
+- [x] After a pen event a single touch pans; the barrel button reports secondary and the eraser end reports eraser. Verify: `bun test src/input` with synthetic `pointerType: 'pen'` events.
+  Evidence: ran 4b79bd06ff2b: mise exec -- bun test src/input
+- [x] Tool `move` events carry every coalesced point as integer world pixels with consecutive duplicates removed. Verify: `bun test src/input`.
+  Evidence: ran 4b79bd06ff2b: mise exec -- bun test src/input
+- [x] Long-press, double-tap, and edge drags on the canvas do not open a context menu, zoom the page, select text, or refresh. Verify: touch emulation at 390×844; `visualViewport.scale` stays 1 and `contextmenu` is prevented.
+  Evidence: ran 4b79bd06ff2b: node /tmp/paint16-verify/browser.mjs ac7
 
 ## Definition of done
 
-- [ ] task ci passes on the final commit
-- [ ] Every checked acceptance criterion has recorded verification evidence
-- [ ] No test was deleted, skipped, or weakened
+- [x] task ci passes on the final commit
+  Evidence: ran 4b79bd06ff2b: mise exec -- task ci
+- [x] Every checked acceptance criterion has recorded verification evidence
+  Evidence: claimed 4b79bd06ff2b: Verify: PASS @ 4b79bd0 (all 7 ACs + DoD 1,3 independently verified and ran current)
+- [x] No test was deleted, skipped, or weakened
+  Evidence: ran 4b79bd06ff2b: sh -c 'test -z "$(git diff --diff-filter=DMR --name-only main...HEAD -- "*.test.*")" && ! git diff main...HEAD -- "*.test.*" | grep -E "^\+.*\.(skip|only|todo)\("'
