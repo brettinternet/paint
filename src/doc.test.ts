@@ -1,0 +1,172 @@
+import { describe, expect, test } from "bun:test";
+import * as Y from "yjs";
+import { PaintDoc, type ShapeChange } from "./doc";
+
+const order = (doc: PaintDoc) => doc.shapes().map((s) => s.id);
+const sync = (from: PaintDoc, to: PaintDoc) =>
+  Y.applyUpdate(to.ydoc, Y.encodeStateAsUpdate(from.ydoc, Y.encodeStateVector(to.ydoc)));
+const rect = (id: string) => ({ id, type: "rect" as const, x: 0, y: 0, w: 10, h: 10, stroke: 1 });
+
+describe("ordering and convergence", () => {
+  test("add, patch, reorder, and remove yield the expected ordered list", () => {
+    const doc = new PaintDoc();
+    doc.add(rect("a"));
+    doc.add(rect("b"));
+    doc.add({ id: "c", type: "path", x: 1.4, y: 2.6, points: [0, 0, 3.2, 4.7], brush: "pencil" });
+    expect(order(doc)).toEqual(["a", "b", "c"]);
+    expect(doc.get("c")).toMatchObject({ x: 1, y: 3, points: [0, 0, 3, 5], z: 3 });
+
+    doc.patch("a", { x: 5, y: 6, stroke: 4 });
+    expect(doc.get("a")).toMatchObject({ x: 5, y: 6, stroke: 4, w: 10 });
+    doc.bringToFront("a");
+    expect(order(doc)).toEqual(["b", "c", "a"]);
+    doc.remove("c");
+    expect(order(doc)).toEqual(["b", "a"]);
+    expect(doc.ydoc.getMap("meta").get("v")).toBe(1);
+  });
+
+  test("concurrent edits converge in either apply order, including equal z", () => {
+    const base = new PaintDoc();
+    base.add(rect("shared"));
+    const a = new PaintDoc();
+    const b = new PaintDoc();
+    sync(base, a);
+    sync(base, b);
+
+    // Both peers add a shape concurrently: both get z = 2, so the tie sorts by id.
+    a.add(rect("y"));
+    b.add(rect("x"));
+    a.patch("shared", { x: 7 });
+    b.remove("shared");
+    b.add(rect("w"));
+
+    const updA = Y.encodeStateAsUpdate(a.ydoc);
+    const updB = Y.encodeStateAsUpdate(b.ydoc);
+    const ab = new PaintDoc();
+    Y.applyUpdate(ab.ydoc, updA);
+    Y.applyUpdate(ab.ydoc, updB);
+    const ba = new PaintDoc();
+    Y.applyUpdate(ba.ydoc, updB);
+    Y.applyUpdate(ba.ydoc, updA);
+    sync(b, a);
+    sync(a, b);
+
+    expect(ab.get("x")?.z).toBe(ab.get("y")?.z as number);
+    const expected = ["x", "y", "w"];
+    for (const doc of [a, b, ab, ba]) {
+      expect(order(doc)).toEqual(expected);
+      expect(doc.shapes()).toEqual(ab.shapes());
+    }
+  });
+});
+
+describe("undo", () => {
+  test("undo and redo revert one local call or batch and never touch remote edits", () => {
+    const local = new PaintDoc();
+    const remote = new PaintDoc();
+    local.add(rect("a"));
+    sync(local, remote);
+
+    remote.add(rect("r"));
+    sync(remote, local);
+    local.patch("a", { x: 50 });
+    remote.patch("a", { stroke: 9 });
+    sync(remote, local);
+    local.batch(() => {
+      local.add(rect("b"));
+      local.add(rect("c"));
+      local.bringToFront("a");
+    });
+    expect(order(local)).toEqual(["r", "b", "c", "a"]);
+
+    local.undo(); // the batch
+    expect(order(local)).toEqual(["a", "r"]);
+    expect(local.get("a")).toMatchObject({ x: 50, stroke: 9 });
+    local.undo(); // the move, not the remote restyle
+    expect(local.get("a")).toMatchObject({ x: 0, stroke: 9 });
+    local.undo(); // the first add
+    expect(order(local)).toEqual(["r"]);
+    local.undo(); // nothing local left; the remote shape stays
+    expect(order(local)).toEqual(["r"]);
+
+    local.redo();
+    expect(local.get("a")).toMatchObject({ x: 0, stroke: 9 });
+    local.redo();
+    expect(local.get("a")?.x).toBe(50);
+    local.redo();
+    expect(order(local)).toEqual(["r", "b", "c", "a"]);
+  });
+});
+
+describe("forward compatibility", () => {
+  test("unknown types and fields survive load, unrelated patch, and re-encode", () => {
+    const newer = new Y.Doc();
+    const shapes = newer.getMap<Y.Map<unknown>>("shapes");
+    const future = new Y.Map<unknown>();
+    future.set("type", "hologram");
+    future.set("z", 1);
+    future.set("x", 3);
+    future.set("y", 4);
+    future.set("glow", { hue: 120 });
+    const extended = new Y.Map<unknown>();
+    for (const [k, v] of Object.entries({ type: "rect", z: 2, x: 0, y: 0, w: 5, h: 5, blur: 3 }))
+      extended.set(k, v);
+    newer.transact(() => {
+      shapes.set("future", future);
+      shapes.set("ext", extended);
+    });
+    const snapshot = shapes.toJSON();
+
+    const older = new PaintDoc();
+    Y.applyUpdate(older.ydoc, Y.encodeStateAsUpdate(newer));
+    expect(order(older)).toEqual(["ext"]);
+    expect(older.get("future")).toBeUndefined();
+    expect(older.get("ext")).not.toHaveProperty("blur");
+
+    older.add(rect("mine"));
+    expect(older.get("mine")?.z).toBe(3);
+    older.patch("mine", { x: 9 });
+    older.patch("ext", { x: 1 });
+    older.patch("future", { x: 99 });
+    older.bringToFront("future");
+
+    const reloaded = new Y.Doc();
+    Y.applyUpdate(reloaded, Y.encodeStateAsUpdate(older.ydoc));
+    const out = reloaded.getMap("shapes").toJSON();
+    expect(out.future).toEqual(snapshot.future);
+    expect(out.ext).toEqual({ ...snapshot.ext, x: 1 });
+  });
+});
+
+describe("change events", () => {
+  test("subscribers get added, changed, and removed ids per transaction", () => {
+    const doc = new PaintDoc();
+    doc.add(rect("a"));
+    doc.add(rect("b"));
+    const changes: ShapeChange[] = [];
+    const off = doc.subscribe((c) => changes.push(c));
+
+    doc.patch("a", { x: 1 });
+    doc.batch(() => {
+      doc.add(rect("c"));
+      doc.patch("c", { x: 2 });
+      doc.patch("b", { stroke: 3 });
+      doc.remove("a");
+    });
+    const remote = new PaintDoc();
+    sync(doc, remote);
+    remote.patch("c", { y: 8 });
+    sync(remote, doc);
+    doc.undo();
+
+    expect(changes).toEqual([
+      { added: [], changed: ["a"], removed: [] },
+      { added: ["c"], changed: ["b"], removed: ["a"] },
+      { added: [], changed: ["c"], removed: [] },
+      { added: ["a"], changed: ["b"], removed: ["c"] },
+    ]);
+    off();
+    doc.patch("b", { x: 4 });
+    expect(changes).toHaveLength(4);
+  });
+});
