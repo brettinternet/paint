@@ -7,6 +7,7 @@ import {
 } from "trystero";
 import { roomLoaded } from "../persist";
 import {
+  LOBBY,
   onRoomClose,
   onRoomOpen,
   parseHash,
@@ -15,12 +16,12 @@ import {
   strategyFromHash,
 } from "../room";
 import { type ConnectionState, connectionState } from "./connection";
+import { APP_ID, type FloodGuard, floodGuard, joinConfig, LOBBY_FLOOD, OPEN_DOOR } from "./lobby";
 import type { Identity, Presence } from "./presence";
 import { stateVectorMessage, syncDoc } from "./sync";
 
 // Loaded with a dynamic import after first paint. Any failure here leaves the app local-only.
 
-const APP_ID = "brett.cloud/paint";
 /** How often the connection state is re-derived; relay sockets have no events of their own. */
 const POLL_MS = 1000;
 /** How long a `peer-connect-failed` shows; Trystero keeps redialing, and the peer may be gone. */
@@ -49,6 +50,7 @@ type Session = {
   strategy: Strategy;
   signaling: Signaling;
   peer: PeerRoom;
+  guard: FloodGuard;
   relayFailed: boolean;
   /** Peer id to when it could not be reached. */
   unreachable: Map<string, number>;
@@ -64,8 +66,18 @@ function join(
   presence: Presence,
   changed: () => void,
 ): Session {
-  const peer = signaling.joinRoom({ appId: APP_ID }, room.id);
+  const peer: PeerRoom = signaling.joinRoom(joinConfig(room.id), room.id);
   peer.ready.catch(ignore);
+  // In the lobby, a peer over budget is disconnected and ignored for the rest of this session.
+  const guard =
+    room.id === LOBBY
+      ? floodGuard(LOBBY_FLOOD, (peerId) => peer.getPeers()[peerId]?.connection?.close())
+      : OPEN_DOOR;
+  // Trystero redials a closed peer: a banned one never counts as joined.
+  const onPeerJoin = (fn: (peerId: string, userId: string) => void) =>
+    peer.onPeerJoin(({ peerId, userId }) => {
+      if (guard.welcome(peerId)) fn(peerId, userId);
+    });
   const action = peer.makeAction<Uint8Array>("sync");
   const stop = syncDoc(room.doc.ydoc, {
     send: (data, target) => {
@@ -73,9 +85,9 @@ function join(
     },
     onMessage: (fn) =>
       action.onMessage((data, { peerId }) => {
-        if (data instanceof Uint8Array) fn(data, peerId);
+        if (data instanceof Uint8Array && guard.admit(peerId, data.length)) fn(data, peerId);
       }),
-    onPeerJoin: (fn) => peer.onPeerJoin(({ peerId }) => fn(peerId)),
+    onPeerJoin: (fn) => onPeerJoin((peerId) => fn(peerId)),
   });
 
   const live = peer.makeAction<JsonValue>("live");
@@ -84,12 +96,18 @@ function join(
     send: (message, target) => {
       live.send(message as JsonValue, target ? { target } : undefined).catch(ignore);
     },
-    onMessage: (fn) => live.onMessage((message, { peerId, userId }) => fn(message, peerId, userId)),
-    onPeerJoin: (fn) => peer.onPeerJoin(({ peerId, userId }) => fn(peerId, userId)),
+    onMessage: (fn) =>
+      live.onMessage((message, { peerId, userId }) => {
+        if (guard.admit(peerId, 0)) fn(message, peerId, userId);
+      }),
+    onPeerJoin,
     onPeerLeave: (fn) => peer.onPeerLeave(({ peerId }) => fn(peerId)),
   });
   who.onChange(
-    (value, { userId, removed }) => shared.identify(userId, removed ? undefined : value),
+    (value, { peerId, userId, removed, self }) => {
+      if (removed) shared.identify(userId, undefined);
+      else if (self || guard.admit(peerId, 0)) shared.identify(userId, value);
+    },
     {
       replay: true,
     },
@@ -104,6 +122,7 @@ function join(
     strategy,
     signaling,
     peer,
+    guard,
     relayFailed: false,
     unreachable: new Map(),
     resync: () => action.send(stateVectorMessage(room.doc.ydoc)).catch(ignore),
@@ -116,12 +135,13 @@ function join(
   };
   peer.onError((error) => {
     if (error.code === "relay-failed") session.relayFailed = true;
-    else if (error.code === "peer-connect-failed")
+    // A banned peer that fails to redial is not someone the user can't reach.
+    else if (error.code === "peer-connect-failed" && !guard.banned(error.peerId))
       session.unreachable.set(error.peerId, Date.now());
     else return;
     changed();
   });
-  peer.onPeerJoin(({ peerId }) => {
+  onPeerJoin((peerId) => {
     session.unreachable.delete(peerId);
     changed();
   });
@@ -133,7 +153,9 @@ function join(
 const relaySockets = (session: Session | undefined) =>
   Object.values((session?.signaling ?? nostr).getRelaySockets()).filter(Boolean);
 const peerConnections = (session: Session) =>
-  Object.values(session.peer.getPeers()).map((p) => p.connection);
+  Object.entries(session.peer.getPeers())
+    .filter(([id]) => !session.guard.banned(id))
+    .map(([, p]) => p.connection);
 const closed = (pc: RTCPeerConnection | null) =>
   pc?.connectionState === "closed" || pc?.connectionState === "failed";
 
@@ -224,7 +246,8 @@ export function startSync(
       // room has let go gives this tab a fresh id; names travel in presence, not the identity.
       const joined = room;
       disconnect()
-        ?.then(() => clearUserIdentity(APP_ID))
+        // The lobby makes a fresh identity on every join and must not touch IndexedDB.
+        ?.then(() => (joined?.id === LOBBY ? undefined : clearUserIdentity(APP_ID)))
         .catch(ignore)
         .then(() => {
           if (!session && room === joined) connect();

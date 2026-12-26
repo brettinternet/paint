@@ -1,4 +1,5 @@
 import "./shell.css";
+import { LOBBY, onRoomOpen } from "../room";
 import { commandButton } from "./button";
 import { iconImage, mirror, pixelIcon } from "./icon";
 import { createMenus } from "./menus";
@@ -45,11 +46,12 @@ function slot(name: string): HTMLElement {
 export function mountShell(root: HTMLElement): void {
   const appIcon = iconImage(`${import.meta.env.BASE_URL}favicon.svg`);
   const { cells, titleMessage } = createStatus();
+  const documentName = element("span", "document");
   const title = element(
     "header",
     "titlebar",
     appIcon,
-    element("h1", "title", element("span", "document", "untitled - "), "Paint"),
+    element("h1", "title", documentName, "Paint"),
     titleMessage,
     slot("count"),
     slot("connection"),
@@ -70,8 +72,15 @@ export function mountShell(root: HTMLElement): void {
   menubar.ariaLabel = "Menu";
 
   const { toolbox, options } = createToolbox();
-  const viewport = element("main", "viewport");
+  const notice = element("div", "notice", "Anyone can draw and erase here.");
+  notice.role = "note";
+  const viewport = element("main", "viewport", notice);
   viewport.dataset.slot = "canvas";
+  onRoomOpen((room) => {
+    const lobby = room.id === LOBBY;
+    documentName.textContent = lobby ? "Public canvas - " : "untitled - ";
+    notice.hidden = !lobby;
+  });
 
   const status = element("footer", "statusbar", ...cells, slot("people"));
 

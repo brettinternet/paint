@@ -1,5 +1,4 @@
-import { type PaintDoc, SHAPE_TYPES, type Shape } from "../doc";
-import { MAX_POINTS } from "../tools/draw";
+import { MAX_POINTS, type PaintDoc, SHAPE_TYPES, type Shape } from "../doc";
 
 // Who is here and what they are doing (SPEC "Networking"). None of it touches the document: the
 // cursor, viewport center, and drafts travel on the ephemeral `live` action, name and color on

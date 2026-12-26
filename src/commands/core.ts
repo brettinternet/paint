@@ -8,7 +8,7 @@ import {
   zoomAt,
   zoomStep,
 } from "../render/camera";
-import { currentRoom, newRoom, onRoomOpen } from "../room";
+import { currentRoom, goToRoom, LOBBY, newRoom, onRoomOpen } from "../room";
 import { swapColors } from "../ui/store";
 import { commandsChanged, registerCommand } from "./registry";
 
@@ -45,6 +45,14 @@ export function registerCoreCommands(view: CommandView): void {
     hint: "Opens a new, empty room.",
     menu: "File",
     run: newRoom,
+  });
+  registerCommand({
+    id: "room.join-public",
+    label: "Join public canvas",
+    hint: "Opens the public canvas, where anyone can draw.",
+    menu: "Room",
+    enabled: () => currentRoom().id !== LOBBY,
+    run: () => goToRoom(LOBBY),
   });
   registerCommand({
     id: "edit.undo",

@@ -241,8 +241,8 @@ Modern whiteboard features, each shaped so Paint could have shipped it. There is
 
 - Trystero `scale()` (multi-hop mesh) with `maxUsers` 50.
 - A rolling cap of 2,000 shapes: clients delete the oldest by `z`. Everyone deletes the same ids, so it converges.
-- Shapes that break the data-model bounds are deleted on arrival by every client. A peer that floods updates is disconnected.
-- The lobby is not written to IndexedDB or the relay. It is empty when nobody is there.
+- Shapes that break the data-model bounds, span more than 32,768 px, or that readers would skip (unknown types included: the lobby gives up forward compatibility), are never read and are deleted on arrival by every client. A peer over its message or byte budget is disconnected and ignored for the session, never dropped update by update, and is disconnected again whenever it is redialed.
+- The lobby is not written to IndexedDB (not even Trystero's identity) or the relay. It is empty when nobody is there.
 - Cursor chat is off in the lobby, so strangers cannot put text on each other's screens (M7).
 
 ## Performance budgets
