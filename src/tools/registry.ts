@@ -4,6 +4,8 @@ export type ToolOption = {
   key: string;
   label: string;
   default: OptionValue;
+  /** One button that flips between `choices[0]` (off) and `choices[1]` (on). */
+  toggle?: boolean;
   choices: readonly { value: OptionValue; label: string; icon?: string }[];
 };
 

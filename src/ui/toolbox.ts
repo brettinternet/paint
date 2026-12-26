@@ -86,7 +86,8 @@ export function createToolbox(): { toolbox: HTMLElement; options: HTMLElement } 
           group.className = "option";
           group.role = "group";
           group.ariaLabel = option.label;
-          for (const choice of option.choices) {
+          const choices = option.toggle ? option.choices.slice(1, 2) : option.choices;
+          for (const choice of choices) {
             const button = document.createElement("button");
             button.type = "button";
             button.className = "choice";
@@ -96,9 +97,12 @@ export function createToolbox(): { toolbox: HTMLElement; options: HTMLElement } 
             button.title = choice.label;
             if (choice.icon) button.append(iconImage(choice.icon));
             else button.textContent = choice.label;
-            button.addEventListener("click", () =>
-              setToolOption(current.tool.id, option.key, choice.value),
-            );
+            button.addEventListener("click", () => {
+              const off = option.choices[0];
+              const on = getState().options[current.tool.id]?.[option.key] === choice.value;
+              const value = option.toggle && on && off ? off.value : choice.value;
+              setToolOption(current.tool.id, option.key, value);
+            });
             group.append(button);
           }
           return group;

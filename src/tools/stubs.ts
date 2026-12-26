@@ -1,48 +1,11 @@
-// Placeholder registrations for the M1 and M3 toolbox. Each concrete tool replaces its stub
-// here with a registration in its own module.
+// Placeholders for the M1 and M3 toolbox. Each concrete tool replaces its stub with a module of
+// its own, registered in tools/index.ts.
 import { pixelIcon } from "../ui/icon";
-import { registerTool, type ToolOption } from "./registry";
+import type { Tool } from "./registry";
 
 const blank = ".".repeat(16);
 
-function widthIcon(width: number): string {
-  const top = 8 - Math.ceil(width / 2);
-  return pixelIcon(
-    Array.from({ length: 16 }, (_, y) =>
-      y >= top && y < top + width ? `..${"k".repeat(12)}..` : blank,
-    ),
-  );
-}
-
-function boxIcon(edge: string, inside: string): string {
-  return pixelIcon(
-    Array.from({ length: 16 }, (_, y) => {
-      if (y < 4 || y > 11) return blank;
-      if (y === 4 || y === 11) return `..${edge.repeat(12)}..`;
-      return `..${edge}${inside.repeat(10)}${edge}..`;
-    }),
-  );
-}
-
-const lineWidth: ToolOption = {
-  key: "width",
-  label: "Line width",
-  default: 1,
-  choices: [1, 2, 3, 4, 5].map((w) => ({ value: w, label: `${w} px`, icon: widthIcon(w) })),
-};
-
-const fillMode: ToolOption = {
-  key: "mode",
-  label: "Fill style",
-  default: "outline",
-  choices: [
-    { value: "outline", label: "Outline", icon: boxIcon("k", ".") },
-    { value: "both", label: "Outline and fill", icon: boxIcon("k", "g") },
-    { value: "fill", label: "Fill", icon: boxIcon("g", "g") },
-  ],
-};
-
-registerTool({
+export const select: Tool = {
   id: "select",
   label: "Select",
   shortcut: "V",
@@ -65,34 +28,9 @@ registerTool({
     ".k.k.k.k.k.k.k..",
     blank,
   ]),
-});
+};
 
-registerTool({
-  id: "pencil",
-  label: "Pencil",
-  shortcut: "P",
-  options: [],
-  icon: pixelIcon([
-    blank,
-    "............kk..",
-    "...........krrk.",
-    "..........kyrrk.",
-    ".........kyykk..",
-    "........kyyyk...",
-    ".......kyyyk....",
-    "......kyyyk.....",
-    ".....kyyyk......",
-    "....kyyyk.......",
-    "...ksyyk........",
-    "...kssk.........",
-    "..kssk..........",
-    "..kkk...........",
-    "..k.............",
-    blank,
-  ]),
-});
-
-registerTool({
+export const brush: Tool = {
   id: "brush",
   label: "Brush",
   shortcut: "B",
@@ -115,9 +53,9 @@ registerTool({
     ".kk.............",
     blank,
   ]),
-});
+};
 
-registerTool({
+export const spray: Tool = {
   id: "spray",
   label: "Spray can",
   shortcut: "A",
@@ -140,59 +78,9 @@ registerTool({
     blank,
     blank,
   ]),
-});
+};
 
-registerTool({
-  id: "line",
-  label: "Line",
-  shortcut: "L",
-  options: [lineWidth],
-  icon: pixelIcon(
-    Array.from({ length: 16 }, (_, y) =>
-      y >= 2 && y <= 13 ? `${".".repeat(15 - y)}k${".".repeat(y)}` : blank,
-    ),
-  ),
-});
-
-registerTool({
-  id: "rect",
-  label: "Rectangle",
-  shortcut: "R",
-  options: [fillMode, lineWidth],
-  icon: pixelIcon(
-    Array.from({ length: 16 }, (_, y) => {
-      if (y < 3 || y > 12) return blank;
-      return y === 3 || y === 12 ? "..kkkkkkkkkkkk.." : "..k..........k..";
-    }),
-  ),
-});
-
-registerTool({
-  id: "ellipse",
-  label: "Ellipse",
-  shortcut: "O",
-  options: [fillMode, lineWidth],
-  icon: pixelIcon([
-    blank,
-    blank,
-    blank,
-    ".....kkkkkk.....",
-    "...kk......kk...",
-    "..k..........k..",
-    ".k............k.",
-    ".k............k.",
-    ".k............k.",
-    ".k............k.",
-    "..k..........k..",
-    "...kk......kk...",
-    ".....kkkkkk.....",
-    blank,
-    blank,
-    blank,
-  ]),
-});
-
-registerTool({
+export const fill: Tool = {
   id: "fill",
   label: "Fill with color",
   shortcut: "F",
@@ -215,9 +103,9 @@ registerTool({
     blank,
     blank,
   ]),
-});
+};
 
-registerTool({
+export const eraser: Tool = {
   id: "eraser",
   label: "Eraser",
   shortcut: "E",
@@ -240,9 +128,9 @@ registerTool({
     blank,
     blank,
   ]),
-});
+};
 
-registerTool({
+export const text: Tool = {
   id: "text",
   label: "Text",
   shortcut: "T",
@@ -265,4 +153,4 @@ registerTool({
     blank,
     blank,
   ]),
-});
+};

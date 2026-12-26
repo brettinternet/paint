@@ -12,7 +12,7 @@ function isEditable(target: EventTarget | null): boolean {
   );
 }
 
-/** Feeds the canvas's pointer, wheel, and pinch events and the Space key to `input`. */
+/** Feeds the canvas's pointer, wheel, and pinch events, Space, and Esc to `input`. */
 export function bindInput(canvas: HTMLCanvasElement, input: Input): () => void {
   const raw = (event: PointerEvent): RawPointer => {
     const rect = canvas.getBoundingClientRect();
@@ -85,6 +85,7 @@ export function bindInput(canvas: HTMLCanvasElement, input: Input): () => void {
   };
 
   const onKey = (event: KeyboardEvent) => {
+    if (event.key === "Escape" && event.type === "keydown") input.cancelGesture();
     if (event.code !== "Space" || isEditable(event.target)) return;
     event.preventDefault();
     input.setSpace(event.type === "keydown");
