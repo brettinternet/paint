@@ -89,18 +89,24 @@ function requestPersist(): void {
  */
 function arrive(room: Room, view: View, db: IndexeddbPersistence): () => void {
   const ydoc = room.doc.ydoc;
+  let timer = 0;
   const stop = () => {
+    clearTimeout(timer);
     ydoc.off("afterTransaction", onTransaction);
     room.doc.undoManager.off("stack-item-added", stop);
   };
-  // Any remote transaction but the stored state loading is sync.
-  const onTransaction = (transaction: Y.Transaction) => {
-    if (transaction.local || transaction.origin === db) return;
+  const fit = () => {
     stop();
     const bounds = unionBounds(room.doc.shapes());
     if (!bounds) return;
     const [width, height] = view.getSize();
     view.setCamera(fitCamera(bounds, width, height, view.getDpr(), ARRIVAL_MAX_ZOOM));
+  };
+  // Any remote transaction but the stored state loading is sync. The fit runs in a task of its own
+  // so a large first sync does not grow into one longer main-thread task.
+  const onTransaction = (transaction: Y.Transaction) => {
+    if (transaction.local || transaction.origin === db || timer) return;
+    timer = window.setTimeout(fit);
   };
   ydoc.on("afterTransaction", onTransaction);
   room.doc.undoManager.on("stack-item-added", stop);

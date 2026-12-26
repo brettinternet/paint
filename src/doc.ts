@@ -175,7 +175,10 @@ export class PaintDoc {
           if (typeof id === "string") changed.add(id);
         }
       }
-      const known = (id: string) => this.get(id) !== undefined;
+      const known = (id: string) => {
+        const map = this.shapesMap.get(id);
+        return map !== undefined && isKnown(map);
+      };
       const change: ShapeChange = {
         added: [...added].filter(known),
         changed: [...changed].filter((id) => !added.has(id) && known(id)),
@@ -216,14 +219,21 @@ function normalize(key: string, value: unknown): unknown {
   return value;
 }
 
-function readShape(id: string, map: ShapeMap): Shape | undefined {
+/** Whether readers understand the shape: a known type and numeric `z`, `x`, and `y`. */
+function isKnown(map: ShapeMap): boolean {
   const type = map.get("type");
-  const z = map.get("z");
-  const x = map.get("x");
-  const y = map.get("y");
-  if (typeof type !== "string" || !KNOWN_TYPES.has(type)) return undefined;
-  if (typeof z !== "number" || typeof x !== "number" || typeof y !== "number") return undefined;
-  const shape: Record<string, unknown> = { id, type };
+  return (
+    typeof type === "string" &&
+    KNOWN_TYPES.has(type) &&
+    typeof map.get("z") === "number" &&
+    typeof map.get("x") === "number" &&
+    typeof map.get("y") === "number"
+  );
+}
+
+function readShape(id: string, map: ShapeMap): Shape | undefined {
+  if (!isKnown(map)) return undefined;
+  const shape: Record<string, unknown> = { id, type: map.get("type") };
   for (const key of SHAPE_KEYS) {
     const value = map.get(key);
     if (value !== undefined) shape[key] = value;
