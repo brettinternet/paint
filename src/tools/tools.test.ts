@@ -3,6 +3,7 @@ import * as Y from "yjs";
 import { runCommand } from "../commands/registry";
 import { type NewShape, PaintDoc, type Shape } from "../doc";
 import { Input, type RawPointer } from "../input/input";
+import type { Bounds } from "../raster/shape";
 import { TileIndex } from "../render/tiles";
 import { getState, setState, setToolOption } from "../ui/store";
 import { brushTool } from "./brush";
@@ -21,6 +22,7 @@ import {
 import { selectTool } from "./select";
 import { ellipseTool, rectTool } from "./shape";
 import { sprayTool } from "./spray";
+import { type TextEdit, textTool } from "./text";
 
 function setup() {
   const doc = new PaintDoc();
@@ -749,5 +751,142 @@ describe("eraser", () => {
     input.up(raw(1, "pen", 10, { buttons: 0, time: 40 }));
     expect(ids()).toEqual([b]);
     expect(getState().tool).toBe("select");
+  });
+});
+
+describe("text", () => {
+  function textSetup() {
+    const { doc, host } = setup();
+    const index = new TileIndex();
+    index.attach(doc);
+    const view: { editor?: Readonly<TextEdit> | undefined; hidden: ReadonlySet<string> } = {
+      hidden: new Set(),
+    };
+    const full = {
+      ...host,
+      zoom: () => 2,
+      query: (b: Bounds) => index.query(b),
+      setHidden: (ids: ReadonlySet<string>) => {
+        view.hidden = new Set(ids);
+      },
+      setOverlay: () => {},
+      center: (): Point => [0, 0],
+      setEditor: (edit: Readonly<TextEdit> | undefined) => {
+        view.editor = edit;
+      },
+    };
+    const text = textTool(full);
+    const select = selectTool(full, text.reopen);
+    select.attach(doc);
+    setState({ tool: "text" });
+    const tap = (tool: Tool, x: number, y: number, extra: Partial<ToolEvent> = {}) =>
+      drag(tool, [[x, y]], extra);
+    return { doc, host, index, text, select, view, tap };
+  }
+
+  test("typing then tapping outside commits one shape in the acting color and size", () => {
+    const { doc, host, text, view, tap } = textSetup();
+    setToolOption("text", "scale", 2);
+    tap(text.tool, 10, 20, { button: "secondary" });
+    expect(view.editor).toEqual({ x: 10, y: 20, text: "", scale: 2, stroke: 8 });
+    text.input("Hi\nthere");
+    expect(host.drafts.map((s) => s.text)).toEqual(["Hi\nthere"]);
+    expect(doc.shapes()).toEqual([]);
+    // The tap only commits; the next one places a new editor.
+    tap(text.tool, 200, 200);
+    expect(view.editor).toBeUndefined();
+    expect(host.drafts).toEqual([]);
+    expect(committed(doc)).toEqual([
+      { type: "text", x: 10, y: 20, text: "Hi\nthere", scale: 2, stroke: 8 },
+    ]);
+    expect(doc.undoManager.undoStack).toHaveLength(1);
+
+    tap(text.tool, 300, 300);
+    expect(view.editor).toMatchObject({ x: 300, y: 300, stroke: 0 });
+    text.input(" \n ");
+    text.commit();
+    text.input("late");
+    expect(view.editor).toBeUndefined();
+    expect(doc.shapes()).toHaveLength(1);
+    expect(doc.undoManager.undoStack).toHaveLength(1);
+  });
+
+  test("re-editing replaces the text in one undo step, Esc restores it, emptying deletes it", () => {
+    const { doc, host, text, view, tap } = textSetup();
+    const id = doc.add({ type: "text", x: 0, y: 0, text: "old", scale: 1, stroke: 3 });
+    const before = doc.shapes();
+    const steps = doc.undoManager.undoStack.length;
+
+    // Inside the glyph cells but on no drawn pixel.
+    tap(text.tool, 7, 10);
+    expect(view.editor).toEqual({ id, x: 0, y: 0, text: "old", scale: 1, stroke: 3 });
+    expect([...view.hidden]).toEqual([id]);
+    text.input("new");
+    expect(host.drafts.map((s) => s.text)).toEqual(["new"]);
+    text.cancel();
+    expect(view.editor).toBeUndefined();
+    expect(view.hidden.size).toBe(0);
+    expect(host.drafts).toEqual([]);
+    expect(doc.shapes()).toEqual(before);
+    expect(doc.undoManager.undoStack).toHaveLength(steps);
+
+    tap(text.tool, 7, 10);
+    text.input("newer\ntext");
+    text.commit();
+    expect(doc.shapes().map((s) => [s.id, s.text])).toEqual([[id, "newer\ntext"]]);
+    expect(doc.undoManager.undoStack).toHaveLength(steps + 1);
+    doc.undo();
+    expect(doc.shapes()).toEqual(before);
+
+    tap(text.tool, 7, 10);
+    text.input("");
+    text.commit();
+    expect(doc.shapes()).toEqual([]);
+    expect(view.hidden.size).toBe(0);
+    doc.undo();
+    expect(doc.shapes()).toEqual(before);
+  });
+
+  test("a select double-tap opens text for editing; switching tools commits it", () => {
+    const { doc, text, select, view, tap } = textSetup();
+    setState({ tool: "select" });
+    const id = doc.add({ type: "text", x: 0, y: 0, text: "H", scale: 1, stroke: 0 });
+    // Pixel (0, 1) is the top of the H's left stem.
+    tap(select.tool, 0, 1);
+    expect(getState().selection).toEqual([id]);
+    expect(view.editor).toBeUndefined();
+    tap(select.tool, 0, 1);
+    expect(getState().tool).toBe("text");
+    expect(view.editor).toMatchObject({ id, text: "H" });
+    text.input("H!");
+    setState({ tool: "select" });
+    expect(view.editor).toBeUndefined();
+    expect(doc.get(id)?.text).toBe("H!");
+  });
+
+  test("text moves and erases like other shapes and holds at most 2,000 characters", () => {
+    const { doc, index, text, select, tap } = textSetup();
+    const id = doc.add({ type: "text", x: 0, y: 0, text: "H", scale: 2, stroke: 0 });
+    setState({ tool: "select" });
+    drag(select.tool, [
+      [0, 3],
+      [10, 23],
+    ]);
+    expect(doc.get(id)).toMatchObject({ x: 10, y: 20 });
+
+    const eraser = eraserTool({
+      doc,
+      zoom: () => 1,
+      query: (b) => index.query(b),
+      setHidden: () => {},
+    });
+    drag(eraser, [[10, 23]]);
+    expect(doc.shapes()).toEqual([]);
+
+    setState({ tool: "text" });
+    tap(text.tool, 0, 0);
+    text.input("x".repeat(2500));
+    text.commit();
+    expect(doc.shapes()[0]?.text).toHaveLength(2000);
   });
 });

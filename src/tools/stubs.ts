@@ -29,28 +29,3 @@ export const fill: Tool = {
     blank,
   ]),
 };
-
-export const text: Tool = {
-  id: "text",
-  label: "Text",
-  shortcut: "T",
-  options: [],
-  icon: pixelIcon([
-    blank,
-    blank,
-    ".......kk.......",
-    ".......kk.......",
-    "......kkkk......",
-    "......k.kk......",
-    ".....kk..kk.....",
-    ".....k...kk.....",
-    "....kk....kk....",
-    "....kkkkkkkk....",
-    "...kk......kk...",
-    "...k.......kk...",
-    ".kkkk.....kkkkk.",
-    blank,
-    blank,
-    blank,
-  ]),
-};

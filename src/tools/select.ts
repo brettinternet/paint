@@ -194,17 +194,25 @@ const span = (a: Point, b: Point): Bounds => ({
 
 const select = (selection: readonly string[]) => setState({ selection });
 
+/** A second tap on the same shape within this many ms is a double-tap. */
+const DOUBLE_TAP_MS = 500;
+
 /**
  * Tap selects the topmost shape under the pointer, Shift+tap toggles it, a drag from empty canvas
  * selects every shape the marquee touches, and a drag from a shape moves the selection. Nothing
  * changes until the pointer lifts, so a cancelled gesture leaves the selection and document alone.
+ * A double-tap on text passes it to `editText`.
  */
-export function selectTool(host: SelectHost): {
+export function selectTool(
+  host: SelectHost,
+  editText?: (shape: Shape) => void,
+): {
   tool: Tool;
   attach(doc: PaintDoc): () => void;
   registerCommands(): void;
 } {
   let gesture: Gesture | undefined;
+  let lastTap: { id: string; time: number } | undefined;
   /** Whether the overlay shows anything, so an empty one is not sent again. */
   let shown = false;
 
@@ -335,6 +343,8 @@ export function selectTool(host: SelectHost): {
       // Settle first, so listeners of the selection see no gesture in progress.
       end();
       const { selection } = getState();
+      const previous = lastTap;
+      lastTap = undefined;
       if (g.mode === "move") {
         const [dx, dy] = delta(g);
         if (dx || dy) {
@@ -353,6 +363,13 @@ export function selectTool(host: SelectHost): {
         select(g.shift ? [...new Set([...selection, ...hits])] : hits);
       } else if (g.hit) {
         const id = g.hit.id;
+        const now = performance.now();
+        const double = previous?.id === id && now - previous.time < DOUBLE_TAP_MS;
+        if (!double) lastTap = { id, time: now };
+        if (double && !g.shift && g.hit.type === "text" && editText) {
+          editText(g.hit);
+          return;
+        }
         if (!g.shift) select([id]);
         else if (selection.includes(id)) select(selection.filter((s) => s !== id));
         else select([...selection, id]);
