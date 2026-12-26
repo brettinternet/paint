@@ -30,31 +30,6 @@ export const fill: Tool = {
   ]),
 };
 
-export const eraser: Tool = {
-  id: "eraser",
-  label: "Eraser",
-  shortcut: "E",
-  options: [],
-  icon: pixelIcon([
-    blank,
-    blank,
-    blank,
-    blank,
-    "......kkkkkkkkk.",
-    ".....kyyyyyyykk.",
-    "....kyyyyyyyk.k.",
-    "...kyyyyyyyk..k.",
-    "..kkkkkkkkk...k.",
-    "..kwwwwwwwk..k..",
-    "..kwwwwwwwk.k...",
-    "..kwwwwwwwkk....",
-    "..kkkkkkkkk.....",
-    blank,
-    blank,
-    blank,
-  ]),
-};
-
 export const text: Tool = {
   id: "text",
   label: "Text",

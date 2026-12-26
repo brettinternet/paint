@@ -38,8 +38,8 @@ export type View = {
 
 export type InputHost = {
   view: View;
-  /** The active-tool slot, read when a gesture starts. */
-  tool(): Tool | undefined;
+  /** The tool for a gesture that starts with `button`, read when it starts. */
+  tool(button: ToolEvent["button"]): Tool | undefined;
   undo(): void;
   redo(): void;
 };
@@ -267,7 +267,7 @@ export class Input {
   }
 
   private startTool(p: RawPointer, button: ToolEvent["button"]): void {
-    const tool = this.host.tool();
+    const tool = this.host.tool(button);
     const last = this.worldPoint(p.x, p.y);
     const mode: Mode = {
       kind: "tool",

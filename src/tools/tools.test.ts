@@ -6,9 +6,17 @@ import { TileIndex } from "../render/tiles";
 import { getState, setState, setToolOption } from "../ui/store";
 import { brushTool } from "./brush";
 import { type DrawHost, MAX_POINTS } from "./draw";
+import { eraserTool } from "./eraser";
 import { lineTool } from "./line";
 import { pencilTool } from "./pencil";
-import type { Point, Tool, ToolEvent } from "./registry";
+import {
+  getActiveTool,
+  getTools,
+  type Point,
+  registerTool,
+  type Tool,
+  type ToolEvent,
+} from "./registry";
 import { selectTool } from "./select";
 import { ellipseTool, rectTool } from "./shape";
 import { sprayTool } from "./spray";
@@ -499,5 +507,120 @@ describe("select", () => {
     expect(getState().selection).toEqual([]);
     doc.undo();
     expect(doc.shapes()).toEqual(before);
+  });
+});
+
+describe("eraser", () => {
+  function eraserSetup() {
+    const { doc, host } = setup();
+    const index = new TileIndex();
+    index.attach(doc);
+    const hidden: { ids: ReadonlySet<string> } = { ids: new Set() };
+    const tool = eraserTool({
+      ...host,
+      zoom: () => 1,
+      query: (b) => index.query(b),
+      setHidden: (ids) => {
+        hidden.ids = new Set(ids);
+      },
+    });
+    setToolOption("eraser", "size", 1);
+    const ids = () => doc.shapes().map((s) => s.id);
+    const view = { getCamera: () => ({ x: 0, y: 0, zoom: 1 }), setCamera: () => {} };
+    return { doc, tool, hidden, ids, view };
+  }
+
+  const raw = (id: number, type: RawPointer["type"], x: number, extra: Partial<RawPointer> = {}) =>
+    ({
+      id,
+      type,
+      button: 0,
+      buttons: 1,
+      x,
+      y: 5,
+      time: 0,
+      shift: false,
+      ctrl: false,
+      alt: false,
+      meta: false,
+      ...extra,
+    }) satisfies RawPointer;
+
+  test("a drag hides touched shapes, then removes them in one step that one undo restores", () => {
+    const { doc, tool, hidden, ids } = eraserSetup();
+    const [a, b, c, d] = [0, 20, 40, 60].map((x) =>
+      doc.add({ type: "line", x, y: 0, points: [0, 0, 0, 10], stroke: 0 }),
+    ) as [string, string, string, string];
+    const before = doc.shapes();
+    const steps = doc.undoManager.undoStack.length;
+    // Mouse reach is 4 + 1 world px, so the path from x = -3 to x = 45 touches a, b, and c only.
+    tool.down?.(at(-3, 5));
+    tool.move?.({ ...at(45, 5), points: [[45, 5]] });
+    expect([...hidden.ids]).toEqual([a, b, c]);
+    expect(ids()).toEqual([a, b, c, d]);
+    tool.up?.(at(45, 5));
+    expect(hidden.ids.size).toBe(0);
+    expect(ids()).toEqual([d]);
+    expect(doc.undoManager.undoStack).toHaveLength(steps + 1);
+    doc.undo();
+    expect(doc.shapes()).toEqual(before);
+  });
+
+  test("cancel and an early second finger show the shapes again and write nothing", () => {
+    const { doc, tool, hidden, ids, view } = eraserSetup();
+    const a = doc.add({ type: "rect", x: 0, y: 0, w: 10, h: 10, fill: 1 });
+    tool.down?.(at(5, 5));
+    tool.move?.({ ...at(30, 5), points: [[30, 5]] });
+    expect([...hidden.ids]).toEqual([a]);
+    tool.cancel?.();
+    expect(hidden.ids.size).toBe(0);
+
+    const input = new Input({ view, tool: () => tool, undo: () => {}, redo: () => {} });
+    input.down(raw(1, "touch", 5));
+    input.move(raw(1, "touch", 8, { time: 30 }));
+    expect([...hidden.ids]).toEqual([a]);
+    input.down(raw(2, "touch", 60, { time: 100 }));
+    input.up(raw(1, "touch", 8, { time: 300 }));
+    input.up(raw(2, "touch", 60, { time: 300 }));
+    expect(hidden.ids.size).toBe(0);
+    expect(ids()).toEqual([a]);
+    expect(doc.undoManager.undoStack).toHaveLength(1);
+  });
+
+  test("a covered shape is erased only where the path meets its pixels; a tap takes the topmost", () => {
+    const { doc, tool, ids } = eraserSetup();
+    // A filled square on top of a larger outline whose pixels are far from the path.
+    const outline = doc.add({ type: "rect", x: 0, y: 0, w: 60, h: 60, stroke: 0 });
+    const top = doc.add({ type: "rect", x: 20, y: 20, w: 20, h: 20, fill: 1 });
+    drag(tool, [
+      [22, 30],
+      [38, 30],
+    ]);
+    expect(ids()).toEqual([outline]);
+    doc.undo();
+
+    const under = doc.add({ type: "rect", x: 25, y: 25, w: 10, h: 10, fill: 2 });
+    doc.bringToFront(top);
+    expect(ids()).toEqual([outline, under, top]);
+    drag(tool, [[30, 30]]);
+    expect(ids()).toEqual([outline, under]);
+    drag(tool, [[30, 30]]);
+    expect(ids()).toEqual([outline]);
+    drag(tool, [[30, 30]]);
+    expect(ids()).toEqual([outline]);
+  });
+
+  test("a pen's eraser end erases while another tool is active", () => {
+    const { doc, tool, ids, view } = eraserSetup();
+    if (!getTools().some((t) => t.id === "eraser")) registerTool(tool);
+    setState({ tool: "select" });
+    doc.add({ type: "line", x: 0, y: 0, points: [0, 0, 0, 10], stroke: 0 });
+    const b = doc.add({ type: "line", x: 50, y: 0, points: [0, 0, 0, 10], stroke: 0 });
+    const input = new Input({ view, tool: getActiveTool, undo: () => {}, redo: () => {} });
+    input.down(raw(1, "pen", -10, { button: 5, buttons: 32 }));
+    input.move(raw(1, "pen", 10, { buttons: 32, time: 20 }));
+    input.up(raw(1, "pen", 10, { buttons: 0, time: 40 }));
+    expect(ids()).toEqual([b]);
+    expect(getState().tool).toBe("select");
   });
 });

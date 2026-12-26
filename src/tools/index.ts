@@ -1,4 +1,5 @@
 import { brushTool } from "./brush";
+import { eraserTool } from "./eraser";
 import { lineTool } from "./line";
 import { pencilTool } from "./pencil";
 import { registerTool } from "./registry";
@@ -23,7 +24,7 @@ export function registerTools(host: SelectHost): ReturnType<typeof selectTool> {
     rectTool(host),
     ellipseTool(host),
     stub.fill,
-    stub.eraser,
+    eraserTool(host),
     stub.text,
   ]) {
     registerTool(tool);
