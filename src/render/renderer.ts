@@ -4,6 +4,7 @@ import { EMOJI_SIZE, emojiPixels, onEmojiLoad } from "../raster/emoji";
 import { rgbaTable } from "../raster/palette";
 import { EMPTY, type Raster } from "../raster/raster";
 import { type Bounds, drawShape, drawsEmoji, shapeBounds } from "../raster/shape";
+import { getSticker, STICKER_FPS } from "../raster/stickers";
 import { type Camera, clampZoom, DEFAULT_ZOOM, settle } from "./camera";
 import { TILE, TileIndex, tileKey } from "./tiles";
 
@@ -56,6 +57,13 @@ const REACTION_MS = 2000;
 const REACTION_RISE = 64;
 const REACTION_SCALE = 3;
 
+/** One tick of the shared sticker clock (ms). */
+const STICKER_MS = 1000 / STICKER_FPS;
+
+/** Whether the shape is a sticker with more than one frame. */
+const animates = (shape: Shape) =>
+  shape.type === "sticker" && (getSticker(shape.sticker)?.frames.length ?? 0) > 1;
+
 /** Palette colors light enough to need black text. */
 const LIGHT = new Set(["#ffff00", "#00ff00", "#00ffff"]);
 
@@ -103,6 +111,10 @@ export class Renderer {
   private overlay: readonly Bounds[] = [];
   private reactions: ShownReaction[] = [];
   private readonly reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+  /** Each sticker frame as a canvas of its own pixels, made on first use. */
+  private readonly stickerFrames = new WeakMap<Uint8Array, HTMLCanvasElement>();
+  /** The pending tick of the sticker clock, which runs only while an animated sticker shows. */
+  private tickTimer: ReturnType<typeof setTimeout> | undefined;
   private camera: Camera = { x: 0, y: 0, zoom: DEFAULT_ZOOM };
   private dpr = 1;
   /** Canvas size in device pixels. */
@@ -132,6 +144,17 @@ export class Renderer {
         this.index.redraw(drawsEmoji);
         this.invalidate();
       }),
+    );
+    // The sticker clock stops while the tab is hidden or motion is reduced; a frame restarts it.
+    const onVisibility = () => {
+      if (!document.hidden) this.invalidate();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    this.reducedMotion.addEventListener("change", this.invalidate);
+    this.cleanup.push(
+      () => document.removeEventListener("visibilitychange", onVisibility),
+      () => this.reducedMotion.removeEventListener("change", this.invalidate),
+      () => clearTimeout(this.tickTimer),
     );
     this.invalidate();
   }
@@ -404,6 +427,8 @@ export class Renderer {
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, this.width, this.height);
     ctx.imageSmoothingEnabled = camera.zoom < 1;
+    const still = this.reducedMotion.matches;
+    const tick = still ? 0 : Math.floor(performance.now() / STICKER_MS);
     for (let ty = view.ty0; ty <= view.ty1; ty++) {
       for (let tx = view.tx0; tx <= view.tx1; tx++) {
         const key = tileKey(tx, ty);
@@ -416,7 +441,9 @@ export class Renderer {
         ctx.drawImage(entry.canvas, x0, y0, dx((tx + 1) * TILE) - x0, dy((ty + 1) * TILE) - y0);
       }
     }
-    const draft = this.rasterizeDrafts();
+    const stickers = this.index.visibleStickers(this.viewBounds());
+    for (const shape of stickers) this.drawSticker(shape, tick, dx, dy);
+    const draft = this.rasterizeDrafts(tick);
     if (draft) {
       const { x0, y0, x1, y1 } = draft;
       const w = x1 - x0;
@@ -427,6 +454,58 @@ export class Renderer {
     this.drawCursors(dx, dy);
     this.drawReactions(dx, dy);
     this.stats.draws++;
+    const animated = stickers.some(animates) || draft?.animated;
+    if (animated && !still && !document.hidden) this.scheduleTick();
+  }
+
+  /** World pixels in view, rounded out to whole pixels. */
+  private viewBounds(): Bounds {
+    const { x, y, zoom } = this.camera;
+    return {
+      x0: Math.floor(x),
+      y0: Math.floor(y),
+      x1: Math.ceil(x + this.width / this.dpr / zoom),
+      y1: Math.ceil(y + this.height / this.dpr / zoom),
+    };
+  }
+
+  /** Draws a committed sticker's frame for `tick` above the tiles. */
+  private drawSticker(
+    shape: Shape,
+    tick: number,
+    dx: (wx: number) => number,
+    dy: (wy: number) => number,
+  ): void {
+    const s = getSticker(shape.sticker);
+    const b = shapeBounds(shape);
+    if (!s || !b) return;
+    const frame = s.frames[tick % s.frames.length] as Uint8Array;
+    let canvas = this.stickerFrames.get(frame);
+    if (!canvas) {
+      canvas = document.createElement("canvas");
+      canvas.width = s.width;
+      canvas.height = s.height;
+      const image = new ImageData(s.width, s.height);
+      const pixels = new Uint32Array(image.data.buffer);
+      for (let i = 0; i < frame.length; i++) {
+        pixels[i] = this.transparent[frame[i] as number] as number;
+      }
+      context(canvas).putImageData(image, 0, 0);
+      this.stickerFrames.set(frame, canvas);
+    }
+    const x0 = dx(b.x0);
+    const y0 = dy(b.y0);
+    this.ctx.drawImage(canvas, x0, y0, dx(b.x1) - x0, dy(b.y1) - y0);
+  }
+
+  /** Draws a frame at the next tick of the shared sticker clock. */
+  private scheduleTick(): void {
+    if (this.tickTimer !== undefined) return;
+    const delay = STICKER_MS - (performance.now() % STICKER_MS) + 1;
+    this.tickTimer = setTimeout(() => {
+      this.tickTimer = undefined;
+      if (!document.hidden) this.invalidate();
+    }, delay);
   }
 
   /** Each overlay rectangle as a black-on-white dashed line a little outside its pixels. */
@@ -514,11 +593,14 @@ export class Renderer {
     this.invalidate();
   }
 
-  /** Rasterizes the drafts' visible part into the top-left of the draft canvas. */
-  private rasterizeDrafts(): Bounds | undefined {
+  /**
+   * Rasterizes the drafts' visible part, stickers at frame `tick`, into the top-left of the draft
+   * canvas. `animated` reports an animated sticker among them.
+   */
+  private rasterizeDrafts(tick: number): (Bounds & { animated: boolean }) | undefined {
     const drafts = [...this.drafts.values()].flat();
     if (!drafts.length) return undefined;
-    const { x, y, zoom } = this.camera;
+    const view = this.viewBounds();
     const b: Bounds = {
       x0: Number.POSITIVE_INFINITY,
       y0: Number.POSITIVE_INFINITY,
@@ -533,10 +615,10 @@ export class Renderer {
       b.x1 = Math.max(b.x1, s.x1);
       b.y1 = Math.max(b.y1, s.y1);
     }
-    b.x0 = Math.max(b.x0, Math.floor(x));
-    b.y0 = Math.max(b.y0, Math.floor(y));
-    b.x1 = Math.min(b.x1, Math.ceil(x + this.width / this.dpr / zoom));
-    b.y1 = Math.min(b.y1, Math.ceil(y + this.height / this.dpr / zoom));
+    b.x0 = Math.max(b.x0, view.x0);
+    b.y0 = Math.max(b.y0, view.y0);
+    b.x1 = Math.min(b.x1, view.x1);
+    b.y1 = Math.min(b.y1, view.y1);
     const w = b.x1 - b.x0;
     const h = b.y1 - b.y0;
     if (w <= 0 || h <= 0) return undefined;
@@ -549,7 +631,7 @@ export class Renderer {
       height: h,
     };
     r.data.fill(EMPTY);
-    for (const shape of drafts) drawShape(r, shape);
+    for (const shape of drafts) drawShape(r, shape, tick);
     if (this.draftImage?.width !== w || this.draftImage.height !== h)
       this.draftImage = new ImageData(w, h);
     const pixels = new Uint32Array(this.draftImage.data.buffer);
@@ -561,6 +643,10 @@ export class Renderer {
       c.height = Math.max(c.height, h);
     }
     this.draftCtx.putImageData(this.draftImage, 0, 0);
-    return b;
+    const animated = drafts.some((shape) => {
+      const s = animates(shape) && shapeBounds(shape);
+      return s && s.x0 < view.x1 && view.x0 < s.x1 && s.y0 < view.y1 && view.y0 < s.y1;
+    });
+    return { ...b, animated: Boolean(animated) };
   }
 }

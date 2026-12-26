@@ -422,18 +422,18 @@ button[aria-disabled="true"] .icon {
   filter: invert(1);
 }
 
-.option:has(> .emoji) {
+.option:has(> .cell) {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
 }
 
-.choice.emoji {
+.choice.cell {
   min-width: 0;
   min-height: 0;
   aspect-ratio: 1;
 }
 
-.choice.emoji[aria-pressed="true"] .icon {
+.choice.cell[aria-pressed="true"] .icon {
   filter: none;
 }
 
@@ -717,13 +717,13 @@ button[aria-disabled="true"] .icon {
     justify-content: start;
   }
 
-  .option:has(> .emoji) {
+  .option:has(> .cell) {
     display: grid;
     grid-template-columns: repeat(8, 36px);
     grid-auto-rows: 36px;
   }
 
-  .choice.emoji {
+  .choice.cell {
     min-width: 36px;
     min-height: 36px;
   }

@@ -13,6 +13,11 @@ type Tile = { tx: number; ty: number; ids: Set<string> };
 const byStackingOrder = (a: Shape, b: Shape) =>
   a.z - b.z || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
+function overlaps(shape: Shape, b: Bounds): boolean {
+  const s = shapeBounds(shape);
+  return s !== undefined && s.x0 < b.x1 && b.x0 < s.x1 && s.y0 < b.y1 && b.y0 < s.y1;
+}
+
 /** Visits every tile overlapping world bounds `b`. */
 export function forEachTile(b: Bounds, fn: (tx: number, ty: number) => void): void {
   const tx1 = Math.floor((b.x1 - 1) / TILE);
@@ -32,6 +37,8 @@ export class TileIndex {
   private readonly shapes = new Map<string, Shape>();
   private readonly shapeTiles = new Map<string, Tile[]>();
   private readonly tiles = new Map<string, Tile>();
+  /** Stickers are never rasterized into tiles: the renderer animates them above the tiles. */
+  private readonly stickers = new Map<string, Shape>();
   private hidden: ReadonlySet<string> = new Set();
 
   /** Loads every shape in `doc` and follows its changes until the returned function is called. */
@@ -53,8 +60,13 @@ export class TileIndex {
     }
     this.shapeTiles.delete(id);
     this.shapes.delete(id);
+    this.stickers.delete(id);
     const bounds = shape && shapeBounds(shape);
     if (!shape || !bounds) return;
+    if (shape.type === "sticker") {
+      this.stickers.set(id, shape);
+      return;
+    }
     this.shapes.set(id, shape);
     const touched: Tile[] = [];
     forEachTile(bounds, (tx, ty) => {
@@ -97,8 +109,17 @@ export class TileIndex {
     const out: Shape[] = [];
     for (const id of ids) {
       const shape = this.shapes.get(id);
-      const s = shape && shapeBounds(shape);
-      if (shape && s && s.x0 < b.x1 && b.x0 < s.x1 && s.y0 < b.y1 && b.y0 < s.y1) out.push(shape);
+      if (shape && overlaps(shape, b)) out.push(shape);
+    }
+    for (const shape of this.stickers.values()) if (overlaps(shape, b)) out.push(shape);
+    return out.sort(byStackingOrder);
+  }
+
+  /** Visible stickers whose bounds overlap `b`, in stacking order. */
+  visibleStickers(b: Bounds): Shape[] {
+    const out: Shape[] = [];
+    for (const [id, shape] of this.stickers) {
+      if (!this.hidden.has(id) && overlaps(shape, b)) out.push(shape);
     }
     return out.sort(byStackingOrder);
   }

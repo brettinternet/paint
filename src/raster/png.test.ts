@@ -3,8 +3,9 @@ import { inflateSync } from "node:zlib";
 import type { Shape } from "../doc";
 import { PALETTE } from "../palette";
 import { EXPORT_MARGIN, encodePng, exportBounds, rasterizeShapes } from "./png";
-import { createRaster, EMPTY } from "./raster";
+import { blit, createRaster, EMPTY } from "./raster";
 import { drawShape } from "./shape";
+import { STICKERS, type Sticker } from "./stickers";
 
 const shape = (fields: Partial<Shape> & Pick<Shape, "type">): Shape => ({
   id: crypto.randomUUID(),
@@ -82,4 +83,31 @@ test("exported PNG pixels equal the rasterizer's on white with the margin, at 2Ã
   // The margin really is blank.
   expect(pixel(0, 0)).toEqual([255, 255, 255]);
   expect(pixel(width - 1, height - 1)).toEqual([255, 255, 255]);
+});
+
+test("an exported sticker shows its first frame", async () => {
+  const sticker = STICKERS.find((s) => s.id === "heart") as Sticker;
+  const shapes = [shape({ type: "sticker", x: 5, y: -3, sticker: "heart", scale: 2 })];
+  const b = exportBounds(shapes);
+  if (!b) throw new Error("no bounds");
+  expect(b).toEqual({
+    x0: 5 - EXPORT_MARGIN,
+    y0: -3 - EXPORT_MARGIN,
+    x1: 37 + EXPORT_MARGIN,
+    y1: 29 + EXPORT_MARGIN,
+  });
+  const expected = createRaster(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0);
+  blit(expected, 5, -3, sticker.frames[0] as Uint8Array, sticker.width, 2);
+  const raster = rasterizeShapes(shapes, b);
+  expect(raster).toEqual(expected);
+  // Frames differ, so this is the first frame and not just any.
+  const other = createRaster(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0);
+  blit(other, 5, -3, sticker.frames[1] as Uint8Array, sticker.width, 2);
+  expect(raster).not.toEqual(other);
+  const { pixel } = decode(await encodePng(raster, 1));
+  for (let y = 0; y < expected.height; y++) {
+    for (let x = 0; x < expected.width; x++) {
+      expect(pixel(x, y)).toEqual(rgb(expected.data[y * expected.width + x] as number));
+    }
+  }
 });

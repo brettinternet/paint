@@ -72,7 +72,10 @@ export function fillTool(host: FillHost): Tool & { settled(): Promise<void> } {
       const [x, y] = seed;
       seed = undefined;
       const half = FILL_WINDOW / 2;
-      const shapes = host.query({ x0: x - half, y0: y - half, x1: x + half, y1: y + half });
+      // Stickers float above the picture, so they bound no area.
+      const shapes = host
+        .query({ x0: x - half, y0: y - half, x1: x + half, y1: y + half })
+        .filter((s) => s.type !== "sticker");
       const color = colors(event).act;
       const doc = host.doc;
       const done = flood({ shapes, x, y, color }).then((result) => {

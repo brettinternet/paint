@@ -114,7 +114,7 @@ export function createToolbox(): { toolbox: HTMLElement; options: HTMLElement } 
             button.ariaLabel = choice.label;
             button.title = choice.label;
             const pixels = choice.emoji && emojiPixels(choice.emoji);
-            if (choice.emoji) button.classList.add("emoji");
+            if (option.cells) button.classList.add("cell");
             if (pixels) button.append(iconImage(paletteIcon(pixels, EMOJI_SIZE)));
             else if (choice.icon) button.append(iconImage(choice.icon));
             else button.textContent = choice.emoji ?? choice.label;

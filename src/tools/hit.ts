@@ -1,6 +1,6 @@
 // Hit testing against shape geometry: the pixels a shape draws, not its bounding box.
 import type { Shape } from "../doc";
-import { EMPTY, type Raster } from "../raster/raster";
+import { EMPTY, fillRect, type Raster } from "../raster/raster";
 import { type Bounds, drawShape, shapeBounds } from "../raster/shape";
 import type { Point, ToolEvent } from "./registry";
 
@@ -21,7 +21,9 @@ function rasterize(shape: Shape, b: Bounds): Raster | undefined {
   if (buffer.length < width * height) buffer = new Uint8Array(width * height);
   const r: Raster = { data: buffer.subarray(0, width * height), x: x0, y: y0, width, height };
   r.data.fill(EMPTY);
-  drawShape(r, shape);
+  // A sticker's hit area is its whole frame box, whatever the frame shows.
+  if (shape.type === "sticker") fillRect(r, s.x0, s.y0, s.x1 - s.x0, s.y1 - s.y0, 0);
+  else drawShape(r, shape);
   return r;
 }
 

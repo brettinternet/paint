@@ -7,6 +7,8 @@ export type ToolOption = {
   default: OptionValue;
   /** One button that flips between `choices[0]` (off) and `choices[1]` (on). */
   toggle?: boolean;
+  /** Choices are colored pictures, shown as a grid of square cells. */
+  cells?: boolean;
   /** `emoji` shows that emoji's pixel cell in place of `icon`. */
   choices: readonly { value: OptionValue; label: string; icon?: string; emoji?: string }[];
 };

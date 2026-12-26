@@ -2,6 +2,7 @@ import type { Shape } from "../doc";
 import { hasEmoji, loadEmoji } from "./emoji";
 import { drawFill } from "./fill";
 import {
+  blit,
   ellipse,
   line,
   type Raster,
@@ -12,6 +13,7 @@ import {
   tipOffset,
   triangle,
 } from "./raster";
+import { getSticker, stickerScale } from "./stickers";
 import { clampScale, text, textSize } from "./text";
 
 /** World-pixel bounds [x0, x1) × [y0, y1). */
@@ -172,6 +174,12 @@ export function shapeBounds(shape: Shape): Bounds | undefined {
       if (w <= 0 || h <= 0 || !(shape.spans instanceof Uint8Array)) return undefined;
       return { x0: shape.x, y0: shape.y, x1: shape.x + w, y1: shape.y + h };
     }
+    case "sticker": {
+      const s = getSticker(shape.sticker);
+      if (!s) return undefined;
+      const k = stickerScale(shape.scale);
+      return { x0: shape.x, y0: shape.y, x1: shape.x + s.width * k, y1: shape.y + s.height * k };
+    }
     default:
       return undefined;
   }
@@ -203,8 +211,8 @@ export function unionBounds(shapes: Iterable<Shape>): Bounds | undefined {
   return out;
 }
 
-/** Draws one shape into `r`. */
-export function drawShape(r: Raster, shape: Shape): void {
+/** Draws one shape into `r`; a sticker shows frame `tick` of its loop. */
+export function drawShape(r: Raster, shape: Shape, tick = 0): void {
   switch (shape.type) {
     case "rect":
     case "ellipse": {
@@ -257,6 +265,13 @@ export function drawShape(r: Raster, shape: Shape): void {
       const c = color(shape.fill);
       if (c === undefined || !(shape.spans instanceof Uint8Array)) return;
       drawFill(r, shape.x, shape.y, shape.w ?? 0, shape.h ?? 0, shape.spans, c);
+      return;
+    }
+    case "sticker": {
+      const s = getSticker(shape.sticker);
+      if (!s) return;
+      const frame = s.frames[tick % s.frames.length] as Uint8Array;
+      blit(r, shape.x, shape.y, frame, s.width, stickerScale(shape.scale));
       return;
     }
   }
