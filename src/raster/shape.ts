@@ -1,4 +1,5 @@
 import type { Shape } from "../doc";
+import { drawFill } from "./fill";
 import { ellipse, line, type Raster, rect, spray, stamp, type Tip, tipOffset } from "./raster";
 import { clampScale, text, textSize } from "./text";
 
@@ -93,6 +94,12 @@ export function shapeBounds(shape: Shape): Bounds | undefined {
       if (width <= 0) return undefined;
       return { x0: shape.x, y0: shape.y, x1: shape.x + width, y1: shape.y + height };
     }
+    case "fill": {
+      const w = shape.w ?? 0;
+      const h = shape.h ?? 0;
+      if (w <= 0 || h <= 0 || !(shape.spans instanceof Uint8Array)) return undefined;
+      return { x0: shape.x, y0: shape.y, x1: shape.x + w, y1: shape.y + h };
+    }
     default:
       return undefined;
   }
@@ -115,7 +122,7 @@ export function unionBounds(shapes: Iterable<Shape>): Bounds | undefined {
   return out;
 }
 
-/** Draws one shape into `r`. Fills draw nothing yet. */
+/** Draws one shape into `r`. */
 export function drawShape(r: Raster, shape: Shape): void {
   switch (shape.type) {
     case "rect":
@@ -157,6 +164,12 @@ export function drawShape(r: Raster, shape: Shape): void {
       const c = color(shape.stroke);
       if (c === undefined || typeof shape.text !== "string") return;
       text(r, shape.x, shape.y, shape.text, clampScale(shape.scale), c);
+      return;
+    }
+    case "fill": {
+      const c = color(shape.fill);
+      if (c === undefined || !(shape.spans instanceof Uint8Array)) return;
+      drawFill(r, shape.x, shape.y, shape.w ?? 0, shape.h ?? 0, shape.spans, c);
       return;
     }
   }

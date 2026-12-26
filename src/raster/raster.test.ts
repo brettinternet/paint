@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Shape } from "../doc";
+import { decodeSpans, floodFill } from "./fill";
 import { createRaster, EMPTY, ellipse, line, type Raster, rect, spray, type Tip } from "./raster";
 import { drawShape, shapeBounds } from "./shape";
 
@@ -396,5 +397,139 @@ describe("tile boundaries", () => {
         expect(x >= b.x0 && x < b.x1 && y >= b.y0 && y < b.y1).toBe(true);
       });
     }
+  });
+});
+
+describe("fill", () => {
+  /** Parses `ascii` output back into a raster at (x, y). */
+  const parse = (rows: string[], x = 0, y = 0) => {
+    const r = createRaster(x, y, (rows[0] as string).length, rows.length);
+    rows.forEach((line, row) => {
+      [...line].forEach((c, col) => {
+        if (c !== ".") r.data[row * r.width + col] = Number.parseInt(c, 16);
+      });
+    });
+    return r;
+  };
+
+  /** Floods `rows` from (sx, sy) with color `a`, then draws the stored shape over the input. */
+  const fill = (rows: string[], sx: number, sy: number, x = 0, y = 0) => {
+    const result = floodFill(parse(rows, x, y), sx, sy, 10);
+    if (typeof result === "string") return result;
+    const out = parse(rows, x, y);
+    drawShape(out, { id: "f", type: "fill", z: 1, ...result, fill: 10 });
+    return ascii(out);
+  };
+
+  test("golden regions: rectangle, ellipse, concave, diagonal, island, white on empty", () => {
+    expect(
+      fill(
+        draw(9, 7, (r) => rect(r, 1, 1, 7, 5, undefined, 0)),
+        4,
+        3,
+      ),
+    ).toEqual([
+      ".........",
+      ".0000000.",
+      ".0aaaaa0.",
+      ".0aaaaa0.",
+      ".0aaaaa0.",
+      ".0000000.",
+      ".........",
+    ]);
+    // A 1px ellipse is 8-connected: the 4-connected flood stays inside it.
+    expect(
+      fill(
+        draw(11, 9, (r) => ellipse(r, 1, 1, 9, 7, undefined, 0)),
+        5,
+        4,
+      ),
+    ).toEqual([
+      "...........",
+      "...00000...",
+      "..0aaaaa0..",
+      ".0aaaaaaa0.",
+      ".0aaaaaaa0.",
+      ".0aaaaaaa0.",
+      "..0aaaaa0..",
+      "...00000...",
+      "...........",
+    ]);
+    const concave = [
+      "..........",
+      ".00000000.",
+      ".0......0.",
+      ".0.0000.0.",
+      ".0.0..0.0.",
+      ".000..000.",
+      "..........",
+    ];
+    expect(fill(concave, -1, 1, -5, -3)).toEqual("open");
+    expect(fill(concave, -3, -1, -5, -3)).toEqual([
+      "..........",
+      ".00000000.",
+      ".0aaaaaa0.",
+      ".0a0000a0.",
+      ".0a0..0a0.",
+      ".000..000.",
+      "..........",
+    ]);
+    expect(
+      fill([".......", "...1...", "..1.1..", ".1...1.", "..1.1..", "...1...", "......."], 3, 3),
+    ).toEqual([".......", "...1...", "..1a1..", ".1aaa1.", "..1a1..", "...1...", "......."]);
+    // A region of another color is an island; white and empty are one color.
+    expect(
+      fill(
+        ["........", ".000000.", ".0.88..0", ".0.88330", ".0...330", ".000000.", "........"],
+        2,
+        2,
+      ),
+    ).toEqual(["........", ".000000.", ".0aaaaa0", ".0aaa330", ".0aaa330", ".000000.", "........"]);
+    expect(fill(["....", ".88.", ".88.", "...."], 1, 1)).toEqual("open");
+    expect(fill(["....", ".88.", ".88.", "...."], 0, 0)).toEqual("open");
+  });
+
+  test("a seed already in the fill color fills nothing", () => {
+    expect(floodFill(parse(["...", ".a.", "..."]), 1, 1, 10)).toBe("same");
+  });
+
+  test("spans round-trip, and malformed bytes decode to an empty region", () => {
+    // Two runs on row 0 and a run wider than 127 (two-byte varint) on row 1.
+    const rows = [
+      `${"0".repeat(202)}`,
+      `0${".".repeat(200)}0`,
+      `0.0.${".".repeat(197)}0`,
+      `${"0".repeat(202)}`,
+    ];
+    const r = parse(rows);
+    const result = floodFill(r, 1, 1, 10);
+    if (typeof result === "string") throw new Error(result);
+    expect(result).toMatchObject({ x: 1, y: 1, w: 200, h: 2 });
+    const { rows: starts, runs } = decodeSpans(result.spans, result.w, result.h);
+    expect([...starts]).toEqual([0, 2, 6]);
+    expect([...runs]).toEqual([0, 200, 0, 1, 2, 200]);
+    const empty = { rows: new Int32Array(1), runs: new Int32Array(0) };
+    for (const bytes of [
+      result.spans.subarray(0, result.spans.length - 1), // truncated
+      Uint8Array.from([...result.spans, 0]), // trailing byte
+      Uint8Array.from([1, 0, 201, 1, 0, 1]), // run past the box
+      Uint8Array.from([1, 0, 0, 0]), // zero-length run
+      Uint8Array.from([0xff, 0xff, 0xff, 0xff, 0xff]), // overlong varint
+    ]) {
+      expect(decodeSpans(bytes, 200, 2)).toEqual(empty);
+    }
+    const out = createRaster(0, 0, 4, 4);
+    drawShape(out, {
+      id: "f",
+      type: "fill",
+      z: 1,
+      x: 0,
+      y: 0,
+      w: 4,
+      h: 4,
+      spans: Uint8Array.from([9]),
+      fill: 1,
+    });
+    expect(out.data.every((v) => v === EMPTY)).toBe(true);
   });
 });
