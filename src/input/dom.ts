@@ -12,8 +12,9 @@ export function isEditable(target: EventTarget | null): boolean {
   );
 }
 
-/** Feeds the canvas's pointer, wheel, and pinch events, Space, and Esc to `input`. */
+/** Feeds the canvas's pointer events, viewport wheel/pinch events, Space, and Esc to `input`. */
 export function bindInput(canvas: HTMLCanvasElement, input: Input): () => void {
+  const navTarget: EventTarget = canvas.parentElement ?? canvas;
   const raw = (event: PointerEvent): RawPointer => {
     const rect = canvas.getBoundingClientRect();
     const coalesced =
@@ -101,9 +102,9 @@ export function bindInput(canvas: HTMLCanvasElement, input: Input): () => void {
     [canvas, "pointerup", onUp as EventListener],
     [canvas, "pointercancel", onCancel as EventListener],
     [canvas, "lostpointercapture", onCancel as EventListener],
-    [canvas, "wheel", onWheel as EventListener],
-    [canvas, "gesturestart", onGestureStart],
-    [canvas, "gesturechange", onGestureChange],
+    [navTarget, "wheel", onWheel as EventListener],
+    [navTarget, "gesturestart", onGestureStart],
+    [navTarget, "gesturechange", onGestureChange],
     [window, "keydown", onKey as EventListener],
     [window, "keyup", onKey as EventListener],
     [window, "blur", onBlur],

@@ -26,10 +26,18 @@ import { showMessage, trackView } from "./ui/status";
 import { getState, setState, subscribe } from "./ui/store";
 import { createTextEditor } from "./ui/text-editor";
 
-// iOS Safari ignores touch-action for pinch zoom; cancel its gesture events.
+// Cancel browser pinch zoom everywhere: Safari emits gesture events; other browsers emit
+// ctrl/meta wheel events.
 for (const type of ["gesturestart", "gesturechange"]) {
   document.addEventListener(type, (event) => event.preventDefault(), { passive: false });
 }
+document.addEventListener(
+  "wheel",
+  (event) => {
+    if (event.ctrlKey || event.metaKey) event.preventDefault();
+  },
+  { passive: false },
+);
 
 startRooms();
 // The renderer exists by the time a tool draws.
