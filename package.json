@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "trystero": "0.27.0",
+    "y-indexeddb": "^9",
     "yjs": "^13.6.33"
   }
 }

@@ -2,6 +2,7 @@ import { registerCoreCommands } from "./commands/core";
 import { runCommand } from "./commands/registry";
 import { bindInput } from "./input/dom";
 import { Input } from "./input/input";
+import { startPersistence } from "./persist";
 import { Renderer } from "./render/renderer";
 import { currentRoom, onRoomOpen, startRooms } from "./room";
 import { registerTools } from "./tools";
@@ -39,6 +40,7 @@ onRoomOpen((room) => {
   detachSelect();
   detachSelect = tools.attach(room.doc);
 });
+startPersistence(renderer);
 registerCoreCommands(renderer);
 tools.registerCommands();
 bindShortcuts();
