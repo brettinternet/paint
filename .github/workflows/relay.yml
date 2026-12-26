@@ -37,8 +37,8 @@ jobs:
         run: task relay:test
 
       - name: Deploy
-        # Forks without a Cloudflare account only test.
-        if: vars.CLOUDFLARE_ACCOUNT_ID != ''
+        # Only main deploys; forks without a Cloudflare account only test.
+        if: github.ref == 'refs/heads/main' && vars.CLOUDFLARE_ACCOUNT_ID != ''
         working-directory: relay
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
