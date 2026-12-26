@@ -1,5 +1,5 @@
 import * as Y from "yjs";
-import { FILL_WINDOW } from "./raster/fill";
+import { decodeSpans, FILL_WINDOW } from "./raster/fill";
 import { shapeBounds } from "./raster/shape";
 import { MAX_TEXT } from "./raster/text";
 
@@ -71,7 +71,7 @@ export type ShapeChange = {
 type ShapeMap = Y.Map<unknown>;
 
 const KNOWN_TYPES: ReadonlySet<string> = new Set(SHAPE_TYPES);
-const SHAPE_KEYS = [
+export const SHAPE_KEYS = [
   "z",
   "x",
   "y",
@@ -92,6 +92,10 @@ const SHAPE_KEYS = [
   "sticker",
 ] as const;
 const INTEGER_KEYS: ReadonlySet<string> = new Set(["z", "x", "y", "w", "h"]);
+const KNOWN_SHAPE_FIELDS: ReadonlySet<string> = new Set(["type", ...SHAPE_KEYS]);
+const ARROWS: ReadonlySet<string> = new Set(["end", "both"]);
+const BRUSHES: ReadonlySet<string> = new Set(["pencil", "brush", "spray"]);
+const TIPS: ReadonlySet<string> = new Set(["square", "round", "slash", "backslash"]);
 
 export class PaintDoc {
   readonly ydoc: Y.Doc;
@@ -356,4 +360,92 @@ function readShape(id: string, map: ShapeMap): Shape {
     if (value !== undefined) shape[key] = value;
   }
   return shape as Shape;
+}
+
+const isPaletteColor = (n: unknown): n is number =>
+  typeof n === "number" && Number.isInteger(n) && n >= 0 && n < 16;
+
+const isFiniteInt = (n: unknown): n is number =>
+  typeof n === "number" && Number.isFinite(n) && Number.isInteger(n);
+
+/**
+ * Validates and normalizes a plain shape object (such as one decoded from an archive) against the
+ * data-model schema and bounds. Returns undefined when any field is invalid or out of bounds.
+ */
+export function validateShape(raw: Record<string, unknown>): NewShape | undefined {
+  const keys = Object.keys(raw);
+  if (keys.length > MAX_FIELDS) return undefined;
+  const type = raw.type;
+  if (typeof type !== "string" || !KNOWN_TYPES.has(type)) return undefined;
+  if (!isFiniteInt(raw.x) || !isFiniteInt(raw.y)) return undefined;
+
+  const out: Record<string, unknown> = { type, x: raw.x, y: raw.y };
+  for (const key of keys) {
+    if (key === "type" || key === "id" || key === "z" || key === "x" || key === "y") continue;
+    if (!KNOWN_SHAPE_FIELDS.has(key)) return undefined;
+    const value = raw[key];
+    if (value === undefined) continue;
+    if (!fieldFits(key, value, type)) return undefined;
+    switch (key) {
+      case "w":
+      case "h":
+        if (!isFiniteInt(value) || value <= 0) return undefined;
+        break;
+      case "stroke":
+      case "fill":
+        if (!isPaletteColor(value)) return undefined;
+        break;
+      case "width":
+        if (!isFiniteInt(value) || value < 1 || value > 5) return undefined;
+        break;
+      case "size":
+        if (!isFiniteInt(value) || value < 1 || value > 3) return undefined;
+        break;
+      case "scale":
+        if (!isFiniteInt(value) || value < 1 || value > 4) return undefined;
+        break;
+      case "seed":
+        if (!isFiniteInt(value)) return undefined;
+        break;
+      case "arrow":
+        if (typeof value !== "string" || !ARROWS.has(value)) return undefined;
+        break;
+      case "brush":
+        if (typeof value !== "string" || !BRUSHES.has(value)) return undefined;
+        break;
+      case "tip":
+        if (typeof value !== "string" || !TIPS.has(value)) return undefined;
+        break;
+      case "text":
+      case "sticker":
+        if (typeof value !== "string") return undefined;
+        break;
+      case "points": {
+        const pts = value as number[];
+        if (pts.length < 2 || pts.length % 2 !== 0 || !pts.every(Number.isInteger)) {
+          return undefined;
+        }
+        break;
+      }
+      case "spans":
+        if (!(value instanceof Uint8Array)) return undefined;
+        break;
+    }
+    out[key] = value;
+  }
+
+  if (type === "fill") {
+    const { w, h, spans } = out;
+    if (!fillSide(w) || !fillSide(h) || !(spans instanceof Uint8Array)) return undefined;
+    if (spans.length > h * (2 + 2 * w + Math.ceil(w / 128))) return undefined;
+    const decoded = decodeSpans(spans, w, h);
+    if (decoded.runs.length === 0) return undefined;
+  }
+
+  const candidate = { id: "", z: 0, ...out } as Shape;
+  const bounds = shapeBounds(candidate);
+  if (bounds && (bounds.x1 - bounds.x0 > MAX_EXTENT || bounds.y1 - bounds.y0 > MAX_EXTENT)) {
+    return undefined;
+  }
+  return out as NewShape;
 }

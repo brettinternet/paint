@@ -178,6 +178,7 @@ export function goToRoom(id: string): void {
   const params = parseHash(location.hash);
   params.set("room", id);
   location.hash = formatHash(params);
+  openRoom(id);
 }
 
 /** Moves to a fresh room. */

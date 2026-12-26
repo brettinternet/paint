@@ -1,5 +1,5 @@
 import { registerCoreCommands } from "./commands/core";
-import { registerExportCommands } from "./commands/export";
+import { bindArchiveDrop, registerExportCommands } from "./commands/export";
 import { runCommand } from "./commands/registry";
 import { bindInput } from "./input/dom";
 import { Input } from "./input/input";
@@ -50,7 +50,8 @@ const tools = registerTools({
 mountShell(document.getElementById("app") as HTMLElement);
 
 const canvas = document.createElement("canvas");
-document.querySelector('[data-slot="canvas"]')?.append(canvas);
+const viewport = document.querySelector<HTMLElement>('[data-slot="canvas"]');
+viewport?.append(canvas);
 const renderer = new Renderer(canvas);
 const presence = bindPresence(canvas, renderer);
 const editor = createTextEditor(canvas, renderer, tools.text);
@@ -67,7 +68,8 @@ startPersistence(renderer);
 registerCoreCommands(renderer);
 registerShareCommands();
 tools.select.registerCommands();
-registerExportCommands();
+registerExportCommands(renderer);
+if (viewport) bindArchiveDrop(viewport, renderer);
 bindShortcuts();
 trackView(canvas, renderer);
 const input = new Input({
