@@ -27,10 +27,20 @@ type View = {
 };
 
 const loaded = new WeakMap<Room, Promise<void>>();
+const stores = new WeakMap<Room, RoomStore>();
+
+/** Small values kept in the room's replica database, so they live and die with the replica. */
+export type RoomStore = Pick<IndexeddbPersistence, "get" | "set">;
 
 /** Resolves once the room's stored state is applied (or cannot be), or the room has closed. */
 export function roomLoaded(room: Room): Promise<void> {
   return loaded.get(room) ?? Promise.resolve();
+}
+
+/** The room's replica store once loaded; undefined when storage is unavailable. */
+export async function roomStore(room: Room): Promise<RoomStore | undefined> {
+  await roomLoaded(room);
+  return stores.get(room);
 }
 
 /** Storage names to delete: rooms not opened within `ROOM_TTL_MS` of `now`, never `keep`. */
@@ -151,7 +161,10 @@ export function startPersistence(view: View): void {
         pruned = true;
 
         const db = new IndexeddbPersistence(name, room.doc.ydoc);
-        db.whenSynced.then(resolveLoaded);
+        db.whenSynced.then(() => {
+          stores.set(room, db);
+          resolveLoaded();
+        });
         db._db.catch(resolveLoaded);
 
         const saved = readCamera(name);
@@ -178,6 +191,7 @@ export function startPersistence(view: View): void {
           flush();
           offCamera();
           removeEventListener("pagehide", flush);
+          stores.delete(room);
           db.destroy().catch(() => {});
         };
       })

@@ -19,6 +19,8 @@ const POLL_MS = 1000;
 /** How long a `peer-connect-failed` shows; Trystero keeps redialing, and the peer may be gone. */
 const UNREACHABLE_MS = 60_000;
 const ignore = () => {};
+/** Dev only: `?p2p=off` skips Trystero, so the relay is the only path between tabs. */
+const P2P = !(import.meta.env.DEV && new URLSearchParams(location.search).get("p2p") === "off");
 
 type Session = {
   peer: PeerRoom;
@@ -100,13 +102,14 @@ const peerConnections = (session: Session) =>
 const closed = (pc: RTCPeerConnection | null) =>
   pc?.connectionState === "closed" || pc?.connectionState === "failed";
 
-function derive(session: Session | undefined): ConnectionState {
+function derive(session: Session | undefined, relayLog: boolean): ConnectionState {
   const relays = relaySockets().filter((s) => s.readyState === WebSocket.OPEN).length;
   if (session && relays > 0) session.relayFailed = false;
   const now = Date.now();
   return connectionState({
     online: navigator.onLine,
     relays,
+    relayLog,
     peers: session ? peerConnections(session).filter((pc) => !closed(pc)).length : 0,
     relayFailed: session?.relayFailed ?? false,
     unreachable: session
@@ -134,9 +137,10 @@ export function startSync(
 ): { killConnections(): void } {
   let room: Room | undefined;
   let session: Session | undefined;
-  const refresh = () => show(derive(session));
+  let relay: { up(): boolean; kill(): void } | undefined;
+  const refresh = () => show(derive(session, relay?.up() ?? false));
   const connect = () => {
-    if (!room) return;
+    if (!room || !P2P) return;
     try {
       session = join(room, presence, refresh);
     } catch {
@@ -195,6 +199,16 @@ export function startSync(
   setInterval(refresh, POLL_MS);
   refresh();
 
+  // Only builds with a relay contain or load it.
+  const relayUrl = import.meta.env.VITE_RELAY_URL;
+  if (relayUrl) {
+    import("./relay")
+      .then(({ startRelay }) => {
+        relay = startRelay(relayUrl, refresh);
+      })
+      .catch(ignore);
+  }
+
   // Peers notice a closed tab at once instead of when its connections time out.
   window.addEventListener("pagehide", (event) => {
     if (event.persisted) return;
@@ -206,6 +220,7 @@ export function startSync(
     killConnections: () => {
       for (const socket of relaySockets()) socket.close();
       if (session) for (const pc of peerConnections(session)) pc?.close();
+      relay?.kill();
       refresh();
     },
   };

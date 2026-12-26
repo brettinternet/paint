@@ -1,0 +1,653 @@
+import * as Y from "yjs";
+import { MAX_BLOB, MAX_ROOM } from "../../relay/src/limits";
+import { type RoomStore, roomStore } from "../persist";
+import { deriveBits, deriveName, onRoomClose, onRoomOpen, type Room } from "../room";
+
+// The relay's encrypted room log (SPEC "Relay"), loaded only when the build sets VITE_RELAY_URL.
+// The Worker sees a derived room name and AES-256-GCM blobs, never the room id or a drawing.
+// Only committed document updates go through it; cursors and live strokes stay peer to peer.
+//
+// Each blob seals one message: kind, group (8 bytes), part index, part count, upto (float64),
+// then the data. A document update or snapshot too large for one blob travels as several parts
+// of one group. A snapshot's last part rides the `snapshot` frame, so the log only drops entries
+// once every part is stored; a `compacted` message then tells live clients the tail restarted.
+
+const UPDATE = 0;
+const SNAPSHOT = 1;
+const COMPACTED = 2;
+const HEADER_BYTES = 19;
+const NONCE_BYTES = 12;
+const TAG_BYTES = 16;
+const CHUNK_BYTES = MAX_BLOB - NONCE_BYTES - TAG_BYTES - HEADER_BYTES;
+const MAX_PARTS = Math.ceil(MAX_ROOM / CHUNK_BYTES) + 1;
+/** Re-check that the log holds this device's document, catching edits that arrived peer to peer. */
+export const RECHECK_MS = 60_000;
+const PING_TIMEOUT_MS = 5000;
+/** Keeps a socket under the Worker's per-socket rate limit. */
+const SEND_GAP_MS = 100;
+const RATE_LIMITED_RETRY_MS = 1000;
+/** How long a multi-part message may wait for its missing parts. */
+const GROUP_TIMEOUT_MS = 60_000;
+const BACKOFF_MIN_MS = 1000;
+const BACKOFF_MAX_MS = 60_000;
+const COMPACT_ENTRIES = 200;
+const COMPACT_BYTES = 1024 * 1024;
+const STATE_KEY = "relay";
+/** The public lobby never uses the relay (SPEC "Public lobby"). */
+const LOBBY = "public";
+const OPEN = 1;
+const ignore = () => {};
+
+export type RelayKeys = { readonly name: string; readonly key: CryptoKey };
+
+/** The relay room name (sent to the Worker) and the AES-256-GCM key (never leaves the device). */
+export async function relayKeys(id: string): Promise<RelayKeys> {
+  const [name, bits] = await Promise.all([
+    deriveName(id, "relay-room"),
+    deriveBits(id, "relay-key"),
+  ]);
+  const key = await crypto.subtle.importKey("raw", bits, "AES-GCM", false, ["encrypt", "decrypt"]);
+  return { name, key };
+}
+
+const aad = (keys: RelayKeys) => new TextEncoder().encode(keys.name);
+
+/** A random 96-bit nonce, then the ciphertext and tag; the room name is additional data. */
+export async function seal(
+  keys: RelayKeys,
+  plaintext: Uint8Array<ArrayBuffer>,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const iv = crypto.getRandomValues(new Uint8Array(NONCE_BYTES));
+  const sealed = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv, additionalData: aad(keys) },
+    keys.key,
+    plaintext,
+  );
+  const out = new Uint8Array(NONCE_BYTES + sealed.byteLength);
+  out.set(iv);
+  out.set(new Uint8Array(sealed), NONCE_BYTES);
+  return out;
+}
+
+/** Rejects a blob sealed for another room, under another key, or altered in any byte. */
+export async function unseal(
+  keys: RelayKeys,
+  blob: Uint8Array<ArrayBuffer>,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const plaintext = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: blob.subarray(0, NONCE_BYTES), additionalData: aad(keys) },
+    keys.key,
+    blob.subarray(NONCE_BYTES),
+  );
+  return new Uint8Array(plaintext);
+}
+
+type Message = {
+  kind: number;
+  group: bigint;
+  index: number;
+  count: number;
+  /** For snapshot parts and `compacted`: the last seq the snapshot holds. */
+  upto: number;
+  data: Uint8Array;
+};
+
+function encodeMessage(message: Message): Uint8Array<ArrayBuffer> {
+  const out = new Uint8Array(HEADER_BYTES + message.data.length);
+  const view = new DataView(out.buffer);
+  view.setUint8(0, message.kind);
+  view.setBigUint64(1, message.group);
+  view.setUint8(9, message.index);
+  view.setUint8(10, message.count);
+  view.setFloat64(11, message.upto);
+  out.set(message.data, HEADER_BYTES);
+  return out;
+}
+
+function decodeMessage(bytes: Uint8Array): Message | undefined {
+  if (bytes.length < HEADER_BYTES) return undefined;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const message = {
+    kind: view.getUint8(0),
+    group: view.getBigUint64(1),
+    index: view.getUint8(9),
+    count: view.getUint8(10),
+    upto: view.getFloat64(11),
+    data: bytes.subarray(HEADER_BYTES),
+  };
+  const valid =
+    message.kind <= COMPACTED &&
+    message.count >= 1 &&
+    message.count <= MAX_PARTS &&
+    message.index < message.count &&
+    Number.isSafeInteger(message.upto) &&
+    message.upto >= 0;
+  return valid ? message : undefined;
+}
+
+/** Messages for `data`, split into parts that each fit one blob. */
+function messages(kind: number, upto: number, data: Uint8Array): Message[] {
+  const group = new DataView(crypto.getRandomValues(new Uint8Array(8)).buffer).getBigUint64(0);
+  const count = Math.max(1, Math.ceil(data.length / CHUNK_BYTES));
+  return Array.from({ length: count }, (_, index) => ({
+    kind,
+    group,
+    index,
+    count,
+    upto,
+    data: data.subarray(index * CHUNK_BYTES, (index + 1) * CHUNK_BYTES),
+  }));
+}
+
+function concat(parts: Uint8Array[]): Uint8Array {
+  const out = new Uint8Array(parts.reduce((n, part) => n + part.length, 0));
+  let offset = 0;
+  for (const part of parts) {
+    out.set(part, offset);
+    offset += part.length;
+  }
+  return out;
+}
+
+function toBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
+}
+
+function fromBase64(text: string): Uint8Array<ArrayBuffer> {
+  return Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
+}
+
+/** What the log is known to hold, as a Yjs snapshot: a state vector and a delete set. */
+type Coverage = Y.Snapshot;
+
+const emptyCoverage = (): Coverage => Y.createSnapshot(Y.createDeleteSet(), new Map());
+
+/** `coverage` plus what `update` adds. A client range the log does not reach yet is left out. */
+function cover(coverage: Coverage, update: Uint8Array): Coverage {
+  const { from, to } = Y.parseUpdateMeta(update);
+  const sv = new Map(coverage.sv);
+  for (const [client, start] of from) {
+    const known = sv.get(client) ?? 0;
+    if (start <= known) sv.set(client, Math.max(known, to.get(client) ?? 0));
+  }
+  return Y.createSnapshot(Y.mergeDeleteSets([coverage.ds, Y.decodeUpdate(update).ds]), sv);
+}
+
+/** Whether the log holds everything in `doc`. */
+function covers(coverage: Coverage, doc: Y.Doc): boolean {
+  const current = Y.snapshot(doc);
+  for (const [client, clock] of current.sv) {
+    if ((coverage.sv.get(client) ?? 0) < clock) return false;
+  }
+  return Y.equalDeleteSets(coverage.ds, Y.mergeDeleteSets([coverage.ds, current.ds]));
+}
+
+/** Kept in the room's replica database, so it is lost exactly when the replica is. */
+type Saved = { seq: number; coverage: Coverage; tail: number; tailBytes: number };
+
+async function load(store: RoomStore | undefined): Promise<Saved> {
+  const fresh = { seq: 0, coverage: emptyCoverage(), tail: 0, tailBytes: 0 };
+  try {
+    const raw: unknown = await store?.get(STATE_KEY);
+    if (typeof raw !== "string") return fresh;
+    const { seq, coverage, tail, tailBytes } = JSON.parse(raw);
+    if (![seq, tail, tailBytes].every(Number.isSafeInteger) || typeof coverage !== "string") {
+      return fresh;
+    }
+    const decoded = Y.decodeSnapshot(fromBase64(coverage));
+    return {
+      seq,
+      coverage: Y.createSnapshot(Y.mergeDeleteSets([decoded.ds]), decoded.sv),
+      tail,
+      tailBytes,
+    };
+  } catch {
+    return fresh;
+  }
+}
+
+class RelayError extends Error {}
+
+type Frame =
+  | { type: "entry"; seq: number; blob: string }
+  | { type: "synced"; head: number }
+  | { type: "ack"; seq: number }
+  | { type: "error"; code: string };
+
+export type RelayOptions = {
+  /** The room's WebSocket URL. */
+  url: string;
+  keys: RelayKeys;
+  doc: Y.Doc;
+  store?: RoomStore | undefined;
+  /** Called when `up` may have changed. */
+  changed?: () => void;
+  connect?: (url: string) => WebSocket;
+  recheckMs?: number;
+  /** Tail size that triggers compaction. Defaults vary per client so one usually goes first. */
+  compactAt?: { entries: number; bytes: number };
+};
+
+export type Relay = {
+  /** Connected and caught up with the log. */
+  readonly up: boolean;
+  /** Checks a live socket and re-checks the log; reconnects a dead socket, or any with `force`. */
+  resume(force?: boolean): void;
+  /** Drops the socket as a suspended phone would; it reconnects with backoff. */
+  kill(): void;
+  close(): void;
+};
+
+/**
+ * Keeps `doc` and the relay's log of it in step until closed. On connect it asks for the entries
+ * after the last seq applied, applies them with a remote origin, then appends what the document
+ * holds that the log lacks; afterwards it appends local edits as they commit.
+ */
+export async function openRelay(options: RelayOptions): Promise<Relay> {
+  const { doc, keys, store } = options;
+  const connect = options.connect ?? ((url) => new WebSocket(url));
+  const jitter = 1 + Math.random() / 2;
+  const compactAt = options.compactAt ?? {
+    entries: COMPACT_ENTRIES * jitter,
+    bytes: COMPACT_BYTES * jitter,
+  };
+  const origin = {};
+  let { seq, coverage, tail, tailBytes } = await load(store);
+
+  let closed = false;
+  let ws: WebSocket | undefined;
+  /** This socket has caught up with the log. */
+  let synced = false;
+  let helloAfter = 0;
+  /** Highest seq seen on this socket. */
+  let maxSeq = seq;
+  /** Multi-part messages still missing parts, by group. */
+  const groups = new Map<
+    bigint,
+    { kind: number; firstSeq: number; seen: number; parts: Uint8Array[] }
+  >();
+  const pending: { resolve(seq: number): void; reject(error: Error): void }[] = [];
+  let inbox = Promise.resolve();
+  const local: Uint8Array[] = [];
+  let recheck = true;
+  let pumping = false;
+  let lastSend = 0;
+  let retryMs = BACKOFF_MIN_MS;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let pingTimer: ReturnType<typeof setTimeout> | undefined;
+
+  let saving = false;
+  let saveAgain = false;
+  const save = () => {
+    if (!store) return;
+    if (saving) {
+      saveAgain = true;
+      return;
+    }
+    saving = true;
+    const value = JSON.stringify({
+      seq,
+      coverage: toBase64(Y.encodeSnapshot(coverage)),
+      tail,
+      tailBytes,
+    });
+    store
+      .set(STATE_KEY, value)
+      .catch(ignore)
+      .finally(() => {
+        saving = false;
+        if (saveAgain) {
+          saveAgain = false;
+          save();
+        }
+      });
+  };
+
+  // An update group still missing parts holds the saved seq below it, so a reconnect fetches it
+  // again instead of skipping it. A sender sends its parts back to back; one that stopped
+  // midway left a group that never completes, so a stale group stops holding the log back.
+  const advance = () => {
+    let next = maxSeq;
+    const now = Date.now();
+    for (const [id, group] of groups) {
+      if (now - group.seen > GROUP_TIMEOUT_MS) groups.delete(id);
+      else if (group.kind === UPDATE) next = Math.min(next, group.firstSeq - 1);
+    }
+    seq = next;
+    save();
+  };
+
+  const request = (frame: object): Promise<number> => {
+    const socket = ws;
+    if (!socket || socket.readyState !== OPEN) return Promise.reject(new Error("closed"));
+    return new Promise((resolve, reject) => {
+      pending.push({ resolve, reject });
+      socket.send(JSON.stringify(frame));
+    });
+  };
+
+  const send = async (message: Message, snapshotUpto?: number): Promise<number> => {
+    const wait = lastSend + SEND_GAP_MS - Date.now();
+    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+    lastSend = Date.now();
+    const sealed = await seal(keys, encodeMessage(message));
+    const blob = toBase64(sealed);
+    if (snapshotUpto !== undefined) return request({ type: "snapshot", upto: snapshotUpto, blob });
+    const ack = await request({ type: "append", blob });
+    tail += 1;
+    tailBytes += sealed.length;
+    return ack;
+  };
+
+  const append = async (update: Uint8Array) => {
+    for (const message of messages(UPDATE, 0, update)) await send(message);
+    coverage = cover(coverage, update);
+    save();
+  };
+
+  // Only a caught-up client that the log fully covers compacts, so its snapshot holds nothing
+  // the log lacks and a concurrent snapshot that deletes it loses nothing.
+  const compact = async () => {
+    const upto = seq;
+    const parts = messages(SNAPSHOT, upto, Y.encodeStateAsUpdate(doc));
+    const last = parts.pop() as Message;
+    // Reset first: entries that arrive meanwhile are the new tail, and a failed attempt waits
+    // for the tail to grow again instead of retrying at once.
+    tail = 0;
+    tailBytes = 0;
+    save();
+    for (const part of parts) await send(part);
+    await send(last, upto);
+    await send(messages(COMPACTED, upto, new Uint8Array())[0] as Message);
+  };
+
+  const pump = async () => {
+    if (pumping) return;
+    pumping = true;
+    try {
+      while (synced && !closed) {
+        if (local.length > 0) {
+          await append(Y.mergeUpdates(local.splice(0)));
+        } else if (recheck) {
+          recheck = false;
+          if (!covers(coverage, doc)) {
+            await append(Y.encodeStateAsUpdate(doc, Y.encodeStateVector(coverage.sv)));
+          }
+        } else if (tail >= compactAt.entries || tailBytes >= compactAt.bytes) {
+          if (!covers(coverage, doc)) recheck = true;
+          else await compact();
+        } else {
+          break;
+        }
+      }
+    } catch (error) {
+      if (error instanceof RelayError && error.message === "rate_limited") {
+        recheck = true;
+        setTimeout(() => void pump(), RATE_LIMITED_RETRY_MS);
+      }
+      // Anything else (room full, socket closed) waits for the next re-check or reconnect.
+    } finally {
+      pumping = false;
+    }
+  };
+
+  const apply = (update: Uint8Array) => {
+    try {
+      Y.applyUpdate(doc, update, origin);
+      coverage = cover(coverage, update);
+    } catch {
+      // A malformed update from a buggy client must not stop the rest of the log.
+    }
+  };
+
+  const entry = async (entrySeq: number, base64: string) => {
+    maxSeq = Math.max(maxSeq, entrySeq);
+    let message: Message | undefined;
+    try {
+      const blob = fromBase64(base64);
+      tail += 1;
+      tailBytes += blob.length;
+      message = decodeMessage(await unseal(keys, blob));
+    } catch {
+      // Not ours, or tampered with: skip it.
+    }
+    if (message) receive(message, entrySeq);
+    advance();
+  };
+
+  const receive = (message: Message, entrySeq: number) => {
+    if (message.kind === COMPACTED) {
+      tail = 0;
+      tailBytes = 0;
+      return;
+    }
+    if (message.kind === SNAPSHOT) {
+      if (message.index === message.count - 1) {
+        tail = 0;
+        tailBytes = 0;
+      }
+      // A snapshot holds only entries up to `upto`: a client that has them already skips it.
+      // Live clients have every entry; only a catch-up that started before `upto` needs it.
+      if (synced || message.upto <= helloAfter) return;
+    }
+    if (message.count === 1) return apply(message.data);
+    let group = groups.get(message.group);
+    if (!group) {
+      group = { kind: message.kind, firstSeq: entrySeq, seen: Date.now(), parts: [] };
+      groups.set(message.group, group);
+    }
+    if (group.kind !== message.kind || group.parts[message.index]) return;
+    group.parts[message.index] = message.data;
+    if (group.parts.filter(Boolean).length < message.count) return;
+    groups.delete(message.group);
+    apply(concat(group.parts));
+  };
+
+  const onFrame = async (data: string) => {
+    if (data === "pong") {
+      clearTimeout(pingTimer);
+      pingTimer = undefined;
+      return;
+    }
+    let frame: Frame;
+    try {
+      frame = JSON.parse(data);
+    } catch {
+      return;
+    }
+    if (frame.type === "entry") {
+      await entry(frame.seq, frame.blob);
+      if (synced) void pump();
+    } else if (frame.type === "ack") {
+      maxSeq = Math.max(maxSeq, frame.seq);
+      advance();
+      pending.shift()?.resolve(frame.seq);
+    } else if (frame.type === "error") {
+      pending.shift()?.reject(new RelayError(frame.code));
+    } else if (frame.type === "synced") {
+      for (const [id, group] of groups) if (group.kind === SNAPSHOT) groups.delete(id);
+      pending.shift()?.resolve(frame.head);
+      if (frame.head < helloAfter) {
+        // The log expired and restarted: read it from the start, then append what it lacks.
+        maxSeq = 0;
+        coverage = emptyCoverage();
+        tail = 0;
+        tailBytes = 0;
+        advance();
+        hello();
+        return;
+      }
+      advance();
+      synced = true;
+      retryMs = BACKOFF_MIN_MS;
+      recheck = true;
+      options.changed?.();
+      void pump();
+    }
+  };
+
+  const drop = (socket: WebSocket) => {
+    if (ws !== socket) return;
+    ws = undefined;
+    synced = false;
+    groups.clear();
+    local.length = 0;
+    clearTimeout(pingTimer);
+    pingTimer = undefined;
+    for (const request of pending.splice(0)) request.reject(new Error("closed"));
+    try {
+      socket.close();
+    } catch {}
+    options.changed?.();
+  };
+
+  const retry = () => {
+    if (closed) return;
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(open, retryMs * (0.5 + Math.random()));
+    retryMs = Math.min(retryMs * 2, BACKOFF_MAX_MS);
+  };
+
+  function hello() {
+    const socket = ws;
+    helloAfter = seq;
+    maxSeq = seq;
+    request({ type: "hello", after: seq }).catch((error) => {
+      // Refused (rate limited): this socket would never catch up.
+      if (error instanceof RelayError && ws === socket && socket) {
+        drop(socket);
+        retry();
+      }
+    });
+  }
+
+  function open() {
+    clearTimeout(retryTimer);
+    if (closed) return;
+    let socket: WebSocket;
+    try {
+      socket = connect(options.url);
+    } catch {
+      return retry();
+    }
+    ws = socket;
+    socket.onopen = () => {
+      if (ws === socket) hello();
+    };
+    socket.onmessage = (event) => {
+      if (typeof event.data !== "string") return;
+      const data = event.data;
+      inbox = inbox.then(() => (ws === socket ? onFrame(data) : undefined)).catch(ignore);
+    };
+    socket.onclose = () => {
+      if (ws !== socket) return;
+      drop(socket);
+      retry();
+    };
+  }
+
+  const ping = () => {
+    const socket = ws;
+    if (!socket || socket.readyState !== OPEN || pingTimer !== undefined) return;
+    socket.send("ping");
+    pingTimer = setTimeout(() => {
+      drop(socket);
+      retry();
+    }, PING_TIMEOUT_MS);
+  };
+
+  const onUpdate = (update: Uint8Array, _origin: unknown, _doc: Y.Doc, tr: Y.Transaction) => {
+    // Edits made while not caught up are found by the re-check after the next sync.
+    if (!tr.local || !synced) return;
+    local.push(update);
+    void pump();
+  };
+  doc.on("update", onUpdate);
+
+  const timer = setInterval(() => {
+    ping();
+    recheck = true;
+    void pump();
+  }, options.recheckMs ?? RECHECK_MS);
+
+  open();
+
+  return {
+    get up() {
+      return synced;
+    },
+    resume(force = false) {
+      if (closed) return;
+      if (ws && !force) {
+        ping();
+        recheck = true;
+        void pump();
+        return;
+      }
+      if (ws) drop(ws);
+      retryMs = BACKOFF_MIN_MS;
+      open();
+    },
+    kill() {
+      ws?.close();
+    },
+    close() {
+      closed = true;
+      clearInterval(timer);
+      clearTimeout(retryTimer);
+      doc.off("update", onUpdate);
+      if (ws) drop(ws);
+    },
+  };
+}
+
+/** Connects each room but the lobby to the relay at `baseUrl` once its stored state is applied. */
+export function startRelay(baseUrl: string, changed: () => void): { up(): boolean; kill(): void } {
+  const base = baseUrl.replace(/\/+$/, "");
+  let room: Room | undefined;
+  let relay: Relay | undefined;
+
+  onRoomOpen((opened) => {
+    room = opened;
+    if (opened.id === LOBBY) return;
+    Promise.all([relayKeys(opened.id), roomStore(opened)])
+      .then(async ([keys, store]) => {
+        if (room !== opened) return;
+        const url = `${base}/room/${keys.name}`;
+        const next = await openRelay({ url, keys, doc: opened.doc.ydoc, store, changed });
+        if (room === opened) relay = next;
+        else next.close();
+      })
+      .catch(ignore);
+  });
+  onRoomClose(() => {
+    relay?.close();
+    relay = undefined;
+    room = undefined;
+    changed();
+  });
+
+  // A new network invalidates the socket; coming back checks it and re-checks the log.
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") relay?.resume();
+  });
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) relay?.resume();
+  });
+  window.addEventListener("online", () => relay?.resume(true));
+  window.addEventListener("pagehide", (event) => {
+    if (event.persisted) return;
+    relay?.close();
+    relay = undefined;
+    room = undefined;
+  });
+
+  return {
+    up: () => relay?.up ?? false,
+    kill: () => relay?.kill(),
+  };
+}
