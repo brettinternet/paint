@@ -11,7 +11,7 @@ export type StampHost = DrawHost & {
   react(emoji: string, x: number, y: number): void;
 };
 
-/** The quick palette: whiteboard reactions, a few faces, and four voting dots. */
+/** The quick palette: whiteboard reactions, faces, status markers, and four voting dots. */
 export const STAMPS: readonly { emoji: string; label: string }[] = [
   { emoji: "👍", label: "Thumbs up" },
   { emoji: "👎", label: "Thumbs down" },
@@ -27,12 +27,28 @@ export const STAMPS: readonly { emoji: string; label: string }[] = [
   { emoji: "🎉", label: "Party" },
   { emoji: "👏", label: "Clap" },
   { emoji: "🙏", label: "Thanks" },
+  { emoji: "🙌", label: "Raise hands" },
+  { emoji: "🤝", label: "Handshake" },
+  { emoji: "💯", label: "100" },
+  { emoji: "🚀", label: "Rocket" },
+  { emoji: "📌", label: "Pin" },
+  { emoji: "⚠️", label: "Warning" },
+  { emoji: "🚩", label: "Flag" },
+  { emoji: "⚡", label: "Zap" },
+  { emoji: "✨", label: "Sparkles" },
+  { emoji: "🧠", label: "Brain" },
   { emoji: "😀", label: "Grin" },
   { emoji: "😂", label: "Laugh" },
   { emoji: "😍", label: "Love it" },
+  { emoji: "😎", label: "Cool" },
+  { emoji: "🥳", label: "Celebrate" },
   { emoji: "🤔", label: "Thinking" },
   { emoji: "😮", label: "Wow" },
+  { emoji: "🤯", label: "Mind blown" },
+  { emoji: "😅", label: "Sweat smile" },
   { emoji: "😢", label: "Sad" },
+  { emoji: "😭", label: "Cry" },
+  { emoji: "😡", label: "Angry" },
   { emoji: "🔴", label: "Red dot" },
   { emoji: "🟡", label: "Yellow dot" },
   { emoji: "🟢", label: "Green dot" },
@@ -45,7 +61,7 @@ const stampKind: ToolOption = {
   default: "emoji",
   choices: [
     { value: "emoji", label: "Emoji" },
-    { value: "sticker", label: "Retro" },
+    { value: "sticker", label: "Classic" },
   ],
 };
 
@@ -61,7 +77,7 @@ const stampEmoji: ToolOption = {
 /** Separate picker for the hand-drawn animated pixel stickers; writes the same `emoji` slot. */
 const stampSticker: ToolOption = {
   key: "emoji",
-  label: "Retro stickers",
+  label: "Classic stickers",
   default: "👍",
   cells: true,
   shown: (values) => values[stampKind.key] === "sticker",
@@ -105,7 +121,7 @@ export function stampTool(host: StampHost): Tool {
   let lastEmoji = "👍";
   let lastSticker = STICKERS[0]?.id ?? "construction";
 
-  // Switching between the Emoji and Retro pickers restores the last choice in that picker.
+  // Switching between the Emoji and Classic pickers restores the last choice in that picker.
   subscribe(() => {
     const opts = getState().options.stamp;
     if (!opts) return;

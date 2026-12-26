@@ -138,6 +138,221 @@ const popperCone = [
   ".......kk.......",
 ];
 
+const bulbBase = [
+  "......kssk......",
+  "......kggk......",
+  "......kssk......",
+  "......kggk......",
+  ".......kk.......",
+  blank,
+];
+
+const bulbLitOuter = [
+  blank,
+  "..y..........y..",
+  "...y..kkkk..y...",
+  ".....kyyyyk.....",
+  "....kywwyyyk....",
+  ".yy.kywyyyyk.yy.",
+  "....kyyyyyyk....",
+  "....kyyyyyyk....",
+  ".....kyyyyk.....",
+  "...y..kyyk..y...",
+  ...bulbBase,
+];
+
+const bulbLitInner = [
+  blank,
+  blank,
+  "...y..kkkk..y...",
+  ".....kyyyyk.....",
+  "....kywwyyyk....",
+  "..y.kywyyyyk.y..",
+  "....kyyyyyyk....",
+  "....kyyyyyyk....",
+  ".....kyyyyk.....",
+  "......kyyk......",
+  ...bulbBase,
+];
+
+const bulbDim = [
+  blank,
+  blank,
+  "......kkkk......",
+  ".....kssssk.....",
+  "....kswwsssk....",
+  "....kswssssk....",
+  "....kssggssk....",
+  "....kssggssk....",
+  ".....kssssk.....",
+  "......kssk......",
+  ...bulbBase,
+];
+
+const globeRows = [
+  "................",
+  ".....kkkkkk.....",
+  "...kkwwwwsskk...",
+  "..k..........k..",
+  ".k............k.",
+  ".k............k.",
+  "k..............k",
+  "k..............k",
+  "k..............k",
+  "k..............k",
+  ".k............k.",
+  ".k............k.",
+  "..k..........k..",
+  "...kkwwwwsskk...",
+  ".....kkkkkk.....",
+  "................",
+];
+
+const worldMap = [
+  ".####...######..",
+  ".####..#######..",
+  "..###..######...",
+  "...##...####....",
+  "...##...####....",
+  "....###.####....",
+  "....###..###....",
+  "....##...##..##.",
+  ".....#...##..##.",
+  "................",
+];
+
+function globeFrame(shift: number): string[] {
+  return globeRows.map((row, y) => {
+    const landRow = worldMap[y - 3];
+    if (!landRow) return row;
+    const left = row.indexOf("k");
+    const right = row.lastIndexOf("k");
+    return Array.from(row, (ch, x) => {
+      if (ch !== "." || x <= left || x >= right) return ch;
+      const land = landRow[(x - shift + 16) % 16] === "#";
+      if (land) return x + y <= 17 ? "l" : "e";
+      if ((x === 4 && y === 4) || (x === 3 && y === 5)) return "a";
+      return x + y <= 18 ? "b" : "n";
+    }).join("");
+  });
+}
+
+const envelope = [
+  ".kkkkkkkkkkkkkk.",
+  ".kkwwwwwwwwwwkk.",
+  ".kwkwwwwwwwwkwk.",
+  ".kwwkwwwwwwkwwk.",
+  ".kwwwkkrrkkwwwk.",
+  ".kwwksskksskwwk.",
+  ".kwksssssssskwk.",
+  ".kksssssssssskk.",
+  ".kkkkkkkkkkkkkk.",
+];
+
+function sparkleFrame(
+  stars: readonly { x: number; y: number; r: number; body: string; tip: string }[],
+): string[] {
+  const grid = Array.from({ length: 16 }, () => Array.from({ length: 16 }, () => "."));
+  const put = (x: number, y: number, c: string) => {
+    const row = grid[y];
+    if (row && x >= 0 && x < 16) row[x] = c;
+  };
+  for (const { x, y, r, body, tip } of stars) {
+    if (r === 0) {
+      put(x, y, tip);
+      continue;
+    }
+    for (let d = 1; d <= r; d++) {
+      const c = d === r ? tip : body;
+      put(x - d, y, c);
+      put(x + d, y, c);
+      put(x, y - d, c);
+      put(x, y + d, c);
+    }
+    if (r >= 3) {
+      put(x - 1, y - 1, body);
+      put(x + 1, y - 1, body);
+      put(x - 1, y + 1, body);
+      put(x + 1, y + 1, body);
+    }
+    put(x, y, "w");
+  }
+  return grid.map((row) => row.join(""));
+}
+
+const bombBody = [
+  "....kkkkkkk.....",
+  "..kkggggkkkkk...",
+  ".kggwwgkkkkkkk..",
+  ".kgwggkkkkkkkk..",
+  "kggggkkkkkkkkkk.",
+  "kggkkkkkkkkkkkk.",
+  "kggkkkkkkkkkkkk.",
+  ".kkkkkkkkkkkkk..",
+  ".kkkkkkkkkkkkk..",
+  "..kkkkkkkkkkk...",
+  "....kkkkkkk.....",
+];
+
+const mugBody = [
+  "..kkkkkkkkk.....",
+  ".kwmmmmmmmwk....",
+  ".kwwwwwwwskkkk..",
+  ".kwwwwwwwsk.wk..",
+  ".kwwwwwwwsk.wk..",
+  ".kwwwwwwwskkkk..",
+  ".kwwwwwwwsk.....",
+  "..kwwwwwsk......",
+  "...kkkkkk.......",
+  "..gggggggg......",
+];
+
+function coffeeFrame(phase: number): string[] {
+  const wave = [0, 1, 0, -1];
+  const steam = Array.from({ length: 6 }, (_, y) => {
+    if (y === 5) return blank;
+    const row = Array.from({ length: 16 }, () => ".");
+    const c = y === 0 ? "s" : "g";
+    const shift = wave[(y + phase) % 4] ?? 0;
+    row[4 + shift] = c;
+    row[8 + shift] = c;
+    return row.join("");
+  });
+  return [...steam, ...mugBody];
+}
+
+const trophyBase = [
+  blank,
+  "...kkkkkkkkkk...",
+  ".kkkkyyyyyykkkk.",
+  "k..kyyyyyyyyk..k",
+  "k..kyyyyyyyok..k",
+  ".k.kyyyyyyook.k.",
+  "..kkyyyyyyookk..",
+  "....kyyyyook....",
+  ".....kyyook.....",
+  "......kyok......",
+  "......kyok......",
+  ".....kkyokk.....",
+  "....kmmmmmmk....",
+  "...kmmmmmmmmk...",
+  "...kkkkkkkkkk...",
+  blank,
+];
+
+function trophyFrame(glint: number | undefined, spark?: [number, number]): string[] {
+  return trophyBase.map((row, y) =>
+    Array.from(row, (ch, x) => {
+      if (spark && x === spark[0] && y === spark[1]) return "y";
+      if ((ch === "y" || ch === "o") && y <= 8) {
+        if (glint !== undefined && (x + y === glint || x + y === glint + 1)) return "w";
+        if (glint === undefined && x === 5 && (y === 3 || y === 4)) return "w";
+      }
+      return ch;
+    }).join(""),
+  );
+}
+
 export const STICKERS: readonly Sticker[] = [
   sticker("construction", "Under construction", [
     [
@@ -443,6 +658,89 @@ export const STICKERS: readonly Sticker[] = [
       ".mmmmmmmmmmmmmm.",
       blank,
     ],
+  ]),
+  sticker("lightbulb", "Lightbulb", [bulbLitOuter, bulbLitInner, bulbDim, bulbLitInner]),
+  sticker("globe", "Spinning globe", [0, 4, 8, 12].map(globeFrame)),
+  sticker(
+    "mail",
+    "Mail",
+    [3, 2, 3, 4].map((top) => {
+      const shadow = {
+        2: "....gggggggg....",
+        3: "..gggggggggggg..",
+        4: ".gggggggggggggg.",
+      }[top];
+      return [
+        ...Array.from({ length: top }, () => blank),
+        ...envelope,
+        ...Array.from({ length: 14 - top - envelope.length }, () => blank),
+        shadow ?? blank,
+        blank,
+      ];
+    }),
+  ),
+  sticker("sparkles", "Sparkles", [
+    sparkleFrame([
+      { x: 5, y: 5, r: 3, body: "y", tip: "o" },
+      { x: 11, y: 11, r: 2, body: "a", tip: "t" },
+      { x: 12, y: 3, r: 1, body: "y", tip: "o" },
+    ]),
+    sparkleFrame([
+      { x: 5, y: 5, r: 2, body: "y", tip: "o" },
+      { x: 11, y: 11, r: 3, body: "a", tip: "t" },
+      { x: 12, y: 3, r: 2, body: "y", tip: "o" },
+    ]),
+    sparkleFrame([
+      { x: 5, y: 5, r: 1, body: "y", tip: "o" },
+      { x: 11, y: 11, r: 2, body: "a", tip: "t" },
+      { x: 12, y: 3, r: 3, body: "y", tip: "o" },
+    ]),
+    sparkleFrame([
+      { x: 5, y: 5, r: 2, body: "y", tip: "o" },
+      { x: 11, y: 11, r: 1, body: "a", tip: "t" },
+      { x: 12, y: 3, r: 2, body: "y", tip: "o" },
+    ]),
+  ]),
+  sticker("bomb", "Bomb", [
+    [
+      "............r...",
+      "..........r.y.r.",
+      ".........ooywy..",
+      "........o...y.r.",
+      "......kggk..r...",
+      ...bombBody,
+    ],
+    [
+      "..........y...y.",
+      "...........r.r..",
+      ".........ooywy..",
+      "........o..r.r..",
+      "......kggky...y.",
+      ...bombBody,
+    ],
+    [
+      blank,
+      "...........ryr..",
+      ".........ooryr..",
+      "........o..rrr..",
+      "......kggk......",
+      ...bombBody,
+    ],
+    [
+      ".........r....y.",
+      "............y...",
+      ".........oo.wr..",
+      "........o.....r.",
+      "......kggk.y....",
+      ...bombBody,
+    ],
+  ]),
+  sticker("coffee", "Coffee mug", [0, 1, 2, 3].map(coffeeFrame)),
+  sticker("trophy", "Trophy", [
+    trophyFrame(7, [1, 0]),
+    trophyFrame(10),
+    trophyFrame(13, [14, 0]),
+    trophyFrame(undefined),
   ]),
 ];
 

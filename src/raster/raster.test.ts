@@ -5,6 +5,7 @@ import { hasEmoji } from "./emoji";
 import { decodeSpans, floodFill } from "./fill";
 import { createRaster, EMPTY, ellipse, line, type Raster, rect, spray, type Tip } from "./raster";
 import { drawShape, shapeBounds, shapeEmojis } from "./shape";
+import { STICKERS } from "./stickers";
 import { caretOf, indexAt, layoutLines, wrapLines } from "./text";
 
 /** One line per row: `.` for empty, otherwise the palette index in hex. */
@@ -572,8 +573,14 @@ describe("text", () => {
     ]) {
       expect(shapeEmojis(shape(seq, 2))).toEqual([{ cluster: seq, x: 0, y: 0, size: 24 }]);
     }
-    expect(STAMPS).toHaveLength(24);
-    for (const { emoji } of STAMPS) expect(hasEmoji(emoji)).toBe(true);
+    expect(STAMPS).toHaveLength(40);
+    expect(new Set(STAMPS.map((s) => s.emoji)).size).toBe(STAMPS.length);
+    for (const { emoji } of STAMPS) {
+      expect(hasEmoji(emoji)).toBe(true);
+      expect(shapeEmojis(shape(emoji, 1))).toEqual([{ cluster: emoji, x: 0, y: 0, size: 12 }]);
+    }
+    expect(STICKERS).toHaveLength(16);
+    expect(new Set(STICKERS.map((s) => s.id)).size).toBe(STICKERS.length);
   });
 });
 
