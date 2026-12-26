@@ -1,13 +1,13 @@
 ---
 id: PAINT-32
 title: "Agent device pass: WebKit, iOS Simulator, and blocked-P2P joins"
-status: todo
-labels: [input, sync]
+status: in-progress
+labels: [input, sync, needs-human]
 milestone: m-2
 blocked_by: [PAINT-4, PAINT-19, PAINT-20, PAINT-21]
 rank: g
 created: 2026-12-26T06:44:01Z
-updated: 2026-12-26T07:34:21Z
+updated: 2026-12-26T12:05:02Z
 ---
 
 Real phones wait until the final pass, so agents need the closest stand-ins they can drive themselves. This item builds one scripted smoke flow and runs it in three places. Later items re-run it whenever they touch input, layout, or sync.
@@ -23,15 +23,22 @@ Real phones wait until the final pass, so agents need the closest stand-ins they
 
 ## Acceptance criteria
 
-- [ ] The Chromium phone leg passes, including pinch, two-finger pan, two-finger-tap undo, and an early second finger that leaves no shape. Verify: `task device:check` exits 0 and reports the Chromium leg passed.
-- [ ] The WebKit leg passes: the phone layout is within its chrome budget, a stroke through Pointer Events commits one shape, and the console is clean. Verify: `task device:check` reports the WebKit leg passed.
+- [x] The Chromium phone leg passes, including pinch, two-finger pan, two-finger-tap undo, and an early second finger that leaves no shape. Verify: `task device:check` exits 0 and reports the Chromium leg passed.
+  Evidence: ran 9e2386bfeb03: mise exec -- task device:check -- chromium webkit p2p # chromium: pinch zoom 2->6, two-finger pan tracked fingers at same zoom, two-finger tap undid stroke, early second finger left no shape, two phones converged; webkit (iPhone 15 Pro): chrome 196px of 220px, one-row tool strip, mouse Pointer Events stroke committed one shape, undo/redo, console clean (public-relay socket noise filtered); blocked P2P: ?ice=fail clients both showed "Can't reach someone: their network blocks direct connections", kept their stroke, reloaded without flag, counted two and converged
+- [x] The WebKit leg passes: the phone layout is within its chrome budget, a stroke through Pointer Events commits one shape, and the console is clean. Verify: `task device:check` reports the WebKit leg passed.
+  Evidence: ran 9e2386bfeb03: mise exec -- task device:check -- chromium webkit p2p # chromium: pinch zoom 2->6, two-finger pan tracked fingers at same zoom, two-finger tap undid stroke, early second finger left no shape, two phones converged; webkit (iPhone 15 Pro): chrome 196px of 220px, one-row tool strip, mouse Pointer Events stroke committed one shape, undo/redo, console clean (public-relay socket noise filtered); blocked P2P: ?ice=fail clients both showed "Can't reach someone: their network blocks direct connections", kept their stroke, reloaded without flag, counted two and converged
 - [ ] In Mobile Safari in the iOS Simulator a single-finger drag commits exactly one stroke, `visualViewport.scale` stays 1, the page does not scroll, and the layout clears the notch, the home indicator, and Safari's toolbars. Verify: `task device:check` reports the Simulator leg passed; attach the screenshot path as evidence.
 - [ ] Mobile Safari in the Simulator and desktop Chromium on one room link see each other's strokes and both count two people. Verify: `task device:check` reports the cross-engine join passed.
-- [ ] With the ICE-blocking dev flag both clients show the failed state in words and keep their edits, and without it they reconnect and converge. Verify: `task device:check` reports the blocked-P2P leg passed.
-- [ ] AGENTS.md's verification table tells agents to run `task device:check` after input, layout, or sync changes. Verify: the row is present and `task check:format` passes.
+- [x] With the ICE-blocking dev flag both clients show the failed state in words and keep their edits, and without it they reconnect and converge. Verify: `task device:check` reports the blocked-P2P leg passed.
+  Evidence: ran 9e2386bfeb03: mise exec -- task device:check -- chromium webkit p2p # chromium: pinch zoom 2->6, two-finger pan tracked fingers at same zoom, two-finger tap undid stroke, early second finger left no shape, two phones converged; webkit (iPhone 15 Pro): chrome 196px of 220px, one-row tool strip, mouse Pointer Events stroke committed one shape, undo/redo, console clean (public-relay socket noise filtered); blocked P2P: ?ice=fail clients both showed "Can't reach someone: their network blocks direct connections", kept their stroke, reloaded without flag, counted two and converged
+- [x] AGENTS.md's verification table tells agents to run `task device:check` after input, layout, or sync changes. Verify: the row is present and `task check:format` passes.
+  Evidence: ran 9e2386bfeb03: mise exec -- task check:format # AGENTS.md row: Input, layout, or sync (local only, not CI) -> task device:check
 
 ## Definition of done
 
-- [ ] task ci passes on the final commit
+- [x] task ci passes on the final commit
+  Evidence: ran 9e2386bfeb03: mise exec -- task ci
 - [ ] Every checked acceptance criterion has recorded verification evidence
-- [ ] No test was deleted, skipped, or weakened
+- [x] No test was deleted, skipped, or weakened
+  Evidence: claimed 9e2386bfeb03: no tests changed; diff adds scripts/device-check.ts, dev flag in src/sync/lobby.ts, Taskfile task, AGENTS row, playwright devDependency
+- [ ] Human: on this Mac, run `safaridriver --enable` in a terminal and enter an admin macOS password (or Safari -> Settings -> Developer -> check "Allow remote automation"). Proof: `safaridriver --enable </dev/null` exits 0. Then rerun `task device:check` (or `task device:check -- simulator`) so ACs 3 and 4 can be checked.
