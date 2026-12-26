@@ -5,6 +5,7 @@
 
 # Build output
 dist/
+.wrangler/
 
 # Tools
 /Taskfile.yaml

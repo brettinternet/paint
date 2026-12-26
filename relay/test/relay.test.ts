@@ -1,0 +1,297 @@
+import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { env, exports } from "cloudflare:workers";
+import { describe, expect, it } from "vitest";
+import type { Room } from "../src/index";
+import { EXPIRY_MS, MAX_BLOB, MAX_ROOM, MAX_SOCKETS } from "../src/limits";
+
+type Frame = { type: string; seq?: number; head?: number; blob?: string; code?: string };
+
+const ORIGIN = "https://brett.cloud";
+
+function roomName(): string {
+  return crypto.randomUUID().replaceAll("-", "");
+}
+
+function upgrade(room: string, origin: string | null = ORIGIN): Promise<Response> {
+  const headers: Record<string, string> = { Upgrade: "websocket" };
+  if (origin !== null) headers.Origin = origin;
+  return exports.default.fetch(`https://relay.test/paint-relay/room/${room}`, { headers });
+}
+
+class Client {
+  readonly frames: Frame[] = [];
+  closed: { code: number; reason: string } | undefined;
+  #wake: (() => void) | undefined;
+
+  constructor(readonly ws: WebSocket) {
+    ws.accept();
+    ws.addEventListener("message", (event) => {
+      this.frames.push(JSON.parse(event.data as string) as Frame);
+      this.#wake?.();
+    });
+    ws.addEventListener("close", (event) => {
+      this.closed = { code: event.code, reason: event.reason };
+      this.#wake?.();
+    });
+  }
+
+  send(frame: object): void {
+    this.ws.send(JSON.stringify(frame));
+  }
+
+  /** Resolves with the next `n` frames, in arrival order. */
+  async take(n: number): Promise<Frame[]> {
+    while (this.frames.length < n) {
+      if (this.closed) throw new Error(`closed with ${n - this.frames.length} frames missing`);
+      await new Promise<void>((resolve) => {
+        this.#wake = resolve;
+      });
+    }
+    return this.frames.splice(0, n);
+  }
+
+  async next(): Promise<Frame> {
+    const [frame] = await this.take(1);
+    return frame as Frame;
+  }
+
+  async waitClosed(): Promise<{ code: number; reason: string }> {
+    while (!this.closed) {
+      await new Promise<void>((resolve) => {
+        this.#wake = resolve;
+      });
+    }
+    return this.closed;
+  }
+}
+
+async function connect(room: string): Promise<Client> {
+  const res = await upgrade(room);
+  expect(res.status).toBe(101);
+  if (!res.webSocket) throw new Error("no WebSocket in upgrade response");
+  return new Client(res.webSocket);
+}
+
+function bytes(n: number, fill = 7): Uint8Array {
+  return new Uint8Array(n).fill(fill);
+}
+
+function b64(data: Uint8Array): string {
+  return data.toBase64();
+}
+
+function stub(room: string) {
+  return env.ROOM.getByName(room);
+}
+
+type Row = { seq: number; ts: number; blob: ArrayBuffer };
+
+function rows(room: string): Promise<Row[]> {
+  return runInDurableObject(stub(room), (_, state) =>
+    state.storage.sql.exec<Row>("SELECT * FROM entries ORDER BY seq").toArray(),
+  );
+}
+
+async function seqs(room: string): Promise<number[]> {
+  return (await rows(room)).map((row) => row.seq);
+}
+
+async function append(client: Client, blob: Uint8Array): Promise<number> {
+  client.send({ type: "append", blob: b64(blob) });
+  const ack = await client.next();
+  expect(ack.type).toBe("ack");
+  return ack.seq as number;
+}
+
+describe("log", () => {
+  it("forwards appends in order and replays exactly the entries after a seq", async () => {
+    const room = roomName();
+    const [a, b, c] = await Promise.all([connect(room), connect(room), connect(room)]);
+    const blobs = [bytes(3, 1), bytes(5, 2), bytes(8, 3)];
+    for (const blob of blobs) a.send({ type: "append", blob: b64(blob) });
+
+    expect(await a.take(3)).toEqual([1, 2, 3].map((seq) => ({ type: "ack", seq })));
+    const expected = blobs.map((blob, i) => ({ type: "entry", seq: i + 1, blob: b64(blob) }));
+    expect(await b.take(3)).toEqual(expected);
+    expect(await c.take(3)).toEqual(expected);
+
+    const late = await connect(room);
+    late.send({ type: "hello", after: 1 });
+    expect(await late.take(3)).toEqual([...expected.slice(1), { type: "synced", head: 3 }]);
+    expect(a.frames).toEqual([]);
+  });
+
+  it("snapshot deletes exactly the entries at or below upto", async () => {
+    const room = roomName();
+    const a = await connect(room);
+    for (let i = 1; i <= 5; i++) await append(a, bytes(4, i));
+
+    a.send({ type: "snapshot", upto: 3, blob: b64(bytes(6, 9)) });
+    expect(await a.next()).toEqual({ type: "ack", seq: 6 });
+    expect(await seqs(room)).toEqual([4, 5, 6]);
+
+    a.send({ type: "snapshot", upto: 7, blob: b64(bytes(1)) });
+    expect(await a.next()).toEqual({ type: "error", code: "bad_request" });
+    expect(await seqs(room)).toEqual([4, 5, 6]);
+  });
+
+  it("racing snapshots keep every entry above the larger upto", async () => {
+    const room = roomName();
+    const [a, b] = await Promise.all([connect(room), connect(room)]);
+    for (let i = 1; i <= 5; i++) await append(a, bytes(4, i));
+    await b.take(5);
+
+    a.send({ type: "snapshot", upto: 4, blob: b64(bytes(2, 40)) });
+    b.send({ type: "snapshot", upto: 2, blob: b64(bytes(2, 20)) });
+    const [ackA, ackB] = await Promise.all([a.next(), b.next()]);
+    expect([ackA.type, ackB.type]).toEqual(["ack", "ack"]);
+    expect(new Set([ackA.seq, ackB.seq])).toEqual(new Set([6, 7]));
+
+    expect(await seqs(room)).toEqual([5, 6, 7]);
+    const late = await connect(room);
+    late.send({ type: "hello", after: 0 });
+    const replay = await late.take(4);
+    expect(replay.map((f) => f.seq ?? f.head)).toEqual([5, 6, 7, 7]);
+    const bySeq = new Map(replay.map((f) => [f.seq, f.blob]));
+    expect(bySeq.get(ackA.seq)).toBe(b64(bytes(2, 40)));
+    expect(bySeq.get(ackB.seq)).toBe(b64(bytes(2, 20)));
+  });
+});
+
+describe("limits", () => {
+  it("rejects a blob over the size limit", async () => {
+    const room = roomName();
+    const a = await connect(room);
+    await append(a, bytes(MAX_BLOB));
+    a.send({ type: "append", blob: b64(bytes(MAX_BLOB + 1)) });
+    expect(await a.next()).toEqual({ type: "error", code: "blob_too_large" });
+    a.send({ type: "snapshot", upto: 1, blob: b64(bytes(MAX_BLOB + 1)) });
+    expect(await a.next()).toEqual({ type: "error", code: "blob_too_large" });
+    const stored = await rows(room);
+    expect(stored.map((row) => [row.seq, row.blob.byteLength])).toEqual([[1, MAX_BLOB]]);
+  });
+
+  it("rejects writes past the room size limit", async () => {
+    const room = roomName();
+    const a = await connect(room);
+    const chunks = MAX_ROOM / MAX_BLOB;
+    for (let i = 0; i < chunks; i++) await append(a, bytes(MAX_BLOB, i));
+    a.send({ type: "append", blob: b64(bytes(1)) });
+    expect(await a.next()).toEqual({ type: "error", code: "room_full" });
+    a.send({ type: "snapshot", upto: 0, blob: b64(bytes(1)) });
+    expect(await a.next()).toEqual({ type: "error", code: "room_full" });
+
+    const stored = await rows(room);
+    expect(stored.map((row) => row.seq)).toEqual(Array.from({ length: chunks }, (_, i) => i + 1));
+    expect(stored.reduce((sum, row) => sum + row.blob.byteLength, 0)).toBe(MAX_ROOM);
+  });
+
+  it("refuses sockets past the per-room limit with an error frame", async () => {
+    const room = roomName();
+    const clients = await Promise.all(Array.from({ length: MAX_SOCKETS }, () => connect(room)));
+    await append(clients[0] as Client, bytes(3));
+
+    const extra = await connect(room);
+    expect(await extra.next()).toEqual({ type: "error", code: "too_many_sockets" });
+    expect((await extra.waitClosed()).code).toBe(1008);
+
+    const last = clients[MAX_SOCKETS - 1] as Client;
+    expect(await last.next()).toMatchObject({ type: "entry", seq: 1 });
+    expect(await seqs(room)).toEqual([1]);
+    const open = await runInDurableObject(stub(room), (_, state) => state.getWebSockets().length);
+    expect(open).toBe(MAX_SOCKETS);
+  });
+
+  it("rate-limits messages per socket", async () => {
+    const room = roomName();
+    const a = await connect(room);
+    const sent = 40;
+    for (let i = 0; i < sent; i++) a.send({ type: "append", blob: b64(bytes(1, i)) });
+    const replies = await a.take(sent);
+    const acks = replies.filter((f) => f.type === "ack");
+    const errors = replies.filter((f) => f.type === "error");
+    expect(errors.length).toBeGreaterThan(0);
+    expect(errors.every((f) => f.code === "rate_limited")).toBe(true);
+    expect(acks.length + errors.length).toBe(sent);
+    expect(await seqs(room)).toEqual(acks.map((f) => f.seq));
+  });
+});
+
+describe("lifecycle", () => {
+  it("deletes the room 30 days after the last write", async () => {
+    const room = roomName();
+    const a = await connect(room);
+    await append(a, bytes(3));
+    await append(a, bytes(3));
+    const [, last] = await rows(room);
+    const alarm = await runInDurableObject(stub(room), (_, state) => state.storage.getAlarm());
+    expect(alarm).toBe((last as Row).ts + EXPIRY_MS);
+
+    expect(await runDurableObjectAlarm(stub(room))).toBe(true);
+    expect((await a.waitClosed()).code).toBe(4000);
+
+    const b = await connect(room);
+    b.send({ type: "hello", after: 2 });
+    expect(await b.take(1)).toEqual([{ type: "synced", head: 0 }]);
+    expect(await rows(room)).toEqual([]);
+  });
+
+  it("hibernates idle sockets and wakes with them intact", async () => {
+    const room = roomName();
+    const [a, b] = await Promise.all([connect(room), connect(room)]);
+    await append(a, bytes(2, 1));
+    await b.take(1);
+    await runInDurableObject(stub(room), (instance: Room) => {
+      Object.assign(instance, { beforeEviction: true });
+    });
+
+    await evictDurableObject(stub(room));
+
+    b.send({ type: "append", blob: b64(bytes(2, 2)) });
+    expect(await b.next()).toEqual({ type: "ack", seq: 2 });
+    expect(await a.next()).toEqual({ type: "entry", seq: 2, blob: b64(bytes(2, 2)) });
+    const state = await runInDurableObject(stub(room), (instance: Room, state) => ({
+      fresh: !("beforeEviction" in instance),
+      sockets: state.getWebSockets().length,
+    }));
+    expect(state).toEqual({ fresh: true, sockets: 2 });
+  });
+
+  it("refuses upgrades from other origins", async () => {
+    const room = roomName();
+    for (const origin of ["https://evil.example", "http://localhost:5173", "null", null]) {
+      const res = await upgrade(room, origin);
+      expect(res.status).toBe(403);
+      expect(res.webSocket).toBeNull();
+    }
+    expect((await upgrade(room)).status).toBe(101);
+  });
+
+  it("stores only seq, timestamp, and the client's ciphertext", async () => {
+    const room = roomName();
+    const a = await connect(room);
+    const blob = crypto.getRandomValues(new Uint8Array(64));
+    const before = Date.now();
+    await append(a, blob);
+
+    const schema = await runInDurableObject(stub(room), async (_, state) => ({
+      tables: state.storage.sql
+        .exec<{ name: string }>(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'",
+        )
+        .toArray()
+        .map((row) => row.name),
+      columns: state.storage.sql
+        .exec<{ name: string }>("PRAGMA table_info(entries)")
+        .toArray()
+        .map((row) => row.name),
+      kv: (await state.storage.list()).size,
+    }));
+    expect(schema).toEqual({ tables: ["entries"], columns: ["seq", "ts", "blob"], kv: 0 });
+
+    const [row] = await rows(room);
+    expect(row?.seq).toBe(1);
+    expect(row?.ts).toBeGreaterThanOrEqual(before);
+    expect(new Uint8Array(row?.blob as ArrayBuffer)).toEqual(blob);
+  });
+});

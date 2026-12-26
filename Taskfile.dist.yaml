@@ -38,10 +38,22 @@ tasks:
 
   typecheck:
     desc: Type-check TypeScript
-    cmd: mise exec -- bun run typecheck
+    cmds:
+      - mise exec -- bun run typecheck
+      - mise exec -- bun run --cwd relay typecheck
 
   test:
     desc: Run unit tests
+    cmd: mise exec -- bun run test
+
+  relay:dev:
+    desc: Serve the relay Worker locally (accepts localhost origins)
+    dir: relay
+    cmd: mise exec -- bun run dev --var DEV:true {{.CLI_ARGS}}
+
+  relay:test:
+    desc: Run relay tests in the local Workers runtime
+    dir: relay
     cmd: mise exec -- bun run test
 
   check:staged:
@@ -85,4 +97,5 @@ tasks:
       - task: check
       - task: typecheck
       - task: test
+      - task: relay:test
       - task: build
