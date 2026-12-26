@@ -1,7 +1,8 @@
 import { getCommand, isEnabled, onCommandsChanged } from "../commands/registry";
+import { EMOJI_SIZE, emojiPixels, onEmojiLoad } from "../raster/emoji";
 import { getTools, type Tool, toolCommand } from "../tools/registry";
 import { commandButton } from "./button";
-import { iconImage } from "./icon";
+import { iconImage, paletteIcon } from "./icon";
 import { getState, setState, setToolOption, subscribe } from "./store";
 
 /** Must match the phone block in shell.css. */
@@ -112,8 +113,11 @@ export function createToolbox(): { toolbox: HTMLElement; options: HTMLElement } 
             button.dataset.value = String(choice.value);
             button.ariaLabel = choice.label;
             button.title = choice.label;
-            if (choice.icon) button.append(iconImage(choice.icon));
-            else button.textContent = choice.label;
+            const pixels = choice.emoji && emojiPixels(choice.emoji);
+            if (choice.emoji) button.classList.add("emoji");
+            if (pixels) button.append(iconImage(paletteIcon(pixels, EMOJI_SIZE)));
+            else if (choice.icon) button.append(iconImage(choice.icon));
+            else button.textContent = choice.emoji ?? choice.label;
             button.addEventListener("click", () => {
               const off = option.choices[0];
               const on = getState().options[current.tool.id]?.[option.key] === choice.value;
@@ -158,6 +162,11 @@ export function createToolbox(): { toolbox: HTMLElement; options: HTMLElement } 
 
   subscribe(render);
   onCommandsChanged(render);
+  // Emoji choices showed as text until the table arrived.
+  onEmojiLoad(() => {
+    renderedTool = undefined;
+    render();
+  });
   render();
   return { toolbox, options };
 }

@@ -24,7 +24,12 @@ export type Live = {
   a?: number[];
   /** Ends the drafts. They stay until every listed shape is in the document; none means cancel. */
   e?: string[];
+  /** A reaction: an emoji sent up from a world point. */
+  r?: [emoji: string, x: number, y: number];
 };
+
+/** A reaction to show: from this tab when `peer` is undefined. */
+export type Reaction = { emoji: string; x: number; y: number; peer?: string | undefined };
 
 export type PresenceTransport = {
   /** Sends to one peer, or to every peer when `peer` is omitted. */
@@ -52,6 +57,8 @@ type Remote = {
   /** When the last message, and the last draft message, arrived. */
   seen: number;
   drafted: number;
+  /** Admits this peer's reactions. */
+  react: () => boolean;
 };
 
 /** At most 30 messages per second. */
@@ -61,6 +68,10 @@ export const SILENT_MS = 5000;
 /** While a draft is open an otherwise idle sender says it is still here this often. */
 const KEEPALIVE_MS = 2000;
 const MAX_DRAFTS = 256;
+/** Reactions one peer may send, and this tab accepts from one peer, per second. */
+export const MAX_REACTIONS = 5;
+/** Longer than any emoji grapheme cluster the table has. */
+const MAX_EMOJI = 32;
 /** Keeps a malicious draft from stalling the rasterizer with a huge line. */
 const MAX_COORD = 1 << 20;
 
@@ -125,6 +136,18 @@ function appended(before: Shape, after: Shape): number[] | undefined {
   return q.slice(p.length);
 }
 
+/** A sliding one-second window: whether another event fits now, counting it if so. */
+function rateLimit(now: () => number): () => boolean {
+  const times: number[] = [];
+  return () => {
+    const t = now();
+    while (times.length && t - (times[0] as number) >= 1000) times.shift();
+    if (times.length >= MAX_REACTIONS) return false;
+    times.push(t);
+    return true;
+  };
+}
+
 const fallback: Identity = { name: "Guest", color: 6 };
 
 /**
@@ -136,6 +159,9 @@ export class Presence {
   private view: [number, number] | undefined;
   private drafts: readonly Shape[] = [];
   private readonly flushes = new Set<() => void>();
+  private readonly sends = new Set<(message: Live) => void>();
+  private readonly reactionListeners = new Set<(reaction: Reaction) => void>();
+  private readonly canReact: () => boolean;
   private readonly connections = new Set<{
     remotes: Map<string, Remote>;
     users: Map<string, Identity>;
@@ -146,7 +172,9 @@ export class Presence {
   constructor(
     public identity: Identity,
     private readonly now: () => number = () => performance.now(),
-  ) {}
+  ) {
+    this.canReact = rateLimit(now);
+  }
 
   setIdentity(identity: Identity): void {
     this.identity = identity;
@@ -174,6 +202,24 @@ export class Presence {
   setDrafts(shapes: readonly Shape[]): void {
     this.drafts = shapes;
     this.changedLocal();
+  }
+
+  /**
+   * Shows `emoji` floating up from world point (x, y) here and on every peer, at most
+   * MAX_REACTIONS a second; returns whether it went.
+   */
+  react(emoji: string, x: number, y: number): boolean {
+    if (!this.canReact()) return false;
+    const reaction: Reaction = { emoji, x, y };
+    for (const fn of this.reactionListeners) fn(reaction);
+    for (const send of this.sends) send({ r: [emoji, x, y] });
+    return true;
+  }
+
+  /** Calls `fn` for every reaction, this tab's and everyone else's. */
+  onReaction(fn: (reaction: Reaction) => void): () => void {
+    this.reactionListeners.add(fn);
+    return () => this.reactionListeners.delete(fn);
   }
 
   /** Everyone else here, in arrival order. */
@@ -267,6 +313,10 @@ export class Presence {
       }
     };
     this.flushes.add(schedule);
+    const sendNow = (message: Live) => {
+      if (!stopped) send(message);
+    };
+    this.sends.add(sendNow);
 
     const unsubscribe = doc.subscribe(({ added, changed: edited, local }) => {
       if (local && this.drafts.length) for (const id of [...added, ...edited]) committed.add(id);
@@ -286,7 +336,13 @@ export class Presence {
     const remote = (peer: string, user: string): Remote => {
       let r = remotes.get(peer);
       if (!r) {
-        r = { user, drafts: [], seen: this.now(), drafted: this.now() };
+        r = {
+          user,
+          drafts: [],
+          seen: this.now(),
+          drafted: this.now(),
+          react: rateLimit(this.now),
+        };
         remotes.set(peer, r);
       }
       return r;
@@ -335,6 +391,14 @@ export class Presence {
         r.drafted = now;
         settle(r);
       }
+      const reaction = Array.isArray(m.r) && m.r;
+      if (reaction && typeof reaction[0] === "string" && reaction[0].length <= MAX_EMOJI) {
+        const at = point(reaction.slice(1));
+        if (at && r.react()) {
+          const event: Reaction = { emoji: reaction[0], x: at[0], y: at[1], peer };
+          for (const fn of this.reactionListeners) fn(event);
+        }
+      }
       changed();
     });
 
@@ -367,6 +431,7 @@ export class Presence {
         clearInterval(sweep);
         unsubscribe();
         this.flushes.delete(schedule);
+        this.sends.delete(sendNow);
         this.connections.delete(connection);
         changed();
       },

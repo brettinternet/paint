@@ -23,6 +23,7 @@ import {
 import { selectTool } from "./select";
 import { ellipseTool, rectTool } from "./shape";
 import { sprayTool } from "./spray";
+import { stampTool } from "./stamp";
 import { type TextEdit, textTool } from "./text";
 
 function setup() {
@@ -974,5 +975,37 @@ describe("fill", () => {
     tool.up?.(at(10, 10, { pointer: "touch" }));
     await tool.settled();
     expect(count()).toBe(3);
+  });
+});
+
+describe("stamp", () => {
+  test("stick drafts while dragging, then commits one centered one-emoji text that one undo removes", () => {
+    const { doc, host } = setup();
+    const reactions: [string, number, number][] = [];
+    const tool = stampTool({ ...host, react: (...r) => reactions.push(r) });
+    setToolOption("stamp", "emoji", "🔥");
+    setToolOption("stamp", "scale", 3);
+    drag(tool, [
+      [0, 0],
+      [100, 50],
+    ]);
+    // 12 × 12 px at 3× is 36 px square, centered on the release.
+    expect(committed(doc)).toEqual([
+      { type: "text", x: 82, y: 32, text: "🔥", scale: 3, stroke: 0 },
+    ]);
+    expect(host.drafts).toEqual([]);
+    expect(reactions).toEqual([]);
+    doc.undo();
+    expect(doc.shapes()).toHaveLength(0);
+  });
+
+  test("react sends the emoji from the release point and stores nothing", () => {
+    const { doc, host } = setup();
+    const reactions: [string, number, number][] = [];
+    const tool = stampTool({ ...host, react: (...r) => reactions.push(r) });
+    setToolOption("stamp", "mode", "react");
+    drag(tool, [[7, 9]]);
+    expect(reactions).toEqual([["👍", 7, 9]]);
+    expect(doc.shapes()).toHaveLength(0);
   });
 });

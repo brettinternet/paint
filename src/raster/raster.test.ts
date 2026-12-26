@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Shape } from "../doc";
-import { loadEmoji, onEmojiLoad } from "./emoji";
+import { STAMPS } from "../tools/stamp";
+import { emojiPixels, loadEmoji, onEmojiLoad } from "./emoji";
 import { decodeSpans, floodFill } from "./fill";
 import { createRaster, EMPTY, ellipse, line, type Raster, rect, spray, type Tip } from "./raster";
 import { drawShape, shapeBounds } from "./shape";
@@ -228,6 +229,16 @@ describe("text", () => {
       // Newer than the table, and a flag: neither falls back.
       expect(drawText("\u{1FAE9}", scale)).toEqual(wideBox(scale));
       expect(drawText("\u{1F1FA}\u{1F1F8}", scale)).toEqual(wideBox(scale));
+    }
+  });
+
+  // Here, not with the stamp tool's tests: the table loads once per run, and the test above
+  // needs it unloaded first.
+  test("every stamp quick-palette emoji is in the table", async () => {
+    await loadEmoji();
+    expect(STAMPS).toHaveLength(24);
+    for (const { emoji } of STAMPS) {
+      expect([emoji, emojiPixels(emoji)]).toEqual([emoji, expect.any(Uint8Array)]);
     }
   });
 });

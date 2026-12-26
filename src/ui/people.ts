@@ -23,6 +23,7 @@ export type PresenceView = {
   onCamera(fn: (camera: Camera) => void): void;
   setDrafts(shapes: readonly Shape[], owner: string): void;
   setCursors(cursors: readonly RemoteCursor[]): void;
+  addReaction(emoji: string, x: number, y: number): void;
 };
 
 const personArt = [
@@ -205,5 +206,6 @@ export function bindPresence(canvas: HTMLElement, view: PresenceView): Presence 
     );
     list(people);
   });
+  presence.onReaction(({ emoji, x, y }) => view.addReaction(emoji, x, y));
   return presence;
 }

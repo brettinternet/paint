@@ -8,6 +8,7 @@ import { registerTool } from "./registry";
 import { type SelectHost, selectTool } from "./select";
 import { ellipseTool, rectTool } from "./shape";
 import { sprayTool } from "./spray";
+import { type StampHost, stampTool } from "./stamp";
 import { type TextHost, textTool } from "./text";
 
 /**
@@ -15,7 +16,7 @@ import { type TextHost, textTool } from "./text";
  * returned: `attach` it to each document, and call `registerCommands` after the history commands so
  * the Edit menu lists them in order. The text tool is returned for its editor.
  */
-export function registerTools(host: SelectHost & TextHost & FillHost): {
+export function registerTools(host: SelectHost & TextHost & FillHost & StampHost): {
   select: ReturnType<typeof selectTool>;
   text: ReturnType<typeof textTool>;
 } {
@@ -32,6 +33,7 @@ export function registerTools(host: SelectHost & TextHost & FillHost): {
     fillTool(host),
     eraserTool(host),
     text.tool,
+    stampTool(host),
   ]) {
     registerTool(tool);
   }

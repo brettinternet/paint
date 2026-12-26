@@ -422,6 +422,21 @@ button[aria-disabled="true"] .icon {
   filter: invert(1);
 }
 
+.option:has(> .emoji) {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.choice.emoji {
+  min-width: 0;
+  min-height: 0;
+  aspect-ratio: 1;
+}
+
+.choice.emoji[aria-pressed="true"] .icon {
+  filter: none;
+}
+
 .viewport {
   position: relative;
   grid-area: view;
@@ -700,6 +715,21 @@ button[aria-disabled="true"] .icon {
   .option {
     flex-wrap: nowrap;
     justify-content: start;
+  }
+
+  .option:has(> .emoji) {
+    display: grid;
+    grid-template-columns: repeat(8, 36px);
+    grid-auto-rows: 36px;
+  }
+
+  .choice.emoji {
+    min-width: 36px;
+    min-height: 36px;
+  }
+
+  .choice:not(:has(.icon)) {
+    padding: 0 6px;
   }
 
   .actions {

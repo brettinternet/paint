@@ -42,6 +42,7 @@ const tools = registerTools({
     return screenToWorld(renderer.getCamera(), w / 2, h / 2);
   },
   setEditor: (edit) => editor.show(edit),
+  react: (emoji, x, y) => presence.react(emoji, x, y),
   showMessage,
 });
 mountShell(document.getElementById("app") as HTMLElement);

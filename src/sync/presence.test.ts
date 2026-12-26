@@ -1,7 +1,14 @@
 import { afterEach, expect, test } from "bun:test";
 import * as Y from "yjs";
 import { PaintDoc, type Shape } from "../doc";
-import { type Live, Presence, type PresenceTransport, SEND_MS } from "./presence";
+import {
+  type Live,
+  MAX_REACTIONS,
+  Presence,
+  type PresenceTransport,
+  type Reaction,
+  SEND_MS,
+} from "./presence";
 
 type Endpoint = PresenceTransport & { sent: Live[]; deliver(raw: unknown): void };
 
@@ -94,6 +101,36 @@ test("rapid moves send at most one message per interval, and nothing while idle"
   const count = a.link.sent.length;
   await Bun.sleep(300);
   expect(a.link.sent.length).toBe(count);
+});
+
+test("reactions show on both sides, leave the documents alone, and a flood is cut to 5 a second on receive", async () => {
+  const { a, b } = pair();
+  const seen: Reaction[] = [];
+  b.presence.onReaction((r) => seen.push(r));
+  const mine: Reaction[] = [];
+  a.presence.onReaction((r) => mine.push(r));
+  expect(a.presence.react("🎉", 10, 20)).toBe(true);
+  expect(mine).toEqual([{ emoji: "🎉", x: 10, y: 20 }]);
+  expect(seen).toEqual([{ emoji: "🎉", x: 10, y: 20, peer: "a" }]);
+
+  // A peer ignoring the send limit.
+  for (let i = 0; i < 20; i++) b.link.deliver({ r: ["🔥", i, 0] });
+  expect(seen).toHaveLength(MAX_REACTIONS);
+  b.link.deliver({ r: ["x".repeat(100), 0, 0] });
+  b.link.deliver({ r: ["🔥", Number.NaN, 0] });
+  expect(seen).toHaveLength(MAX_REACTIONS);
+  await Bun.sleep(1010);
+  b.link.deliver({ r: ["🔥", 1, 2] });
+  expect(seen.at(-1)).toEqual({ emoji: "🔥", x: 1, y: 2, peer: "a" });
+  expect(a.doc.shapes()).toEqual([]);
+  expect(b.doc.shapes()).toEqual([]);
+});
+
+test("this tab sends at most 5 reactions a second", () => {
+  const { a } = pair();
+  const sent = Array.from({ length: 8 }, () => a.presence.react("👍", 0, 0));
+  expect(sent.filter(Boolean)).toHaveLength(MAX_REACTIONS);
+  expect(a.link.sent.filter((m) => m.r)).toHaveLength(MAX_REACTIONS);
 });
 
 test("malformed or hostile messages are ignored or clamped", () => {

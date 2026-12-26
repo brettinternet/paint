@@ -1,3 +1,5 @@
+import { PALETTE } from "../palette";
+
 const COLORS: Record<string, string> = {
   k: "#000000",
   g: "#808080",
@@ -33,6 +35,32 @@ export function pixelIcon(rows: readonly string[]): string {
       x = end;
     }
   });
+  return svgIcon(rects);
+}
+
+/**
+ * Turns `size`² palette indices, row by row, into a 16×16 pixel-art SVG data URL with the cell
+ * centered. Indices outside the palette are transparent.
+ */
+export function paletteIcon(pixels: Uint8Array, size: number): string {
+  const pad = (16 - size) >> 1;
+  let rects = "";
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; ) {
+      const i = pixels[y * size + x] as number;
+      let end = x + 1;
+      while (end < size && pixels[y * size + end] === i) end++;
+      const fill = PALETTE[i]?.hex;
+      if (fill) {
+        rects += `<rect x="${pad + x}" y="${pad + y}" width="${end - x}" height="1" fill="${fill}"/>`;
+      }
+      x = end;
+    }
+  }
+  return svgIcon(rects);
+}
+
+function svgIcon(rects: string): string {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" shape-rendering="crispEdges">${rects}</svg>`;
   return `data:image/svg+xml,${encodeURIComponent(svg)}`;
 }
