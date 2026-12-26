@@ -11,14 +11,14 @@ A multiplayer whiteboard that looks like MS Paint from Windows 95/98. It runs en
 
 ## Stack
 
-| Concern | Choice |
-| --- | --- |
-| Build | Vite + TypeScript |
+| Concern                    | Choice                                                                                                         |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| Build                      | Vite + TypeScript                                                                                              |
 | Peer discovery + transport | [Trystero](https://github.com/dmotz/trystero) (public Nostr / BitTorrent / MQTT relays → WebRTC data channels) |
-| Shared state | [Yjs](https://yjs.dev) CRDT, synced over Trystero |
-| Rendering | Custom Canvas 2D engine |
-| Chrome | Hand-built Win95/98 CSS (beveled gray, 16-color palette) |
-| Hosting | GitHub Pages via GitHub Actions |
+| Shared state               | [Yjs](https://yjs.dev) CRDT, synced over Trystero                                                              |
+| Rendering                  | Custom Canvas 2D engine                                                                                        |
+| Chrome                     | Hand-built Win95/98 CSS (beveled gray, 16-color palette)                                                       |
+| Hosting                    | GitHub Pages via GitHub Actions                                                                                |
 
 ## Trade-offs of going pure P2P
 

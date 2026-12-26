@@ -34,22 +34,24 @@ Trystero joinRoom({ appId: 'paint' }, roomId)
 ## Data model (Yjs)
 
 ```ts
-doc.getMap('shapes')   // Y.Map<id, Y.Map>  — one entry per shape
-doc.getArray('order')  // Y.Array<id>       — z-order
+doc.getMap("shapes"); // Y.Map<id, Y.Map>  — one entry per shape
+doc.getArray("order"); // Y.Array<id>       — z-order
 
 type Shape = {
-  id: string
-  type: 'path' | 'line' | 'rect' | 'ellipse' | 'text' | 'fill'
-  x: number; y: number          // world coords of origin
-  points?: number[]             // flat [x0,y0,x1,y1,…] relative to x,y (path/line)
-  w?: number; h?: number        // rect/ellipse/text box
-  stroke: number                // palette index 0–15
-  fill?: number                 // palette index, for filled rect/ellipse
-  width: number                 // 1–5 Paint-style sizes
-  brush?: 'pencil' | 'brush' | 'spray'
-  text?: string
-  seed?: number                 // deterministic spray-can dots
-}
+    id: string;
+    type: "path" | "line" | "rect" | "ellipse" | "text" | "fill";
+    x: number;
+    y: number; // world coords of origin
+    points?: number[]; // flat [x0,y0,x1,y1,…] relative to x,y (path/line)
+    w?: number;
+    h?: number; // rect/ellipse/text box
+    stroke: number; // palette index 0–15
+    fill?: number; // palette index, for filled rect/ellipse
+    width: number; // 1–5 Paint-style sizes
+    brush?: "pencil" | "brush" | "spray";
+    text?: string;
+    seed?: number; // deterministic spray-can dots
+};
 ```
 
 - While you draw, a stroke streams its points into its `Y.Map` (throttled to ~30 Hz) so other peers see it live.
@@ -66,17 +68,17 @@ type Shape = {
 
 ## Tools
 
-| Tool | Behavior |
-| --- | --- |
-| Select | Click or marquee to select. Drag to move. Delete key removes. Shift adds to selection. |
-| Pencil | 1px freehand path |
-| Brush | Freehand path with size and shape options |
-| Spray can | Seeded random dots around the pointer path |
-| Line | Straight line. Shift snaps to 45°. |
-| Rectangle / Ellipse | Outline, filled, or outline+fill (Paint's three modes). Shift makes a square/circle. |
-| Fill | Flood fill at the clicked point |
-| Eraser | Deletes the shapes it touches (vector erase) |
-| Text | Click to place, then type. Pixel font in retro mode. |
+| Tool                | Behavior                                                                               |
+| ------------------- | -------------------------------------------------------------------------------------- |
+| Select              | Click or marquee to select. Drag to move. Delete key removes. Shift adds to selection. |
+| Pencil              | 1px freehand path                                                                      |
+| Brush               | Freehand path with size and shape options                                              |
+| Spray can           | Seeded random dots around the pointer path                                             |
+| Line                | Straight line. Shift snaps to 45°.                                                     |
+| Rectangle / Ellipse | Outline, filled, or outline+fill (Paint's three modes). Shift makes a square/circle.   |
+| Fill                | Flood fill at the clicked point                                                        |
+| Eraser              | Deletes the shapes it touches (vector erase)                                           |
+| Text                | Click to place, then type. Pixel font in retro mode.                                   |
 
 Primary color is left-click and secondary is right-click, same as Paint.
 

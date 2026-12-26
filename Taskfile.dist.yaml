@@ -1,0 +1,69 @@
+---
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+version: "3"
+
+tasks:
+  default:
+    silent: true
+    cmd: task -l
+
+  init:
+    desc: Install pinned tools, dependencies, and Git hooks
+    aliases: [setup]
+    cmds:
+      - mise trust -q
+      - mise install -q
+      - task: setup:worktree
+
+  setup:worktree:
+    desc: Prepare a checkout (dependencies and Git hooks)
+    cmds:
+      - |
+        if [ -f package.json ]; then
+          mise exec bun -- bun install --ignore-scripts
+        fi
+      - mise exec lefthook -- lefthook install
+
+  setup:upgrade:
+    desc: Upgrade pinned project tools and rewrite mise.toml
+    cmd: mise upgrade --bump --local
+
+  check:staged:
+    desc: Run fast pre-commit checks scoped to staged files
+    aliases: [check-staged]
+    cmd: mise exec lefthook -- lefthook run pre-commit
+
+  check:code:
+    desc: Lint and format-check JS/TS/JSON/CSS with Biome
+    cmd: mise exec biome -- biome check
+
+  check:scripts:
+    desc: Lint shell scripts with ShellCheck
+    cmd: mise exec shellcheck -- shellcheck scripts/*.sh scripts/check-commit-message
+
+  check:format:
+    desc: Check YAML and Markdown formatting with Prettier
+    cmd: mise exec prettier -- prettier --check .
+
+  check:
+    desc: Run all static checks (code, shell scripts, formatting)
+    cmds:
+      - task: check:code
+      - task: check:scripts
+      - task: check:format
+
+  fix:
+    desc: Auto-format and apply safe lint fixes across the project
+    cmds:
+      - mise exec biome -- biome check --write
+      - mise exec prettier -- prettier --write .
+
+  security:
+    desc: Scan Git history for leaked secrets
+    cmd: mise exec betterleaks -- betterleaks git --redact --verbose --no-banner
+
+  ci:
+    desc: Full local and CI gate (security and static checks)
+    cmds:
+      - task: security
+      - task: check
