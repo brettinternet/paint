@@ -38,6 +38,15 @@ Emoji on the canvas are downscaled to 12 px and the 16 colors from the 72 px ima
 
 The optional relay closes the first three: a free Cloudflare Worker keeps an encrypted log of each room, so links work any time and through any network. It cannot read drawings, and the site works without it.
 
+## Relay
+
+The published site syncs through a relay at `wss://brett.cloud/paint-relay`, alongside peer to peer.
+
+- **What it sees.** Each room's updates are encrypted on your device with AES-256-GCM under a key derived from the room id, which never leaves the link. The relay stores ciphertext under a separately derived room name. It sees that name, IP addresses, sizes, and timing, never a room id or a drawing.
+- **Limits.** 8 MB and 32 connections per room, a per-connection rate limit, and storage deleted 30 days after the last edit. It runs on Cloudflare's free plan, whose daily request and write quotas are shared by every room; past them the relay is down until 00:00 UTC and rooms fall back to peer to peer. The public lobby never uses it.
+- **Running a fork without it.** Leave the repository variables `RELAY_URL` and `CLOUDFLARE_ACCOUNT_ID` unset. The build is then pure peer to peer, and the Relay workflow only runs the tests.
+- **Running your own.** Set the secrets `CLOUDFLARE_API_TOKEN`, `TURN_KEY_ID`, and `TURN_KEY_API_TOKEN`, the variables `CLOUDFLARE_ACCOUNT_ID`, `PAGES_ORIGIN` (your site's origin), and `RELAY_URL`, and the route in `relay/wrangler.toml`. `bun scripts/relay-smoke.ts <relay-url>` checks a deployed relay.
+
 ## Development
 
 ```sh
@@ -48,7 +57,7 @@ task relay:dev   # relay Worker on wrangler dev
 task ci          # full gate
 ```
 
-To sync through the local relay, start the dev server with `VITE_RELAY_URL=ws://localhost:8787/paint-relay`; add `?p2p=off` to the page URL to make the relay the only path between tabs.
+To sync through the local relay, start the dev server with `VITE_RELAY_URL=ws://localhost:8787/paint-relay`; add `?p2p=off` to the page URL to make the relay the only path between tabs. `bun scripts/relay-smoke.ts ws://localhost:8787/paint-relay http://localhost:5173` checks the local relay.
 
 In the dev server, `?seed=5000` loads a reproducible 5,000-shape board, and `paint.renderer.stats` in the console reports draws, rasterized tiles, and cached tile bytes.
 
