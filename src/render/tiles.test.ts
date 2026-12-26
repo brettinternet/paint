@@ -46,6 +46,19 @@ describe("TileIndex", () => {
     expect(index.dirty.size).toBe(0);
   });
 
+  test("an arrowhead crossing a tile edge dirties and draws in that tile", () => {
+    const doc = new PaintDoc();
+    // The body stays on row 2 of tile (0, 0); the head's corners reach rows -1 and 5.
+    const line = doc.add({ type: "line", x: 100, y: 2, points: [0, 0, 100, 0], stroke: 7 });
+    const index = new TileIndex();
+    index.attach(doc);
+    expect(sorted(index.dirty)).toEqual(["0,0"]);
+    index.dirty.clear();
+    doc.patch(line, { arrow: "end" });
+    expect(sorted(index.dirty)).toEqual(["0,-1", "0,0"]);
+    expect(index.rasterize(0, -1).data[(TILE - 1) * TILE + 194]).toBe(7);
+  });
+
   test("a shape spanning four tiles has no seam and tiles draw in z order", () => {
     const doc = new PaintDoc();
     doc.add({ type: "ellipse", x: -101, y: -77, w: 203, h: 151, stroke: 6, fill: 11, width: 5 });

@@ -1,7 +1,17 @@
 import type { Shape } from "../doc";
 import { hasEmoji, loadEmoji } from "./emoji";
 import { drawFill } from "./fill";
-import { ellipse, line, type Raster, rect, spray, stamp, type Tip, tipOffset } from "./raster";
+import {
+  ellipse,
+  line,
+  type Raster,
+  rect,
+  spray,
+  stamp,
+  type Tip,
+  tipOffset,
+  triangle,
+} from "./raster";
 import { clampScale, text, textSize } from "./text";
 
 /** World-pixel bounds [x0, x1) × [y0, y1). */
@@ -45,6 +55,58 @@ function tip(shape: Shape): { tip: Tip; size: number } {
 
 const isSpray = (shape: Shape) => shape.type === "path" && shape.brush === "spray";
 
+/** An arrowhead: tip x, y, then the two base corners. */
+type Head = [number, number, number, number, number, number];
+
+/** Rounds half away from zero, so mirrored heads are mirror images. */
+const roundOut = (v: number) => Math.sign(v) * Math.round(Math.abs(v));
+
+/**
+ * A line's arrowheads as triangles [tipX, tipY, x1, y1, x2, y2] in world pixels, and the segment
+ * the line draws between them: it ends at each head's base so a wide tip never pokes past the
+ * point. Undefined when the shape has no heads or is too short to hold them.
+ */
+function arrowHeads(
+  shape: Shape,
+): { heads: Head[]; from: [number, number]; to: [number, number] } | undefined {
+  const p = shape.points;
+  if (shape.type !== "line" || !p || p.length !== 4) return undefined;
+  const count = shape.arrow === "end" ? 1 : shape.arrow === "both" ? 2 : 0;
+  if (!count) return undefined;
+  const width = strokeWidth(shape);
+  const length = 4 + 2 * width;
+  const half = 2 + width;
+  const x0 = shape.x + (p[0] as number);
+  const y0 = shape.y + (p[1] as number);
+  const x1 = shape.x + (p[2] as number);
+  const y1 = shape.y + (p[3] as number);
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  if (dx * dx + dy * dy < count * count * length * length) return undefined;
+  const len = Math.sqrt(dx * dx + dy * dy);
+  const bx = roundOut((length * dx) / len);
+  const by = roundOut((length * dy) / len);
+  const ox = roundOut((half * dy) / len);
+  const oy = roundOut((half * dx) / len);
+  // A head with its tip at (tx, ty) pointing along `s` × (dx, dy).
+  const head = (tx: number, ty: number, s: number): Head => [
+    tx,
+    ty,
+    tx - s * bx - ox,
+    ty - s * by + oy,
+    tx - s * bx + ox,
+    ty - s * by - oy,
+  ];
+  const heads = [head(x1, y1, 1)];
+  const to: [number, number] = [x1 - bx, y1 - by];
+  let from: [number, number] = [x0, y0];
+  if (count === 2) {
+    heads.push(head(x0, y0, -1));
+    from = [x0 + bx, y0 + by];
+  }
+  return { heads, from, to };
+}
+
 /** Pixels a shape can touch, or undefined when it draws nothing this renderer understands. */
 export function shapeBounds(shape: Shape): Bounds | undefined {
   switch (shape.type) {
@@ -82,12 +144,21 @@ export function shapeBounds(shape: Shape): Bounds | undefined {
       }
       const { size } = tip(shape);
       const o = tipOffset(size);
-      return {
+      const b = {
         x0: shape.x + minX + o,
         y0: shape.y + minY + o,
         x1: shape.x + maxX + o + size,
         y1: shape.y + maxY + o + size,
       };
+      for (const h of arrowHeads(shape)?.heads ?? []) {
+        for (let i = 0; i < 6; i += 2) {
+          b.x0 = Math.min(b.x0, h[i] as number);
+          b.y0 = Math.min(b.y0, h[i + 1] as number);
+          b.x1 = Math.max(b.x1, (h[i] as number) + 1);
+          b.y1 = Math.max(b.y1, (h[i + 1] as number) + 1);
+        }
+      }
+      return b;
     }
     case "text": {
       if (typeof shape.text !== "string") return undefined;
@@ -158,6 +229,12 @@ export function drawShape(r: Raster, shape: Shape): void {
         return;
       }
       const { tip: t, size } = tip(shape);
+      const arrow = arrowHeads(shape);
+      if (arrow) {
+        line(r, ...arrow.from, ...arrow.to, size, c, t);
+        for (const h of arrow.heads) triangle(r, ...h, c);
+        return;
+      }
       let px = shape.x + (p[0] as number);
       let py = shape.y + (p[1] as number);
       if (p.length < 4) stamp(r, px, py, size, c, t);
