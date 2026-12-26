@@ -28,6 +28,22 @@ tasks:
     desc: Upgrade pinned project tools and rewrite mise.toml
     cmd: mise upgrade --bump --local
 
+  dev:
+    desc: Serve the app locally with hot reload
+    cmd: mise exec -- bun run dev {{.CLI_ARGS}}
+
+  build:
+    desc: Build the static site to dist/
+    cmd: mise exec -- bun run build
+
+  typecheck:
+    desc: Type-check TypeScript
+    cmd: mise exec -- bun run typecheck
+
+  test:
+    desc: Run unit tests
+    cmd: mise exec -- bun run test
+
   check:staged:
     desc: Run fast pre-commit checks scoped to staged files
     aliases: [check-staged]
@@ -63,7 +79,10 @@ tasks:
     cmd: mise exec betterleaks -- betterleaks git --redact --verbose --no-banner
 
   ci:
-    desc: Full local and CI gate (security and static checks)
+    desc: Full local and CI gate (security, static checks, types, tests, build)
     cmds:
       - task: security
       - task: check
+      - task: typecheck
+      - task: test
+      - task: build
