@@ -1044,6 +1044,46 @@ describe("text", () => {
     text.commit();
     expect(doc.shapes()[0]?.text).toHaveLength(2000);
   });
+
+  test("font option commits smooth fonts, switches live while editing, hit-tests, and clears on Retro", () => {
+    const { doc, host, text, select, view, tap } = textSetup();
+    setToolOption("text", "font", "sans");
+    tap(text.tool, 10, 20);
+    expect(view.editor).toEqual({ x: 10, y: 20, text: "", scale: 1, stroke: 0, font: "sans" });
+    text.input("Legible");
+    expect(host.drafts.map((s) => s.font)).toEqual(["sans"]);
+    // Live font change updates the draft before commit.
+    setToolOption("text", "font", "serif");
+    expect(view.editor?.font).toBe("serif");
+    expect(host.drafts.map((s) => s.font)).toEqual(["serif"]);
+    text.commit();
+    expect(committed(doc)).toEqual([
+      { type: "text", x: 10, y: 20, text: "Legible", scale: 1, stroke: 0, font: "serif" },
+    ]);
+    const [id] = doc.shapes().map((s) => s.id) as [string];
+
+    // Plain smooth text hit-tests for Select and Eraser even though it draws natively on 2D canvas.
+    const shape = doc.get(id) as Shape;
+    expect(hitTest([shape], 14, 25, 0)).toBe(shape);
+    setState({ tool: "select" });
+    tap(select.tool, 14, 25);
+    expect(getState().selection).toEqual([id]);
+
+    // Reopening restores the shape's font in the options; switching back to Retro removes `font`.
+    setToolOption("text", "font", "mono");
+    setState({ tool: "text" });
+    tap(text.tool, 14, 25);
+    expect(view.editor?.font).toBe("serif");
+    expect(getState().options.text?.font).toBe("serif");
+    setToolOption("text", "font", "retro");
+    expect(view.editor).not.toHaveProperty("font");
+    text.commit();
+    expect(committed(doc)).toEqual([
+      { type: "text", x: 10, y: 20, text: "Legible", scale: 1, stroke: 0 },
+    ]);
+    doc.undo();
+    expect(doc.get(id)?.font).toBe("serif");
+  });
 });
 
 describe("fill", () => {

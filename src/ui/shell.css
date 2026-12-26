@@ -503,6 +503,22 @@ button[aria-disabled="true"] .icon {
   aspect-ratio: 1;
 }
 
+.option[data-key="font"] .choice {
+  flex: 1 0 100%;
+}
+
+.option[data-key="font"] .choice[data-value="sans"] {
+  font-family: system-ui, -apple-system, "Segoe UI", Arial, sans-serif;
+}
+
+.option[data-key="font"] .choice[data-value="serif"] {
+  font-family: Georgia, "Times New Roman", Times, serif;
+}
+
+.option[data-key="font"] .choice[data-value="mono"] {
+  font-family: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, Menlo, monospace;
+}
+
 .choice.emoji {
   font-family: var(--emoji-font);
   font-size: 13px;
@@ -896,6 +912,10 @@ button[aria-disabled="true"] .icon {
   .choice.cell {
     min-width: 36px;
     min-height: 36px;
+  }
+
+  .option[data-key="font"] .choice {
+    flex: 0 0 auto;
   }
 
   .choice.emoji {

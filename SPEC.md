@@ -99,6 +99,7 @@ type Shape = {
     seed?: number; // spray PRNG seed
     text?: string;
     scale?: number; // text size: integer multiple of the bitmap font, 1–4
+    font?: "retro" | "sans" | "serif" | "mono"; // text font; omitted means retro bitmap
     spans?: Uint8Array; // fill: run-length rows of the filled region
     arrow?: "end" | "both"; // line: arrowheads
     sticker?: string; // sticker: id of a bundled animation
@@ -147,18 +148,18 @@ Pointer Events only. The canvas has `touch-action: none`, uses pointer capture, 
 
 ## Tools
 
-| Tool                | Key  | Behavior                                                                                                                                        |
-| ------------------- | ---- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| Select              | V    | Tap or marquee to select, Shift adds. Drag to move. Delete removes.                                                                             |
-| Pencil              | P    | 1px freehand path. Laser option: a stroke that fades and is never stored (M7).                                                                  |
-| Brush               | B    | Freehand path with Paint's tip shapes and sizes                                                                                                 |
-| Spray can           | A    | Seeded dots along the pointer path; dwelling adds more                                                                                          |
-| Line                | L    | Straight line, width 1–5. Constrain snaps to 45°. Optional arrowheads (M7).                                                                     |
-| Rectangle / Ellipse | R, O | Outline, outline + fill, or solid (Paint's three modes). Constrain makes a square or circle.                                                    |
-| Fill                | F    | Fills the enclosed area under the pointer, once                                                                                                 |
-| Eraser              | E    | Deletes the shapes it touches. To paint over part of something, use the brush in white.                                                         |
-| Text                | T    | Tap to place and type. Bundled bitmap font at 1–4× size. Tap existing text to edit it. A card color makes it a sticky note with word wrap (M7). |
-| Stamp               | S    | Tap to stick an emoji or an animated sticker, or to send a reaction that floats away (M7).                                                      |
+| Tool                | Key  | Behavior                                                                                                                                                                                       |
+| ------------------- | ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Select              | V    | Tap or marquee to select, Shift adds. Drag to move. Delete removes.                                                                                                                            |
+| Pencil              | P    | 1px freehand path. Laser option: a stroke that fades and is never stored (M7).                                                                                                                 |
+| Brush               | B    | Freehand path with Paint's tip shapes and sizes                                                                                                                                                |
+| Spray can           | A    | Seeded dots along the pointer path; dwelling adds more                                                                                                                                         |
+| Line                | L    | Straight line, width 1–5. Constrain snaps to 45°. Optional arrowheads (M7).                                                                                                                    |
+| Rectangle / Ellipse | R, O | Outline, outline + fill, or solid (Paint's three modes). Constrain makes a square or circle.                                                                                                   |
+| Fill                | F    | Fills the enclosed area under the pointer, once                                                                                                                                                |
+| Eraser              | E    | Deletes the shapes it touches. To paint over part of something, use the brush in white.                                                                                                        |
+| Text                | T    | Tap to place and type. Retro bitmap font (default) or smooth system Sans, Serif, and Mono at 1–4× size. Tap existing text to edit it. A card color makes it a sticky note with word wrap (M7). |
+| Stamp               | S    | Tap to stick an emoji or an animated sticker, or to send a reaction that floats away (M7).                                                                                                     |
 
 The acting color is primary for the left button, touch, and pen tip, and secondary for the right button and pen barrel button.
 

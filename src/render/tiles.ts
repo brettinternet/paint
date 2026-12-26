@@ -1,7 +1,7 @@
 import type { PaintDoc, Shape } from "../doc";
 import type { Raster } from "../raster/raster";
 import { EMPTY } from "../raster/raster";
-import { type Bounds, drawShape, drawsEmoji, shapeBounds } from "../raster/shape";
+import { type Bounds, drawShape, drawsNative, shapeBounds } from "../raster/shape";
 
 /** Tiles are TILE × TILE world pixels. */
 export const TILE = 256;
@@ -39,8 +39,8 @@ export class TileIndex {
   private readonly tiles = new Map<string, Tile>();
   /** Stickers are never rasterized into tiles: the renderer animates them above the tiles. */
   private readonly stickers = new Map<string, Shape>();
-  /** Committed text shapes containing native emojis, drawn at full resolution over tiles. */
-  private readonly emojis = new Map<string, Shape>();
+  /** Committed text shapes with native 2D canvas content (smooth fonts or emojis), drawn over tiles. */
+  private readonly native = new Map<string, Shape>();
   private hidden: ReadonlySet<string> = new Set();
 
   /** Loads every shape in `doc` and follows its changes until the returned function is called. */
@@ -63,7 +63,7 @@ export class TileIndex {
     this.shapeTiles.delete(id);
     this.shapes.delete(id);
     this.stickers.delete(id);
-    this.emojis.delete(id);
+    this.native.delete(id);
     const bounds = shape && shapeBounds(shape);
     if (!shape || !bounds) return;
     if (shape.type === "sticker") {
@@ -71,7 +71,7 @@ export class TileIndex {
       return;
     }
     this.shapes.set(id, shape);
-    if (drawsEmoji(shape)) this.emojis.set(id, shape);
+    if (drawsNative(shape)) this.native.set(id, shape);
     const touched: Tile[] = [];
     forEachTile(bounds, (tx, ty) => {
       const key = tileKey(tx, ty);
@@ -128,10 +128,10 @@ export class TileIndex {
     return out.sort(byStackingOrder);
   }
 
-  /** Visible text shapes with native emojis whose bounds overlap `b`, in stacking order. */
-  visibleEmojiShapes(b: Bounds): Shape[] {
+  /** Visible text shapes with native 2D canvas content whose bounds overlap `b`, in stacking order. */
+  visibleNativeShapes(b: Bounds): Shape[] {
     const out: Shape[] = [];
-    for (const [id, shape] of this.emojis) {
+    for (const [id, shape] of this.native) {
       if (!this.hidden.has(id) && overlaps(shape, b)) out.push(shape);
     }
     return out.sort(byStackingOrder);

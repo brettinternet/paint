@@ -2,7 +2,16 @@ import type { PaintDoc, Shape } from "../doc";
 import { drawNativeEmoji, EMOJI_SIZE } from "../raster/emoji";
 import { rgbaTable } from "../raster/palette";
 import { EMPTY, type Raster } from "../raster/raster";
-import { type Bounds, drawShape, drawsEmoji, shapeBounds, shapeEmojis } from "../raster/shape";
+import {
+  type Bounds,
+  drawShape,
+  drawShapeSmoothText,
+  drawsNative,
+  drawsSmoothText,
+  shapeBounds,
+  shapeEmojis,
+  unionBounds,
+} from "../raster/shape";
 import { getSticker, STICKER_FPS } from "../raster/stickers";
 import { LASER_MS, type LaserStroke } from "../sync/presence";
 import { type Camera, clampZoom, DEFAULT_ZOOM, settle } from "./camera";
@@ -540,7 +549,7 @@ export class Renderer {
       }
     }
     const viewBounds = this.viewBounds();
-    this.drawCommittedEmojis(viewBounds, dx, dy);
+    this.drawCommittedNative(viewBounds, dx, dy, k);
     const stickers = this.index.visibleStickers(viewBounds);
     for (const shape of stickers) this.drawSticker(shape, tick, dx, dy);
     const drafts = [...this.drafts.values()].flat();
@@ -551,7 +560,7 @@ export class Renderer {
       const h = y1 - y0;
       ctx.drawImage(this.draftCanvas, 0, 0, w, h, dx(x0), dy(y0), dx(x1) - dx(x0), dy(y1) - dy(y0));
     }
-    this.drawDraftEmojis(drafts, viewBounds, dx, dy, tick);
+    this.drawDraftNative(drafts, viewBounds, dx, dy, k, tick);
     this.drawOverlay(dx, dy);
     this.drawLasers(dx, dy);
     this.drawCursors(dx, dy);
@@ -835,15 +844,32 @@ export class Renderer {
     this.ctx.drawImage(c, 0, 0, w, h, dx(b.x0), dy(b.y0), dx(b.x1) - dx(b.x0), dy(b.y1) - dy(b.y0));
   }
 
-  /** Draws committed native emojis at full resolution, keeping higher-z shapes painted over them. */
-  private drawCommittedEmojis(
+  /**
+   * Draws committed native 2D canvas content (smooth-font text and native emojis) at full
+   * resolution, keeping higher-z tile shapes painted over them.
+   */
+  private drawCommittedNative(
     view: Bounds,
     dx: (wx: number) => number,
     dy: (wy: number) => number,
+    k: number,
   ): void {
-    const shapes = this.index.visibleEmojiShapes(view);
+    const shapes = this.index.visibleNativeShapes(view);
     if (!shapes.length) return;
     for (const shape of shapes) {
+      if (drawsSmoothText(shape)) {
+        const b = shapeBounds(shape);
+        const clip = b && clipBounds(view, b);
+        if (!clip) continue;
+        drawShapeSmoothText(this.ctx, shape, dx, dy, k);
+        const above = this.index.visibleAbove(shape, clip);
+        if (above.length) {
+          const ab = unionBounds(above);
+          const patch = ab && clipBounds(clip, ab);
+          if (patch) this.blitRegion(above, patch, dx, dy, 0);
+        }
+        continue;
+      }
       for (const e of shapeEmojis(shape)) {
         const clip = clipBounds(view, { x0: e.x, y0: e.y, x1: e.x + e.size, y1: e.y + e.size });
         if (!clip) continue;
@@ -856,17 +882,34 @@ export class Renderer {
     }
   }
 
-  /** Draws native emojis inside drafts, keeping later drafts painted over them. */
-  private drawDraftEmojis(
+  /** Draws native smooth text and emojis inside drafts, keeping later drafts painted over them. */
+  private drawDraftNative(
     drafts: readonly Shape[],
     view: Bounds,
     dx: (wx: number) => number,
     dy: (wy: number) => number,
+    k: number,
     tick: number,
   ): void {
     for (let i = 0; i < drafts.length; i++) {
       const shape = drafts[i] as Shape;
-      if (!drawsEmoji(shape)) continue;
+      if (!drawsNative(shape)) continue;
+      if (drawsSmoothText(shape)) {
+        const b = shapeBounds(shape);
+        const clip = b && clipBounds(view, b);
+        if (!clip) continue;
+        drawShapeSmoothText(this.ctx, shape, dx, dy, k);
+        const above = drafts.slice(i + 1).filter((s) => {
+          const sb = shapeBounds(s);
+          return sb !== undefined && clipBounds(sb, clip) !== undefined;
+        });
+        if (above.length) {
+          const ab = unionBounds(above);
+          const patch = ab && clipBounds(clip, ab);
+          if (patch) this.blitRegion(above, patch, dx, dy, tick);
+        }
+        continue;
+      }
       for (const e of shapeEmojis(shape)) {
         const clip = clipBounds(view, { x0: e.x, y0: e.y, x1: e.x + e.size, y1: e.y + e.size });
         if (!clip) continue;
@@ -874,8 +917,8 @@ export class Renderer {
         const y0 = dy(e.y);
         drawNativeEmoji(this.ctx, e.cluster, x0, y0, dx(e.x + e.size) - x0, dy(e.y + e.size) - y0);
         const above = drafts.slice(i + 1).filter((s) => {
-          const b = shapeBounds(s);
-          return b !== undefined && clipBounds(b, clip) !== undefined;
+          const sb = shapeBounds(s);
+          return sb !== undefined && clipBounds(sb, clip) !== undefined;
         });
         if (above.length) this.blitRegion(above, clip, dx, dy, tick);
       }

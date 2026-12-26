@@ -1,6 +1,8 @@
 import type { Shape } from "../doc";
+import { PALETTE } from "../palette";
 import { hasEmoji } from "./emoji";
 import { drawFill } from "./fill";
+import { GLYPH_HEIGHT } from "./glyphs";
 import {
   blit,
   ellipse,
@@ -15,12 +17,19 @@ import {
 } from "./raster";
 import { getSticker, stickerScale } from "./stickers";
 import {
+  clampFont,
   clampScale,
+  drawSmoothLines,
   type EmojiPlacement,
+  isSmoothFont,
   NOTE_SHADOW,
   note,
+  noteCard,
   noteEmojis,
+  noteInnerWidth,
   noteLayout,
+  notePadding,
+  smoothLayoutLines,
   text,
   textEmojis,
   textSize,
@@ -192,9 +201,10 @@ export function shapeBounds(shape: Shape): Bounds | undefined {
     }
     case "text": {
       if (typeof shape.text !== "string") return undefined;
+      const font = clampFont(shape.font);
       const n = noteOf(shape);
       if (n) {
-        const card = noteLayout(shape.text, n.w, clampScale(shape.scale));
+        const card = noteLayout(shape.text, n.w, clampScale(shape.scale), font);
         return {
           x0: shape.x,
           y0: shape.y,
@@ -202,7 +212,7 @@ export function shapeBounds(shape: Shape): Bounds | undefined {
           y1: shape.y + card.height + NOTE_SHADOW,
         };
       }
-      const { width, height } = textSize(shape.text, clampScale(shape.scale));
+      const { width, height } = textSize(shape.text, clampScale(shape.scale), font);
       if (width <= 0) return undefined;
       return { x0: shape.x, y0: shape.y, x1: shape.x + width, y1: shape.y + height };
     }
@@ -223,9 +233,22 @@ export function shapeBounds(shape: Shape): Bounds | undefined {
   }
 }
 
-/** Whether the shape draws native emojis over the 16-color raster. */
+/** Whether the shape draws smooth system-font text directly on the 2D canvas. */
+export const drawsSmoothText = (shape: Shape) =>
+  shape.type === "text" &&
+  typeof shape.text === "string" &&
+  shape.text.length > 0 &&
+  isSmoothFont(shape.font);
+
+/** Whether a retro text shape draws native emojis over the 16-color raster. */
 export const drawsEmoji = (shape: Shape) =>
-  shape.type === "text" && typeof shape.text === "string" && hasEmoji(shape.text);
+  shape.type === "text" &&
+  !isSmoothFont(shape.font) &&
+  typeof shape.text === "string" &&
+  hasEmoji(shape.text);
+
+/** Whether the shape renders native 2D canvas content (smooth text or emojis) above tiles. */
+export const drawsNative = (shape: Shape) => drawsSmoothText(shape) || drawsEmoji(shape);
 
 /** World-pixel placements of every native emoji inside `shape`, or empty if none. */
 export function shapeEmojis(shape: Shape): EmojiPlacement[] {
@@ -236,6 +259,53 @@ export function shapeEmojis(shape: Shape): EmojiPlacement[] {
   return n
     ? noteEmojis(shape.x, shape.y, value, scale, n.w)
     : textEmojis(shape.x, shape.y, value, scale);
+}
+
+/** Per-line world-pixel hit boxes for plain smooth-font text. */
+export function smoothTextBoxes(shape: Shape): Bounds[] {
+  if (!drawsSmoothText(shape) || noteOf(shape)) return [];
+  const font = shape.font;
+  if (!isSmoothFont(font)) return [];
+  const scale = clampScale(shape.scale);
+  const cellH = GLYPH_HEIGHT * scale;
+  const lines = smoothLayoutLines(shape.text as string, font, scale);
+  const out: Bounds[] = [];
+  lines.forEach((line, row) => {
+    const w = Math.ceil(line.width);
+    if (w <= 0) return;
+    out.push({
+      x0: shape.x,
+      y0: shape.y + row * cellH,
+      x1: shape.x + w,
+      y1: shape.y + (row + 1) * cellH,
+    });
+  });
+  return out;
+}
+
+/** Draws a smooth-font text shape (plain or on a sticky note) directly onto a 2D canvas. */
+export function drawShapeSmoothText(
+  ctx: CanvasRenderingContext2D,
+  shape: Shape,
+  dx: (wx: number) => number,
+  dy: (wy: number) => number,
+  k: number,
+): void {
+  if (!drawsSmoothText(shape)) return;
+  const c = color(shape.stroke);
+  const font = shape.font;
+  if (c === undefined || !isSmoothFont(font)) return;
+  const hex = (PALETTE[c] as { hex: string }).hex;
+  const scale = clampScale(shape.scale);
+  const n = noteOf(shape);
+  const pad = n ? notePadding(scale) : 0;
+  const lines = smoothLayoutLines(
+    shape.text as string,
+    font,
+    scale,
+    n ? noteInnerWidth(n.w, scale) : undefined,
+  );
+  drawSmoothLines(ctx, lines, dx(shape.x + pad), dy(shape.y + pad), font, scale, hex, k);
 }
 
 /** Union of the shapes' pixels; shapes without drawn bounds count as their anchor pixel. */
@@ -302,9 +372,17 @@ export function drawShape(r: Raster, shape: Shape, tick = 0): void {
     case "text": {
       const c = color(shape.stroke);
       if (c === undefined || typeof shape.text !== "string") return;
+      const scale = clampScale(shape.scale);
       const n = noteOf(shape);
-      if (n) note(r, shape.x, shape.y, shape.text, clampScale(shape.scale), c, n.fill, n.w);
-      else text(r, shape.x, shape.y, shape.text, clampScale(shape.scale), c);
+      if (isSmoothFont(shape.font)) {
+        if (n) {
+          const card = noteLayout(shape.text, n.w, scale, shape.font);
+          noteCard(r, shape.x, shape.y, card.width, card.height, n.fill);
+        }
+        return;
+      }
+      if (n) note(r, shape.x, shape.y, shape.text, scale, c, n.fill, n.w);
+      else text(r, shape.x, shape.y, shape.text, scale, c);
       return;
     }
     case "fill": {

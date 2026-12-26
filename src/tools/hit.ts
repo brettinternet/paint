@@ -1,7 +1,14 @@
 // Hit testing against shape geometry: the pixels a shape draws, not its bounding box.
 import type { Shape } from "../doc";
 import { EMPTY, fillRect, type Raster } from "../raster/raster";
-import { type Bounds, drawShape, shapeBounds, shapeEmojis } from "../raster/shape";
+import {
+  type Bounds,
+  drawShape,
+  drawsSmoothText,
+  shapeBounds,
+  shapeEmojis,
+  smoothTextBoxes,
+} from "../raster/shape";
 import type { Point, ToolEvent } from "./registry";
 
 /** Hit tolerance in CSS px, independent of zoom (SPEC "Input"). */
@@ -21,13 +28,19 @@ function rasterize(shape: Shape, b: Bounds): Raster | undefined {
   if (buffer.length < width * height) buffer = new Uint8Array(width * height);
   const r: Raster = { data: buffer.subarray(0, width * height), x: x0, y: y0, width, height };
   r.data.fill(EMPTY);
-  // A sticker's hit area is its whole frame box, whatever the frame shows; native emoji cells
-  // draw outside the 16-color raster, so mark their boxes as hit pixels too.
+  // A sticker's hit area is its whole frame box, whatever the frame shows; native smooth text and
+  // emoji cells draw outside the 16-color raster, so mark their boxes as hit pixels too.
   if (shape.type === "sticker") {
     fillRect(r, s.x0, s.y0, s.x1 - s.x0, s.y1 - s.y0, 0);
   } else {
     drawShape(r, shape);
-    for (const e of shapeEmojis(shape)) fillRect(r, e.x, e.y, e.size, e.size, 0);
+    if (drawsSmoothText(shape)) {
+      for (const box of smoothTextBoxes(shape)) {
+        fillRect(r, box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0, 0);
+      }
+    } else {
+      for (const e of shapeEmojis(shape)) fillRect(r, e.x, e.y, e.size, e.size, 0);
+    }
   }
   return r;
 }

@@ -83,21 +83,37 @@ describe("TileIndex", () => {
     expect(whole.data[TILE * 2 * TILE + TILE]).toBe(0);
   });
 
-  test("visibleEmojiShapes and visibleAbove preserve stacking order over emojis", () => {
+  test("visibleNativeShapes and visibleAbove preserve stacking order over emojis and smooth text", () => {
     const doc = new PaintDoc();
     const below = doc.add({ type: "rect", x: 0, y: 0, w: 30, h: 30, fill: 11 });
     const emoji = doc.add({ type: "text", x: 5, y: 5, text: "👍", scale: 2, stroke: 0 });
+    const smooth = doc.add({
+      type: "text",
+      x: 5,
+      y: 5,
+      text: "Hello",
+      scale: 1,
+      stroke: 0,
+      font: "sans",
+    });
     const above = doc.add({ type: "line", x: 0, y: 15, points: [0, 0, 40, 0], stroke: 10 });
     const index = new TileIndex();
     index.attach(doc);
     const box = { x0: 5, y0: 5, x1: 29, y1: 29 };
-    const emojiShapes = index.visibleEmojiShapes(box);
-    expect(emojiShapes.map((s) => s.id)).toEqual([emoji]);
-    const target = emojiShapes[0];
+    const nativeShapes = index.visibleNativeShapes(box);
+    expect(nativeShapes.map((s) => s.id)).toEqual([emoji, smooth]);
+    const target = nativeShapes[0];
     if (!target) throw new Error("missing emoji shape");
-    expect(index.visibleAbove(target, box).map((s) => s.id)).toEqual([above]);
+    expect(index.visibleAbove(target, box).map((s) => s.id)).toEqual([smooth, above]);
     expect(below).not.toBe(above);
-    index.setHidden(new Set([emoji]));
-    expect(index.visibleEmojiShapes(box)).toEqual([]);
+    index.setHidden(new Set([emoji, smooth]));
+    expect(index.visibleNativeShapes(box)).toEqual([]);
+
+    // Switching a text shape from smooth to retro dirties its tile and leaves the native overlay.
+    index.setHidden(new Set());
+    index.dirty.clear();
+    doc.patch(smooth, { font: undefined });
+    expect(sorted(index.dirty)).toEqual(["0,0"]);
+    expect(index.visibleNativeShapes(box).map((s) => s.id)).toEqual([emoji]);
   });
 });
