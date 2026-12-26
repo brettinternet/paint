@@ -20,8 +20,8 @@ test("wrapBubbleText wraps words and breaks unbroken strings without splitting e
 });
 
 test("placeBubble flips left near the right edge and clamps off-screen anchors inside margins", () => {
-  // Room on the right: sits right of the cursor arrow.
-  expect(placeBubble(100, 100, 80, 15, 390, 600, 1)).toEqual([114, 100]);
+  // Room on the right: aligns with the cursor name tag at x + 8*s.
+  expect(placeBubble(100, 100, 80, 15, 390, 600, 1)).toEqual([108, 100]);
   // Near the right edge: flips left of the anchor so it stays inside the viewport.
   expect(placeBubble(350, 100, 120, 15, 390, 600, 1)).toEqual([226, 100]);
   // Far off-screen in all directions: clamped within 4*s margin.

@@ -25,14 +25,21 @@ type CachedTile = {
 /** Inclusive range of tile coordinates in view. */
 type TileRange = { tx0: number; ty0: number; tx1: number; ty1: number };
 
-/** Another person's pointer: world position, name tag, and CSS color. */
-export type RemoteCursor = { x: number; y: number; name: string; color: string };
+/**
+ * Another person's pointer (or floating chat anchor): world position, name, CSS color, optional
+ * one-line chat text, and whether to draw the arrow (default true).
+ */
+export type RemoteCursor = {
+  x: number;
+  y: number;
+  name: string;
+  color: string;
+  chat?: string | undefined;
+  arrow?: boolean | undefined;
+};
 
 /** A person's laser strokes in their CSS color; each point fades out over LASER_MS. */
 export type Laser = { color: string; strokes: readonly Readonly<LaserStroke>[] };
-
-/** Chat text shown beside a world point (a cursor's tip) in the person's CSS color. */
-export type Bubble = { x: number; y: number; text: string; color: string };
 
 /** Windows' arrow, 12 × 17: outline `k`, fill `c` in the person's color. */
 const ARROW = [
@@ -135,7 +142,7 @@ export function placeBubble(
   const margin = 4 * s;
   const maxX = Math.max(margin, viewW - w - margin);
   const maxY = Math.max(margin, viewH - h - margin);
-  const rightX = anchorX + 14 * s;
+  const rightX = anchorX + 8 * s;
   const rawX = rightX + w + margin > viewW ? anchorX - w - 4 * s : rightX;
   return [Math.min(maxX, Math.max(margin, rawX)), Math.min(maxY, Math.max(margin, anchorY))];
 }
@@ -190,7 +197,6 @@ export class Renderer {
   private readonly drafts = new Map<string, readonly Shape[]>();
   private cursors: readonly RemoteCursor[] = [];
   private lasers: readonly Laser[] = [];
-  private bubbles: readonly Bubble[] = [];
   private overlay: readonly Bounds[] = [];
   private reactions: ShownReaction[] = [];
   private readonly reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
@@ -306,13 +312,6 @@ export class Renderer {
   setLasers(lasers: readonly Laser[]): void {
     if (!lasers.length && !this.lasers.length) return;
     this.lasers = lasers;
-    this.invalidate();
-  }
-
-  /** Chat bubbles, drawn as text on the overlay. */
-  setBubbles(bubbles: readonly Bubble[]): void {
-    if (!bubbles.length && !this.bubbles.length) return;
-    this.bubbles = bubbles;
     this.invalidate();
   }
 
@@ -556,7 +555,6 @@ export class Renderer {
     this.drawOverlay(dx, dy);
     this.drawLasers(dx, dy);
     this.drawCursors(dx, dy);
-    this.drawBubbles(dx, dy);
     this.drawReactions(dx, dy);
     this.stats.draws++;
     const animated = stickers.some(animates) || draft?.animated;
@@ -636,7 +634,10 @@ export class Renderer {
     ctx.setLineDash([]);
   }
 
-  /** Each cursor as the arrow, its tip on the point, with a name tag below it. */
+  /**
+   * Each cursor as an optional arrow (tip on the point) with its name tag below it, expanding into
+   * a Win95 mini-window (colored titlebar + tooltip body) while chatting. Text only, never markup.
+   */
   private drawCursors(dx: (wx: number) => number, dy: (wy: number) => number): void {
     if (!this.cursors.length) return;
     const { ctx } = this;
@@ -644,61 +645,94 @@ export class Renderer {
     for (const cursor of this.cursors) {
       const x = dx(cursor.x);
       const y = dy(cursor.y);
-      ARROW.forEach((row, j) => {
-        for (let i = 0; i < row.length; i++) {
-          const c = row[i];
-          if (c === ".") continue;
-          ctx.fillStyle = c === "k" ? "#000000" : cursor.color;
-          ctx.fillRect(x + i * s, y + j * s, s, s);
-        }
-      });
-      this.drawTag(cursor.name, cursor.color, x + 8 * s, y + 18 * s, s);
+      const showArrow = cursor.arrow !== false;
+      if (showArrow) {
+        ARROW.forEach((row, j) => {
+          for (let i = 0; i < row.length; i++) {
+            const c = row[i];
+            if (c === ".") continue;
+            ctx.fillStyle = c === "k" ? "#000000" : cursor.color;
+            ctx.fillRect(x + i * s, y + j * s, s, s);
+          }
+        });
+      }
+      const anchorY = showArrow ? y + 18 * s : y;
+      this.drawCursorTag(cursor.name, cursor.color, cursor.chat, x, anchorY, s);
     }
   }
 
-  /** `text` on a black-edged tag in `color` with its top-left at device px (x, y). */
-  private drawTag(text: string, color: string, x: number, y: number, s: number): void {
+  /**
+   * A black-edged name tag in `color` at `(anchorX + 8*s, anchorY)`, or a fused Win95 mini-window
+   * with the name as its colored titlebar and wrapped `chat` in a tooltip-yellow body directly
+   * underneath, flipped left and clamped to the viewport.
+   */
+  private drawCursorTag(
+    name: string,
+    color: string,
+    chat: string | undefined,
+    anchorX: number,
+    anchorY: number,
+    s: number,
+  ): void {
     const { ctx } = this;
-    ctx.font = `${11 * s}px ${UI_FONT}`;
+    const pad = 4 * s;
+    const titleH = 15 * s;
+    const nameFont = `700 ${11 * s}px ${UI_FONT}`;
     ctx.textBaseline = "middle";
-    const w = Math.ceil(ctx.measureText(text).width) + 6 * s;
-    const h = 15 * s;
-    ctx.fillStyle = "#000000";
-    ctx.fillRect(x - s, y - s, w + 2 * s, h + 2 * s);
-    ctx.fillStyle = color;
-    ctx.fillRect(x, y, w, h);
-    ctx.fillStyle = LIGHT.has(color) ? "#000000" : "#ffffff";
-    ctx.fillText(text, x + 3 * s, y + h / 2);
-  }
+    ctx.font = nameFont;
+    const nameW = Math.ceil(ctx.measureText(name).width) + 2 * pad;
+    const titleInk = LIGHT.has(color) ? "#000000" : "#ffffff";
 
-  /** Each bubble beside its point, wrapped and clamped to the canvas. Text only, never markup. */
-  private drawBubbles(dx: (wx: number) => number, dy: (wy: number) => number): void {
-    if (!this.bubbles.length) return;
-    const { ctx } = this;
-    const s = Math.max(1, Math.round(this.dpr));
-    const padX = 3 * s;
-    const padY = 1 * s;
-    const lineH = 13 * s;
-    const maxTextW = Math.max(60 * s, Math.min(BUBBLE_MAX_CSS_W * s, this.width - 14 * s));
-    ctx.font = `${11 * s}px ${UI_FONT}`;
-    ctx.textBaseline = "middle";
+    const chatFont = `${11 * s}px ${UI_FONT}`;
+    const maxTextW = Math.max(60 * s, Math.min(BUBBLE_MAX_CSS_W * s, this.width - 16 * s));
+    ctx.font = chatFont;
     const measure = (line: string) => ctx.measureText(line).width;
-    for (const b of this.bubbles) {
-      const lines = wrapBubbleText(b.text, maxTextW, measure);
-      if (!lines.length) continue;
-      const textW = Math.max(...lines.map(measure));
-      const w = Math.ceil(Math.min(maxTextW, textW)) + 2 * padX;
-      const h = lines.length * lineH + 2 * padY;
-      const [x, y] = placeBubble(dx(b.x), dy(b.y), w, h, this.width, this.height, s);
+    const lines = chat ? wrapBubbleText(chat, maxTextW, measure) : [];
+
+    if (!lines.length) {
+      const x = anchorX + 8 * s;
+      const y = anchorY;
       ctx.fillStyle = "#000000";
-      ctx.fillRect(x - s, y - s, w + 2 * s, h + 2 * s);
-      ctx.fillStyle = b.color;
-      ctx.fillRect(x, y, w, h);
-      ctx.fillStyle = LIGHT.has(b.color) ? "#000000" : "#ffffff";
-      lines.forEach((line, i) => {
-        ctx.fillText(line, x + padX, y + padY + (i + 0.5) * lineH);
-      });
+      ctx.fillRect(x - s, y - s, nameW + 2 * s, titleH + 2 * s);
+      ctx.fillStyle = color;
+      ctx.fillRect(x, y, nameW, titleH);
+      ctx.font = nameFont;
+      ctx.fillStyle = titleInk;
+      ctx.fillText(name, x + pad, y + titleH / 2);
+      return;
     }
+
+    const padY = 2 * s;
+    const lineH = 13 * s;
+    const chatW = Math.ceil(Math.min(maxTextW, Math.max(...lines.map(measure)))) + 2 * pad;
+    const w = Math.max(nameW, chatW);
+    const bodyH = lines.length * lineH + 2 * padY;
+    const totalH = titleH + s + bodyH;
+    const [x, y] = placeBubble(anchorX, anchorY, w, totalH, this.width, this.height, s);
+
+    // 1px grey drop shadow, then crisp 1px black outer frame + divider.
+    ctx.fillStyle = "#808080";
+    ctx.fillRect(x + w + s, y, s, totalH + s);
+    ctx.fillRect(x, y + totalH + s, w + 2 * s, s);
+    ctx.fillStyle = "#000000";
+    ctx.fillRect(x - s, y - s, w + 2 * s, totalH + 2 * s);
+
+    // Titlebar: solid user color + bold name.
+    ctx.fillStyle = color;
+    ctx.fillRect(x, y, w, titleH);
+    ctx.font = nameFont;
+    ctx.fillStyle = titleInk;
+    ctx.fillText(name, x + pad, y + titleH / 2);
+
+    // Body: Win95 tooltip yellow + wrapped black message, left-aligned with the name.
+    const bodyY = y + titleH + s;
+    ctx.fillStyle = "#ffffe1";
+    ctx.fillRect(x, bodyY, w, bodyH);
+    ctx.font = chatFont;
+    ctx.fillStyle = "#000000";
+    lines.forEach((line, i) => {
+      ctx.fillText(line, x + pad, bodyY + padY + (i + 0.5) * lineH);
+    });
   }
 
   /**
