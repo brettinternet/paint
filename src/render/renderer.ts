@@ -61,6 +61,7 @@ export class Renderer {
   private draftBuffer = new Uint8Array(0);
   private draftImage: ImageData | undefined;
   private drafts: readonly Shape[] = [];
+  private overlay: readonly Bounds[] = [];
   private camera: Camera = { x: 0, y: 0, zoom: DEFAULT_ZOOM };
   private dpr = 1;
   /** Canvas size in device pixels. */
@@ -148,6 +149,17 @@ export class Renderer {
   setHidden(ids: ReadonlySet<string>): void {
     this.index.setHidden(ids);
     this.invalidate();
+  }
+
+  /** World rectangles outlined with Paint's dashed marquee on the screen-space overlay. */
+  setOverlay(rects: readonly Bounds[]): void {
+    this.overlay = rects;
+    this.invalidate();
+  }
+
+  /** Committed shapes whose bounds overlap `b`, in stacking order: the hit-testing index. */
+  query(b: Bounds): Shape[] {
+    return this.index.query(b);
   }
 
   destroy(): void {
@@ -347,7 +359,31 @@ export class Renderer {
       const h = y1 - y0;
       ctx.drawImage(this.draftCanvas, 0, 0, w, h, dx(x0), dy(y0), dx(x1) - dx(x0), dy(y1) - dy(y0));
     }
+    this.drawOverlay(dx, dy);
     this.stats.draws++;
+  }
+
+  /** Each overlay rectangle as a black-on-white dashed line a little outside its pixels. */
+  private drawOverlay(dx: (wx: number) => number, dy: (wy: number) => number): void {
+    if (!this.overlay.length) return;
+    const { ctx } = this;
+    const line = Math.max(1, Math.round(this.dpr));
+    // A gap from the pixels, and centered on whole device pixels so the line stays crisp.
+    const inset = 2 * line + line / 2;
+    ctx.lineWidth = line;
+    ctx.beginPath();
+    for (const b of this.overlay) {
+      const x0 = dx(b.x0) - inset;
+      const y0 = dy(b.y0) - inset;
+      ctx.rect(x0, y0, dx(b.x1) + inset - x0, dy(b.y1) + inset - y0);
+    }
+    ctx.setLineDash([]);
+    ctx.strokeStyle = "#ffffff";
+    ctx.stroke();
+    ctx.setLineDash([4 * line, 4 * line]);
+    ctx.strokeStyle = "#000000";
+    ctx.stroke();
+    ctx.setLineDash([]);
   }
 
   /** Rasterizes the drafts' visible part into the top-left of the draft canvas. */

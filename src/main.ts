@@ -18,19 +18,29 @@ for (const type of ["gesturestart", "gesturechange"]) {
 
 startRooms();
 // The renderer exists by the time a tool draws.
-registerTools({
+const tools = registerTools({
   get doc() {
     return currentRoom().doc;
   },
   setDrafts: (shapes) => renderer.setDrafts(shapes),
+  zoom: () => renderer.getCamera().zoom,
+  query: (bounds) => renderer.query(bounds),
+  setHidden: (ids) => renderer.setHidden(ids),
+  setOverlay: (rects) => renderer.setOverlay(rects),
 });
 mountShell(document.getElementById("app") as HTMLElement);
 
 const canvas = document.createElement("canvas");
 document.querySelector('[data-slot="canvas"]')?.append(canvas);
 const renderer = new Renderer(canvas);
-onRoomOpen((room) => renderer.setDoc(room.doc));
+let detachSelect = () => {};
+onRoomOpen((room) => {
+  renderer.setDoc(room.doc);
+  detachSelect();
+  detachSelect = tools.attach(room.doc);
+});
 registerCoreCommands(renderer);
+tools.registerCommands();
 bindShortcuts();
 trackView(canvas, renderer);
 const input = new Input({

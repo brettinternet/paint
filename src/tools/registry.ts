@@ -37,6 +37,8 @@ export type Tool = {
   shortcut: string;
   /** Rendered in the options well (wide) or the options popup (phone). */
   options: readonly ToolOption[];
+  /** Command buttons shown with the options while their commands are enabled. */
+  actions?: readonly { command: string; icon: string }[];
   /**
    * A gesture is `down`, any number of `move`, then `up` (keep the result) or `cancel` (discard
    * it). The input layer sends them to the tool that was active at `down`.

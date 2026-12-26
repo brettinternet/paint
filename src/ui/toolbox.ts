@@ -1,4 +1,6 @@
-import { getTools, toolCommand } from "../tools/registry";
+import { getCommand, isEnabled, onCommandsChanged } from "../commands/registry";
+import { getTools, type Tool, toolCommand } from "../tools/registry";
+import { commandButton } from "./button";
 import { iconImage } from "./icon";
 import { getState, setState, setToolOption, subscribe } from "./store";
 
@@ -26,6 +28,19 @@ export function createToolbox(): { toolbox: HTMLElement; options: HTMLElement } 
   let open = false;
   let renderedTool: string | undefined;
 
+  const actions = new Map(
+    getTools().map((tool) => [
+      tool,
+      (tool.actions ?? []).map(({ command, icon }) => commandButton(command, icon)),
+    ]),
+  );
+  const enabled = (id: string) => {
+    const command = getCommand(id);
+    return command !== undefined && isEnabled(command);
+  };
+  /** Options, or an action that can run now. */
+  const hasContent = (tool: Tool) =>
+    tool.options.length > 0 || (tool.actions ?? []).some(({ command }) => enabled(command));
   const buttons = getTools().map((tool) => {
     const button = document.createElement("button");
     button.type = "button";
@@ -37,7 +52,7 @@ export function createToolbox(): { toolbox: HTMLElement; options: HTMLElement } 
       if (getState().tool !== tool.id) {
         open = false;
         setState({ tool: tool.id });
-      } else if (phone.matches && tool.options.length > 0) {
+      } else if (phone.matches && hasContent(tool)) {
         open = !open;
         render();
       }
@@ -107,7 +122,11 @@ export function createToolbox(): { toolbox: HTMLElement; options: HTMLElement } 
           }
           return group;
         }),
+        ...(actions.get(current.tool) ?? []),
       );
+    }
+    for (const button of actions.get(current.tool) ?? []) {
+      button.hidden = !enabled(button.dataset.command ?? "");
     }
     for (const button of options.querySelectorAll<HTMLButtonElement>(".choice")) {
       const key = button.dataset.key ?? "";
@@ -117,10 +136,11 @@ export function createToolbox(): { toolbox: HTMLElement; options: HTMLElement } 
 
   function render(): void {
     const current = active();
+    if (open && !(current && hasContent(current.tool))) open = false;
     for (const { tool, button } of buttons) {
       const isActive = tool === current?.tool;
       button.ariaPressed = String(isActive);
-      if (isActive && tool.options.length > 0) {
+      if (isActive && hasContent(tool)) {
         button.setAttribute("aria-controls", options.id);
         button.ariaExpanded = phone.matches ? String(open) : null;
       } else {
@@ -133,6 +153,7 @@ export function createToolbox(): { toolbox: HTMLElement; options: HTMLElement } 
   }
 
   subscribe(render);
+  onCommandsChanged(render);
   render();
   return { toolbox, options };
 }

@@ -5,31 +5,6 @@ import type { Tool } from "./registry";
 
 const blank = ".".repeat(16);
 
-export const select: Tool = {
-  id: "select",
-  label: "Select",
-  shortcut: "V",
-  options: [],
-  icon: pixelIcon([
-    blank,
-    blank,
-    ".k.k.k.k.k.k.k..",
-    blank,
-    ".k...........k..",
-    blank,
-    ".k...........k..",
-    blank,
-    ".k...........k..",
-    blank,
-    ".k...........k..",
-    blank,
-    ".k...........k..",
-    blank,
-    ".k.k.k.k.k.k.k..",
-    blank,
-  ]),
-};
-
 export const fill: Tool = {
   id: "fill",
   label: "Fill with color",
