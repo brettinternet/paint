@@ -39,6 +39,7 @@ const tools = registerTools({
     return screenToWorld(renderer.getCamera(), w / 2, h / 2);
   },
   setEditor: (edit) => editor.show(edit),
+  showMessage,
 });
 mountShell(document.getElementById("app") as HTMLElement);
 

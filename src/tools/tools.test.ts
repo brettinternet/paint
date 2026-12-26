@@ -9,6 +9,7 @@ import { getState, setState, setToolOption } from "../ui/store";
 import { brushTool } from "./brush";
 import { type DrawHost, MAX_POINTS } from "./draw";
 import { eraserTool } from "./eraser";
+import { fillTool } from "./fill";
 import { lineTool } from "./line";
 import { pencilTool } from "./pencil";
 import {
@@ -529,6 +530,42 @@ describe("select", () => {
     expect(doc.shapes()).toEqual(before);
   });
 
+  test("a fill is one undo step that selects, moves, and erases like any shape", async () => {
+    const { doc, select, tap } = selectSetup();
+    const fill = fillTool({ doc, query: (b) => index.query(b), showMessage: () => {} });
+    const outline = doc.add({ type: "rect", x: 0, y: 0, w: 20, h: 20, stroke: 0 });
+    const steps = doc.undoManager.undoStack.length;
+    setState({ secondary: 10 });
+    drag(fill, [[10, 10]], { button: "secondary" });
+    await fill.settled();
+    const [, f] = doc.shapes() as [Shape, Shape];
+    expect(f).toMatchObject({ type: "fill", x: 1, y: 1, w: 18, h: 18, fill: 10 });
+    expect(doc.undoManager.undoStack).toHaveLength(steps + 1);
+    doc.undo();
+    expect(doc.shapes().map((s) => s.id)).toEqual([outline]);
+    doc.redo();
+
+    // Hit testing reads the spans: the fill's pixels, not the outline beneath, take the tap.
+    expect(tap(10, 10)).toEqual([f.id]);
+    drag(select.tool, [
+      [10, 10],
+      [40, 10],
+    ]);
+    expect(doc.get(f.id)).toMatchObject({ x: 31, y: 1 });
+    // The outline moving later leaves the fill where it was.
+    doc.patch(outline, { x: 100 });
+    expect(doc.get(f.id)).toMatchObject({ x: 31, y: 1 });
+
+    const eraser = eraserTool({
+      doc,
+      zoom: () => 1,
+      query: (b) => index.query(b),
+      setHidden: () => {},
+    });
+    drag(eraser, [[40, 10]]);
+    expect(doc.get(f.id)).toBeUndefined();
+  });
+
   test("paste adds independent copies on top at the view center, stepped, selected, one step each", () => {
     const { doc } = selectSetup();
     const a = doc.add({ type: "rect", x: 0, y: 0, w: 10, h: 10, fill: 1 });
@@ -888,5 +925,54 @@ describe("text", () => {
     text.input("x".repeat(2500));
     text.commit();
     expect(doc.shapes()[0]?.text).toHaveLength(2000);
+  });
+});
+
+describe("fill", () => {
+  function fillSetup() {
+    const { doc } = setup();
+    const index = new TileIndex();
+    index.attach(doc);
+    const messages: string[] = [];
+    const tool = fillTool({
+      doc,
+      query: (b) => index.query(b),
+      showMessage: (m) => messages.push(m),
+    });
+    /** Taps, then waits for the worker's flood to land. */
+    const tap = async (x: number, y: number, extra: Partial<ToolEvent> = {}) => {
+      drag(tool, [[x, y]], extra);
+      await tool.settled();
+    };
+    return { doc, tool, messages, tap };
+  }
+
+  test("an open, oversized, or same-color seed writes nothing; only an open one says so", async () => {
+    const { doc, tool, messages, tap } = fillSetup();
+    doc.add({ type: "rect", x: 0, y: 0, w: 20, h: 20, stroke: 0 });
+    // The window is 2,048 px around the seed, so this closed square is too big to fill.
+    doc.add({ type: "rect", x: -1500, y: -1500, w: 3000, h: 3000, stroke: 0 });
+    const count = () => doc.shapes().length;
+
+    await tap(50, 50);
+    expect(count()).toBe(2);
+    expect(messages).toEqual(["Area isn't closed"]);
+
+    // Empty background counts as white, so filling it white writes nothing.
+    await tap(10, 10, { button: "secondary" });
+    expect(count()).toBe(2);
+
+    await tap(10, 10, { pointer: "touch" });
+    expect(doc.shapes().at(-1)).toMatchObject({ type: "fill", x: 1, y: 1, w: 18, h: 18, fill: 0 });
+    await tap(10, 10);
+    expect(count()).toBe(3);
+    expect(messages).toHaveLength(1);
+
+    // A cancelled press (a second finger) writes nothing.
+    tool.down?.(at(10, 10, { pointer: "touch" }));
+    tool.cancel?.();
+    tool.up?.(at(10, 10, { pointer: "touch" }));
+    await tool.settled();
+    expect(count()).toBe(3);
   });
 });
