@@ -26,7 +26,16 @@ export type Live = {
   e?: string[];
   /** A reaction: an emoji sent up from a world point. */
   r?: [emoji: string, x: number, y: number];
+  /** World points (x, y, …) starting a new laser stroke. */
+  L?: number[];
+  /** World points appended to the current laser stroke. */
+  l?: number[];
+  /** The chat text beside the cursor, or null when closed. */
+  t?: string | null;
 };
+
+/** Laser points in world px (x, y, …) and when each arrived (performance.now() ms). */
+export type LaserStroke = { points: number[]; times: number[] };
 
 /** A reaction to show: from this tab when `peer` is undefined. */
 export type Reaction = { emoji: string; x: number; y: number; peer?: string | undefined };
@@ -45,12 +54,20 @@ export type Person = {
   readonly color: number;
   readonly cursor?: readonly [number, number] | undefined;
   readonly view?: readonly [number, number] | undefined;
+  /** Where the cursor last was, kept after it hides: a touch's last contact. */
+  readonly last?: readonly [number, number] | undefined;
+  /** Chat text to show beside the cursor. Plain text, never markup. */
+  readonly chat?: string | undefined;
 };
 
 type Remote = {
   user: string;
   cursor?: [number, number] | undefined;
   view?: [number, number] | undefined;
+  last?: [number, number] | undefined;
+  laser: LaserStroke[];
+  chat?: string | undefined;
+  chatted: number;
   drafts: Shape[];
   /** Committed shapes the ended drafts wait for. */
   ending?: string[] | undefined;
@@ -72,6 +89,12 @@ const MAX_DRAFTS = 256;
 export const MAX_REACTIONS = 5;
 /** Longer than any emoji grapheme cluster the table has. */
 const MAX_EMOJI = 32;
+/** How long a laser point shows (ms), and the most points of one person's laser kept. */
+export const LASER_MS = 1500;
+export const MAX_LASER = 512;
+/** Chat closes this long after the last keystroke (ms); text past MAX_CHAT is cut off. */
+export const CHAT_MS = 5000;
+export const MAX_CHAT = 80;
 /** Keeps a malicious draft from stalling the rasterizer with a huge line. */
 const MAX_COORD = 1 << 20;
 
@@ -87,6 +110,53 @@ function point(v: unknown): [number, number] | undefined {
 function points(v: unknown, room: number): number[] | undefined {
   if (!Array.isArray(v) || v.length % 2 || v.length > room || !v.every(coord)) return undefined;
   return v.map(Math.round);
+}
+
+/** Chat text as shown: one line of at most MAX_CHAT characters, or undefined when empty. */
+export function chatText(v: unknown): string | undefined {
+  if (typeof v !== "string") return undefined;
+  const text = [...v.slice(0, 4 * MAX_CHAT).replace(/\p{Cc}/gu, " ")]
+    .slice(0, MAX_CHAT)
+    .join("")
+    .trim();
+  return text || undefined;
+}
+
+/** Adds world points (x, y, …) arriving at `t`, as a new stroke when `start`; keeps the newest MAX_LASER. */
+function addLaser(trail: LaserStroke[], points: readonly number[], start: boolean, t: number) {
+  let stroke = trail.at(-1);
+  if (start || !stroke) {
+    stroke = { points: [], times: [] };
+    trail.push(stroke);
+  }
+  for (let i = 0; i + 1 < points.length; i += 2) {
+    stroke.points.push(points[i] as number, points[i + 1] as number);
+    stroke.times.push(t);
+  }
+  let extra = trail.reduce((n, s) => n + s.times.length, 0) - MAX_LASER;
+  while (extra > 0 && trail[0]) {
+    const first = trail[0];
+    const k = Math.min(extra, first.times.length);
+    first.points.splice(0, 2 * k);
+    first.times.splice(0, k);
+    extra -= k;
+    if (!first.times.length) trail.shift();
+  }
+}
+
+/** Drops points older than LASER_MS, and emptied strokes; returns whether any went. */
+function fadeLaser(trail: LaserStroke[], now: number): boolean {
+  let dropped = false;
+  for (const s of trail) {
+    let k = 0;
+    while (k < s.times.length && now - (s.times[k] as number) >= LASER_MS) k++;
+    if (!k) continue;
+    s.points.splice(0, 2 * k);
+    s.times.splice(0, k);
+    dropped = true;
+  }
+  for (let i = trail.length - 1; i >= 0; i--) if (!trail[i]?.times.length) trail.splice(i, 1);
+  return dropped;
 }
 
 const NUMBER_KEYS = [
@@ -171,6 +241,14 @@ export class Presence {
   private cursor: [number, number] | null = null;
   private view: [number, number] | undefined;
   private drafts: readonly Shape[] = [];
+  /** This tab's laser as shown here. */
+  private readonly trail: LaserStroke[] = [];
+  /** The current laser stroke's newest points, for sending; `laserBase` points came before them. */
+  private laserId = 0;
+  private laserPoints: number[] = [];
+  private laserBase = 0;
+  private chat: string | null = null;
+  private chatAllowed = true;
   private readonly flushes = new Set<() => void>();
   private readonly sends = new Set<(message: Live) => void>();
   private readonly reactionListeners = new Set<(reaction: Reaction) => void>();
@@ -218,6 +296,63 @@ export class Presence {
   }
 
   /**
+   * Adds world points to this tab's laser, as a new stroke when `start`. Each shows here and on
+   * every peer for LASER_MS, and nothing is stored.
+   */
+  laser(points: readonly (readonly [number, number])[], start: boolean): void {
+    if (!points.length) return;
+    const flat = points.flat();
+    if (start) {
+      this.laserId++;
+      this.laserPoints = [];
+      this.laserBase = 0;
+    }
+    this.laserPoints.push(...flat);
+    const extra = this.laserPoints.length - 2 * MAX_LASER;
+    if (extra > 0) {
+      this.laserPoints.splice(0, extra);
+      this.laserBase += extra / 2;
+    }
+    addLaser(this.trail, flat, start, this.now());
+    this.changedLocal();
+    this.changed();
+  }
+
+  /** This tab's chat text, shown beside its cursor on every peer, or null to close it. */
+  setChat(text: string | null): void {
+    const next = (this.chatAllowed && chatText(text)) || null;
+    if (next === this.chat) return;
+    this.chat = next;
+    this.changedLocal();
+  }
+
+  /** Turns chat off (the public lobby) or on: off closes this tab's and drops everyone's. */
+  setChatAllowed(allowed: boolean): void {
+    this.chatAllowed = allowed;
+    if (allowed) return;
+    this.setChat(null);
+    for (const { remotes } of this.connections) {
+      for (const r of remotes.values()) r.chat = undefined;
+    }
+    this.changed();
+  }
+
+  /** Every laser here with its owner's palette color, this tab's first. Faded points are gone. */
+  lasers(): { color: number; strokes: readonly LaserStroke[] }[] {
+    const now = this.now();
+    fadeLaser(this.trail, now);
+    const out = this.trail.length ? [{ color: this.identity.color, strokes: this.trail }] : [];
+    for (const { remotes, users } of this.connections) {
+      for (const r of remotes.values()) {
+        fadeLaser(r.laser, now);
+        if (r.laser.length)
+          out.push({ color: (users.get(r.user) ?? fallback).color, strokes: r.laser });
+      }
+    }
+    return out;
+  }
+
+  /**
    * Shows `emoji` floating up from world point (x, y) here and on every peer, at most
    * MAX_REACTIONS a second; returns whether it went.
    */
@@ -241,7 +376,7 @@ export class Presence {
     for (const { remotes, users } of this.connections) {
       for (const [peer, r] of remotes) {
         const { name, color } = users.get(r.user) ?? fallback;
-        out.push({ peer, name, color, cursor: r.cursor, view: r.view });
+        out.push({ peer, name, color, cursor: r.cursor, view: r.view, last: r.last, chat: r.chat });
       }
     }
     return out;
@@ -274,14 +409,17 @@ export class Presence {
     const users = new Map<string, Identity>();
     const connection = { remotes, users };
     this.connections.add(connection);
-    const changed = () => {
-      for (const fn of this.listeners) fn();
-    };
+    const changed = () => this.changed();
 
     // What peers last heard from this tab.
     let sentCursor: [number, number] | null = null;
     let sentView: [number, number] | undefined;
     let sentDrafts: Shape[] = [];
+    // A stroke drawn before this connection is not news to it.
+    let sentLaserId = this.laserId;
+    /** Points of the current laser stroke sent, counting those before `laserPoints`. */
+    let sentLaser = this.laserBase + this.laserPoints.length / 2;
+    let sentChat: string | null = null;
     /** Shapes this tab committed while its drafts were open. */
     const committed = new Set<string>();
     let lastSend = Number.NEGATIVE_INFINITY;
@@ -314,10 +452,19 @@ export class Presence {
         if (extra) message.a = extra;
         else if (JSON.stringify(drafts) !== JSON.stringify(sentDrafts)) message.d = copy(drafts);
       }
+      const laser = this.laserPoints;
+      if (this.laserId !== sentLaserId) message.L = laser.slice();
+      else if (sentLaser < this.laserBase + laser.length / 2) {
+        message.l = laser.slice(Math.max(0, 2 * (sentLaser - this.laserBase)));
+      }
+      if (this.chat !== sentChat) message.t = this.chat;
       if (Object.keys(message).length === 0) return;
       sentCursor = c && [c[0], c[1]];
       sentView = v && [v[0], v[1]];
       sentDrafts = copy(drafts);
+      sentLaserId = this.laserId;
+      sentLaser = this.laserBase + laser.length / 2;
+      sentChat = this.chat;
       send(message);
     };
     const schedule = () => {
@@ -354,6 +501,8 @@ export class Presence {
           drafts: [],
           seen: this.now(),
           drafted: this.now(),
+          laser: [],
+          chatted: 0,
           react: rateLimit(this.now),
         };
         remotes.set(peer, r);
@@ -367,6 +516,7 @@ export class Presence {
       const hello: Live = { c: this.cursor };
       if (this.view) hello.v = this.view;
       if (this.drafts.length) hello.d = copy(this.drafts);
+      if (this.chat) hello.t = this.chat;
       send(hello, peer);
       changed();
     });
@@ -384,6 +534,7 @@ export class Presence {
       r.seen = now;
       if (m.c === null) r.cursor = undefined;
       else if (m.c !== undefined) r.cursor = point(m.c) ?? r.cursor;
+      if (r.cursor) r.last = r.cursor;
       if (m.v !== undefined) r.view = point(m.v) ?? r.view;
       if (Array.isArray(m.d)) {
         r.drafts = m.d
@@ -412,6 +563,18 @@ export class Presence {
           for (const fn of this.reactionListeners) fn(event);
         }
       }
+      for (const [key, start] of [
+        ["L", true],
+        ["l", false],
+      ] as const) {
+        const laser = points(m[key], 2 * MAX_LASER);
+        if (laser?.length) addLaser(r.laser, laser, start, now);
+      }
+      // Off in the lobby, so strangers cannot put text on each other's screens.
+      if (m.t !== undefined) {
+        r.chat = this.chatAllowed ? chatText(m.t) : undefined;
+        r.chatted = now;
+      }
       changed();
     });
 
@@ -420,6 +583,11 @@ export class Presence {
       if (this.drafts.length && now - lastSend >= KEEPALIVE_MS) send({});
       let dropped = false;
       for (const r of remotes.values()) {
+        if (r.chat && now - r.chatted >= CHAT_MS) {
+          r.chat = undefined;
+          dropped = true;
+        }
+        dropped = fadeLaser(r.laser, now) || dropped;
         const stale = now - (r.ending ? r.drafted : r.seen) >= SILENT_MS;
         if (r.drafts.length && stale) {
           r.drafts = [];
@@ -449,6 +617,10 @@ export class Presence {
         changed();
       },
     };
+  }
+
+  private changed(): void {
+    for (const fn of this.listeners) fn();
   }
 
   private changedLocal(): void {

@@ -71,6 +71,11 @@ export function roomFromHash(hash: string): { id: string; replace?: string } {
   return { id: fresh, replace: formatHash(params) };
 }
 
+/** Whether `id` is the public lobby (SPEC "Public lobby"). */
+export function isLobby(id: string): boolean {
+  return id === "public";
+}
+
 /** 256 bits for one purpose (a storage name, a key) that do not reveal the id. */
 export async function deriveBits(id: string, purpose: string): Promise<Uint8Array<ArrayBuffer>> {
   const encoder = new TextEncoder();
