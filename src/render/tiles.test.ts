@@ -1,0 +1,72 @@
+import { describe, expect, test } from "bun:test";
+import { PaintDoc } from "../doc";
+import { createRaster } from "../raster/raster";
+import { drawShape } from "../raster/shape";
+import { TILE, TileIndex } from "./tiles";
+
+const sorted = (set: Set<string>) => [...set].sort();
+
+describe("TileIndex", () => {
+  test("changing or removing one shape dirties only the tiles it touched", () => {
+    const doc = new PaintDoc();
+    // Spans tiles (-1..0, -1..0).
+    const big = doc.add({ type: "ellipse", x: -40, y: -30, w: 90, h: 70, stroke: 1, width: 3 });
+    // Inside tile (1, 0) only.
+    const small = doc.add({ type: "rect", x: 300, y: 10, w: 20, h: 20, fill: 4 });
+    // Crosses tiles (2, 0) and (2, 1).
+    const line = doc.add({ type: "line", x: 600, y: 250, points: [0, 0, 10, 20], stroke: 2 });
+    const index = new TileIndex();
+    index.attach(doc);
+    expect(sorted(index.dirty)).toEqual(["-1,-1", "-1,0", "0,-1", "0,0", "1,0", "2,0", "2,1"]);
+
+    index.dirty.clear();
+    doc.patch(small, { stroke: 3 });
+    expect(sorted(index.dirty)).toEqual(["1,0"]);
+
+    index.dirty.clear();
+    doc.patch(small, { x: 250 }); // now straddles tiles (0, 0) and (1, 0)
+    expect(sorted(index.dirty)).toEqual(["0,0", "1,0"]);
+
+    index.dirty.clear();
+    doc.patch(line, { y: 100 }); // leaves (2, 1) for (2, 0) alone
+    expect(sorted(index.dirty)).toEqual(["2,0", "2,1"]);
+    expect(index.has("2,1")).toBe(false);
+
+    index.dirty.clear();
+    doc.remove(big);
+    expect(sorted(index.dirty)).toEqual(["-1,-1", "-1,0", "0,-1", "0,0"]);
+    expect(index.has("-1,-1")).toBe(false);
+    expect(index.has("0,0")).toBe(true);
+
+    index.dirty.clear();
+    index.setHidden(new Set([small]));
+    expect(sorted(index.dirty)).toEqual(["0,0", "1,0"]);
+    index.dirty.clear();
+    doc.patch(small, { fill: 5 }); // a hidden shape's pixels are not on any tile
+    expect(index.dirty.size).toBe(0);
+  });
+
+  test("a shape spanning four tiles has no seam and tiles draw in z order", () => {
+    const doc = new PaintDoc();
+    doc.add({ type: "ellipse", x: -101, y: -77, w: 203, h: 151, stroke: 6, fill: 11, width: 5 });
+    doc.add({ type: "line", x: -120, y: 90, points: [0, 0, 240, -180], stroke: 0, width: 4 });
+    const index = new TileIndex();
+    index.attach(doc);
+
+    const whole = createRaster(-TILE, -TILE, 2 * TILE, 2 * TILE);
+    for (const shape of doc.shapes()) drawShape(whole, shape);
+    const stitched = createRaster(-TILE, -TILE, 2 * TILE, 2 * TILE);
+    for (const ty of [-1, 0]) {
+      for (const tx of [-1, 0]) {
+        const tile = index.rasterize(tx, ty);
+        for (let row = 0; row < TILE; row++) {
+          const offset = ((ty + 1) * TILE + row) * 2 * TILE + (tx + 1) * TILE;
+          stitched.data.set(tile.data.subarray(row * TILE, (row + 1) * TILE), offset);
+        }
+      }
+    }
+    expect(stitched.data).toEqual(whole.data);
+    // The line was added last, so it covers the ellipse where they cross at the origin.
+    expect(whole.data[TILE * 2 * TILE + TILE]).toBe(0);
+  });
+});

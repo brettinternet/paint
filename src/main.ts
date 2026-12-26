@@ -1,4 +1,6 @@
 import "./tools/stubs";
+import { PaintDoc } from "./doc";
+import { Renderer } from "./render/renderer";
 import { mountShell } from "./ui/shell";
 import { getState } from "./ui/store";
 
@@ -9,4 +11,16 @@ for (const type of ["gesturestart", "gesturechange"]) {
 
 mountShell(document.getElementById("app") as HTMLElement);
 
-if (import.meta.env.DEV) Object.assign(window, { paint: { getState } });
+const doc = new PaintDoc();
+const canvas = document.createElement("canvas");
+document.querySelector('[data-slot="canvas"]')?.append(canvas);
+const renderer = new Renderer(canvas, doc);
+
+if (import.meta.env.DEV) {
+  const seed = Number(new URLSearchParams(location.search).get("seed"));
+  if (seed > 0) {
+    const { seedBoard } = await import("./dev/seed");
+    seedBoard(doc, seed);
+  }
+  Object.assign(window, { paint: { getState, doc, renderer } });
+}

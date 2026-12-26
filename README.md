@@ -44,4 +44,6 @@ task relay:dev   # relay Worker on wrangler dev
 task ci          # full gate
 ```
 
+In the dev server, `?seed=5000` loads a reproducible 5,000-shape board, and `paint.renderer.stats` in the console reports draws, rasterized tiles, and cached tile bytes.
+
 See [SPEC.md](./SPEC.md) for the data model, rendering, input, sync protocol, and milestones.
