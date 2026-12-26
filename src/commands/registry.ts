@@ -1,0 +1,108 @@
+export type MenuName = "File" | "Edit" | "View" | "Room";
+export const MENUS: readonly MenuName[] = ["File", "Edit", "View", "Room"];
+
+/**
+ * One action, however it is invoked: menu item, keyboard shortcut, bound button, tooltip, and
+ * status bar hint all read this record, so they cannot drift apart.
+ */
+export type Command = {
+  id: string;
+  label: string;
+  /** Status bar text while the command is hovered; defaults to the label. */
+  hint?: string;
+  /** The menu that lists it, in registration order. */
+  menu?: MenuName;
+  /**
+   * The first is displayed; every one triggers it. `Ctrl` means Ctrl or Cmd. Letters ignore case,
+   * digits match the physical key (so `Shift+1` works on any layout), and symbols such as `+`
+   * match the character typed, whatever modifiers produced it.
+   */
+  shortcut?: string | readonly string[];
+  enabled?(): boolean;
+  run(): void;
+};
+
+/** The parts of a KeyboardEvent shortcuts read. */
+export type KeyPress = Pick<
+  KeyboardEvent,
+  "key" | "code" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey"
+>;
+
+type Chord = { mod: boolean; shift: boolean; alt: boolean; key: string };
+
+const commands: Command[] = [];
+const chords = new Map<Command, Chord[]>();
+const listeners = new Set<() => void>();
+
+function parse(shortcut: string): Chord {
+  const parts = shortcut.split("+");
+  // "+" alone or "Ctrl++" splits into trailing empty strings.
+  const key = parts.at(-1) || "+";
+  const mods = new Set(parts.slice(0, parts.at(-1) ? -1 : -2));
+  return { mod: mods.has("Ctrl"), shift: mods.has("Shift"), alt: mods.has("Alt"), key };
+}
+
+function matches(chord: Chord, press: KeyPress): boolean {
+  if (chord.mod !== (press.ctrlKey || press.metaKey) || chord.alt !== press.altKey) return false;
+  const { key } = chord;
+  if (/^\d$/.test(key)) {
+    return (
+      chord.shift === press.shiftKey &&
+      (press.code === `Digit${key}` || press.code === `Numpad${key}`)
+    );
+  }
+  if (/^[a-z]$/i.test(key)) {
+    return chord.shift === press.shiftKey && press.key.toLowerCase() === key.toLowerCase();
+  }
+  return press.key === key;
+}
+
+export function registerCommand(command: Command): void {
+  if (commands.some((c) => c.id === command.id)) {
+    throw new Error(`command "${command.id}" already registered`);
+  }
+  commands.push(command);
+  const shortcuts = typeof command.shortcut === "string" ? [command.shortcut] : command.shortcut;
+  chords.set(command, (shortcuts ?? []).map(parse));
+  commandsChanged();
+}
+
+export function getCommand(id: string): Command | undefined {
+  return commands.find((c) => c.id === id);
+}
+
+export function menuCommands(menu: MenuName): Command[] {
+  return commands.filter((c) => c.menu === menu);
+}
+
+/** The displayed shortcut, if any. */
+export function shortcutText(command: Command): string | undefined {
+  return typeof command.shortcut === "string" ? command.shortcut : command.shortcut?.[0];
+}
+
+export function isEnabled(command: Command): boolean {
+  return command.enabled?.() ?? true;
+}
+
+/** Runs the command if it is registered and enabled; returns whether it ran. */
+export function runCommand(id: string): boolean {
+  const command = getCommand(id);
+  if (!command || !isEnabled(command)) return false;
+  command.run();
+  return true;
+}
+
+/** The command a key press triggers, enabled or not. */
+export function commandForKey(press: KeyPress): Command | undefined {
+  return commands.find((c) => chords.get(c)?.some((chord) => matches(chord, press)));
+}
+
+/** Tells surfaces that show enabled state to re-read it, for example after the undo stack changes. */
+export function commandsChanged(): void {
+  for (const listener of listeners) listener();
+}
+
+export function onCommandsChanged(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}

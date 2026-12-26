@@ -93,12 +93,13 @@ button:focus-visible {
   outline-offset: -4px;
 }
 
-button:active:not(:disabled),
+button:active:not(:disabled, [aria-disabled="true"]),
 button[aria-pressed="true"] {
   box-shadow: var(--pressed);
 }
 
-button:disabled .icon {
+button:disabled .icon,
+button[aria-disabled="true"] .icon {
   opacity: 0.4;
 }
 
@@ -136,9 +137,87 @@ button:disabled .icon {
   min-height: 20px;
 }
 
-.slot-menus {
+.menus {
   flex: 1;
+  align-self: stretch;
   display: flex;
+}
+
+.menu-title,
+.menu-item {
+  box-shadow: none;
+  white-space: nowrap;
+}
+
+.menu-title {
+  min-height: 20px;
+  padding: 0 6px;
+}
+
+.menu-title[aria-expanded="true"],
+.menu-title:active:not([aria-disabled="true"]) {
+  box-shadow:
+    inset 1px 1px #808080,
+    inset -1px -1px #fff;
+}
+
+.menu-title[aria-disabled="true"],
+.menu-item[aria-disabled="true"] {
+  color: #808080;
+  text-shadow: 1px 1px #fff;
+}
+
+.menu {
+  position: fixed;
+  z-index: 10;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  min-width: 160px;
+  max-width: 100vw;
+  padding: 3px;
+  overflow-y: auto;
+  background: var(--face);
+  box-shadow: var(--raised);
+}
+
+.menu[hidden],
+.tooltip[hidden] {
+  display: none;
+}
+
+.menu-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 24px;
+  min-height: 20px;
+  padding: 0 8px 0 20px;
+}
+
+.menu-item:focus {
+  outline: none;
+  background: #000080;
+  color: #fff;
+}
+
+.menu-item[aria-disabled="true"]:focus {
+  color: #808080;
+  text-shadow: none;
+}
+
+.menu-item:active:not([aria-disabled="true"]) {
+  box-shadow: none;
+}
+
+.tooltip {
+  position: fixed;
+  z-index: 20;
+  padding: 1px 3px;
+  border: 1px solid #000;
+  background: #ffffe1;
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 .history {
@@ -284,7 +363,7 @@ button:disabled .icon {
 .statusbar {
   grid-area: status;
   display: grid;
-  grid-template-columns: 1fr repeat(3, minmax(64px, auto));
+  grid-template-columns: minmax(0, 1fr) repeat(3, minmax(64px, auto));
   gap: 2px;
   min-height: 20px;
 }
@@ -294,6 +373,19 @@ button:disabled .icon {
   box-shadow:
     inset -1px -1px #fff,
     inset 1px 1px #808080;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Transient messages take the hint's place on the wide layout and the title's on the phone. */
+.message,
+:root[data-message] .hint {
+  display: none;
+}
+
+:root[data-message] .statusbar .message {
+  display: inline;
 }
 
 @media (pointer: coarse) {
@@ -306,6 +398,14 @@ button:disabled .icon {
   }
 
   .menubar {
+    min-height: 44px;
+  }
+
+  .menu-title {
+    padding: 0 10px;
+  }
+
+  .menu-item {
     min-height: 44px;
   }
 
@@ -331,8 +431,17 @@ button:disabled .icon {
 }
 
 @media (pointer: coarse) and (max-height: 500px) {
-  .statusbar {
+  .statusbar,
+  :root[data-message] .title {
     display: none;
+  }
+
+  :root[data-message] .titlebar .message {
+    display: block;
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 }
 
@@ -349,8 +458,17 @@ button:disabled .icon {
   }
 
   .document,
-  .statusbar {
+  .statusbar,
+  :root[data-message] .title {
     display: none;
+  }
+
+  :root[data-message] .titlebar .message {
+    display: block;
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .history {

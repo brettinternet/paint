@@ -5,7 +5,7 @@ type GestureEvent = UIEvent & { scale: number; clientX: number; clientY: number 
 
 const LINE_PX = 16;
 
-function isEditable(target: EventTarget | null): boolean {
+export function isEditable(target: EventTarget | null): boolean {
   return (
     target instanceof HTMLElement &&
     (target.isContentEditable || target.matches("input, textarea, select"))
