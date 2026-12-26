@@ -172,6 +172,42 @@ function prng(seed: number): () => number {
 }
 
 /**
+ * Calls `emit(px, py)` for each dot of a spray stroke, uniform in a disc of `radius` around
+ * (x + px, y + py) for each pair of `points`. When `clip` is given, points whose disc lies outside
+ * it are skipped.
+ */
+export function forEachSprayDot(
+  x: number,
+  y: number,
+  points: readonly number[],
+  seed: number,
+  radius: number,
+  dots: number,
+  emit: (px: number, py: number) => void,
+  clip?: Pick<Raster, "x" | "y" | "width" | "height">,
+): void {
+  const side = 2 * radius + 1;
+  for (let i = 0; i + 1 < points.length; i += 2) {
+    const cx = x + (points[i] as number);
+    const cy = y + (points[i + 1] as number);
+    if (clip) {
+      if (cx + radius < clip.x || cx - radius >= clip.x + clip.width) continue;
+      if (cy + radius < clip.y || cy - radius >= clip.y + clip.height) continue;
+    }
+    const rand = prng(seed ^ Math.imul(i >> 1, 0x9e3779b9));
+    for (let n = 0; n < dots; n++) {
+      let dx: number;
+      let dy: number;
+      do {
+        dx = Math.floor(rand() * side) - radius;
+        dy = Math.floor(rand() * side) - radius;
+      } while (dx * dx + dy * dy > radius * radius);
+      emit(cx + dx, cy + dy);
+    }
+  }
+}
+
+/**
  * Spray: `dots` pixels per point, uniform in a disc of `radius` around (x + px, y + py) for each
  * pair of the flat `points`. Each point draws from its own stream, seeded from `seed` and its
  * index, so the dots are a pure function of the arguments and points off the raster are skipped.
@@ -187,23 +223,7 @@ export function spray(
   dots: number,
   color: number,
 ): void {
-  const side = 2 * radius + 1;
-  for (let i = 0; i + 1 < points.length; i += 2) {
-    const cx = x + (points[i] as number);
-    const cy = y + (points[i + 1] as number);
-    if (cx + radius < r.x || cx - radius >= r.x + r.width) continue;
-    if (cy + radius < r.y || cy - radius >= r.y + r.height) continue;
-    const rand = prng(seed ^ Math.imul(i >> 1, 0x9e3779b9));
-    for (let n = 0; n < dots; n++) {
-      let dx: number;
-      let dy: number;
-      do {
-        dx = Math.floor(rand() * side) - radius;
-        dy = Math.floor(rand() * side) - radius;
-      } while (dx * dx + dy * dy > radius * radius);
-      hspan(r, cx + dx, cx + dx, cy + dy, color);
-    }
-  }
+  forEachSprayDot(x, y, points, seed, radius, dots, (px, py) => hspan(r, px, px, py, color), r);
 }
 
 /** Row spans of a convex shape: row `y0 + i` covers [left[i], right[i]], empty when left > right. */

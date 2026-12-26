@@ -1,5 +1,5 @@
 import { registerCoreCommands } from "./commands/core";
-import { registerExportCommands } from "./commands/export";
+import { bindArchiveDrop, registerExportCommands } from "./commands/export";
 import { runCommand } from "./commands/registry";
 import { bindInput } from "./input/dom";
 import { Input } from "./input/input";
@@ -51,7 +51,8 @@ const tools = registerTools({
 mountShell(document.getElementById("app") as HTMLElement);
 
 const canvas = document.createElement("canvas");
-document.querySelector('[data-slot="canvas"]')?.append(canvas);
+const viewport = document.querySelector<HTMLElement>('[data-slot="canvas"]');
+viewport?.append(canvas);
 const renderer = new Renderer(canvas);
 const cursors = bindCursors(canvas);
 // Share commands register first so the Room menu starts with Share / Copy link / Show QR code.
@@ -70,7 +71,8 @@ onRoomOpen((room) => {
 startPersistence(renderer);
 registerCoreCommands(renderer);
 tools.select.registerCommands();
-registerExportCommands();
+registerExportCommands(renderer);
+if (viewport) bindArchiveDrop(viewport, renderer);
 bindShortcuts();
 trackView(canvas, renderer);
 const input = new Input({

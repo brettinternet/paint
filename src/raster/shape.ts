@@ -56,7 +56,7 @@ const tipOf = (shape: Shape): Tip =>
   shape.tip && Object.hasOwn(BRUSH_SIZES, shape.tip) ? shape.tip : "square";
 
 /** Tip shape and width for a path or line. Pencil is always 1px square. */
-function tip(shape: Shape): { tip: Tip; size: number } {
+export function shapeTip(shape: Shape): { tip: Tip; size: number } {
   if (shape.type === "line") return { tip: "square", size: strokeWidth(shape) };
   if (shape.brush === "brush") {
     const t = tipOf(shape);
@@ -78,7 +78,7 @@ const roundOut = (v: number) => Math.sign(v) * Math.round(Math.abs(v));
  * the line draws between them: it ends at each head's base so a wide tip never pokes past the
  * point. Undefined when the shape has no heads or is too short to hold them.
  */
-function arrowHeads(
+export function arrowHeads(
   shape: Shape,
 ): { heads: Head[]; from: [number, number]; to: [number, number] } | undefined {
   const p = shape.points;
@@ -172,7 +172,7 @@ export function shapeBounds(shape: Shape): Bounds | undefined {
           y1: shape.y + maxY + radius + 1,
         };
       }
-      const { size } = tip(shape);
+      const { size } = shapeTip(shape);
       const o = tipOffset(size);
       const b = {
         x0: shape.x + minX + o,
@@ -280,7 +280,7 @@ export function drawShape(r: Raster, shape: Shape, tick = 0): void {
         spray(r, shape.x, shape.y, p, (shape.seed ?? 0) | 0, radius, dots, c);
         return;
       }
-      const { tip: t, size } = tip(shape);
+      const { tip: t, size } = shapeTip(shape);
       const arrow = arrowHeads(shape);
       if (arrow) {
         line(r, ...arrow.from, ...arrow.to, size, c, t);

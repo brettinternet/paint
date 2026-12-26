@@ -1,15 +1,27 @@
-import type { Shape } from "../doc";
+import { encodeSvg, MAX_ARCHIVE_BYTES, parseArchive, placeArchiveShapes } from "../archive";
+import type { NewShape, PaintDoc, Shape } from "../doc";
 import { drawNativeEmoji } from "../raster/emoji";
 import { rgbaTable } from "../raster/palette";
 import { encodePng, exportBounds, exportScale, rasterizeShapes } from "../raster/png";
 import { createRaster, type Raster } from "../raster/raster";
-import { type Bounds, drawShape, drawsEmoji, shapeBounds, shapeEmojis } from "../raster/shape";
-import { currentRoom } from "../room";
+import {
+  type Bounds,
+  drawShape,
+  drawsEmoji,
+  shapeBounds,
+  shapeEmojis,
+  unionBounds,
+} from "../raster/shape";
+import { DEFAULT_ZOOM, fitCamera, screenToWorld } from "../render/camera";
+import { currentRoom, isLobby, newRoom } from "../room";
+import type { Point } from "../tools/registry";
 import { showMessage } from "../ui/status";
-import { getState } from "../ui/store";
+import { getState, setState } from "../ui/store";
+import type { CommandView } from "./core";
 import { registerCommand } from "./registry";
 
 const TOO_LARGE = "Too large to export; select less";
+const ARCHIVE_ACCEPT = ".svg,.json,image/svg+xml,application/json";
 
 /** The selected shapes, or every shape when nothing is selected, in stacking order. */
 function exportedShapes(): Shape[] {
@@ -107,13 +119,23 @@ function renderPng(): Promise<Blob> | undefined {
   );
 }
 
-function fileName(): string {
+function fileName(ext: string): string {
   const d = new Date();
   const pad = (n: number) => String(n).padStart(2, "0");
-  return `paint-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.png`;
+  return `paint-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.${ext}`;
+}
+
+function downloadBlob(blob: Blob, name: string): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 const failed = (what: string) => () => showMessage(`Could not ${what}`);
+const countLabel = (n: number) => `${n} ${n === 1 ? "shape" : "shapes"}`;
 
 function canShareFiles(): boolean {
   try {
@@ -124,27 +146,214 @@ function canShareFiles(): boolean {
   }
 }
 
-/** File → Save as PNG and Share image, Edit → Copy image. Register after the selection commands. */
-export function registerExportCommands(): void {
+/**
+ * Opens archived `shapes` at their original coordinates and fits `view` to them. Loads into the
+ * current room when it is private and empty; otherwise opens a fresh room so an active board (or
+ * the public lobby) is never clobbered.
+ */
+export function openArchiveShapes(shapes: readonly NewShape[], view: CommandView): string[] {
+  if (shapes.length === 0) {
+    showMessage("Archive is empty");
+    return [];
+  }
+  if (currentRoom().doc.shapes().length > 0 || isLobby(currentRoom().id)) {
+    newRoom();
+  }
+  const { doc } = currentRoom();
+  const live = placeArchiveShapes(doc, shapes);
+  setState({ selection: [] });
+  const bounds = unionBounds(doc.shapes());
+  if (bounds) {
+    const [w, h] = view.getSize();
+    view.setCamera(fitCamera(bounds, w, h, view.getDpr(), DEFAULT_ZOOM));
+  }
+  showMessage(`Opened ${countLabel(live.length)}`);
+  return live;
+}
+
+/**
+ * Inserts archived `shapes` into `doc` centered at `center`, with fresh IDs stacked above existing
+ * shapes, in a single undoable transaction, and selects them.
+ */
+export function importArchiveShapes(
+  doc: PaintDoc,
+  shapes: readonly NewShape[],
+  center: Point,
+): string[] {
+  if (shapes.length === 0) {
+    showMessage("Archive is empty");
+    return [];
+  }
+  const live = placeArchiveShapes(doc, shapes, center);
+  if (live.length > 0) setState({ tool: "select", selection: live });
+  showMessage(`Imported ${countLabel(live.length)}`);
+  return live;
+}
+
+async function readArchiveFile(file: File): Promise<NewShape[] | undefined> {
+  if (file.size > MAX_ARCHIVE_BYTES) {
+    showMessage("Archive is too large");
+    return undefined;
+  }
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const result = parseArchive(bytes);
+    if (!result.ok) {
+      showMessage(result.error);
+      return undefined;
+    }
+    if (result.shapes.length === 0) {
+      showMessage("Archive is empty");
+      return undefined;
+    }
+    return result.shapes;
+  } catch {
+    showMessage("Could not read archive");
+    return undefined;
+  }
+}
+
+// Keep a reference until the picker settles so Safari does not collect it mid-dialog.
+let activePicker: HTMLInputElement | undefined;
+
+function pickArchive(onFile: (file: File) => void): void {
+  const input = document.createElement("input");
+  input.type = "file";
+  input.accept = ARCHIVE_ACCEPT;
+  activePicker = input;
+  const clear = () => {
+    if (activePicker === input) activePicker = undefined;
+  };
+  input.addEventListener("change", () => {
+    clear();
+    const file = input.files?.[0];
+    if (file) onFile(file);
+  });
+  input.addEventListener("cancel", clear);
+  input.click();
+}
+
+function viewportCenter(view: CommandView): Point {
+  const [w, h] = view.getSize();
+  return screenToWorld(view.getCamera(), w / 2, h / 2);
+}
+
+/** Lets users drop a `.paint.svg` or `.paint.json` archive onto `target` to import it there. */
+export function bindArchiveDrop(target: HTMLElement, view: CommandView): () => void {
+  let depth = 0;
+  const hasFiles = (event: DragEvent) =>
+    Array.from(event.dataTransfer?.types ?? []).includes("Files");
+  const clear = () => {
+    depth = 0;
+    target.classList.remove("drop-target");
+  };
+  const onEnter = (event: DragEvent) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    depth++;
+    target.classList.add("drop-target");
+  };
+  const onOver = (event: DragEvent) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
+  };
+  const onLeave = (event: DragEvent) => {
+    if (!hasFiles(event)) return;
+    depth = Math.max(0, depth - 1);
+    if (depth === 0) target.classList.remove("drop-target");
+  };
+  const onDrop = (event: DragEvent) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    clear();
+    const file = event.dataTransfer?.files?.[0];
+    if (!file) return;
+    const rect = target.getBoundingClientRect();
+    const dropPoint = screenToWorld(
+      view.getCamera(),
+      event.clientX - rect.left,
+      event.clientY - rect.top,
+    );
+    void readArchiveFile(file).then((shapes) => {
+      if (shapes) importArchiveShapes(currentRoom().doc, shapes, dropPoint);
+    });
+  };
+  target.addEventListener("dragenter", onEnter);
+  target.addEventListener("dragover", onOver);
+  target.addEventListener("dragleave", onLeave);
+  target.addEventListener("drop", onDrop);
+  return () => {
+    clear();
+    target.removeEventListener("dragenter", onEnter);
+    target.removeEventListener("dragover", onOver);
+    target.removeEventListener("dragleave", onLeave);
+    target.removeEventListener("drop", onDrop);
+  };
+}
+
+/**
+ * File → Open…, Import…, Save as SVG, Save as PNG, Share image, and Edit → Copy image.
+ * Register after the selection commands.
+ */
+export function registerExportCommands(view: CommandView): void {
   const hasShapes = () => currentRoom().doc.shapes().length > 0;
+
+  registerCommand({
+    id: "file.open",
+    label: "Open…",
+    hint: "Opens a saved Paint vector archive (.paint.svg or .paint.json).",
+    menu: "File",
+    separator: true,
+    shortcut: "Ctrl+O",
+    run: () => {
+      pickArchive((file) => {
+        void readArchiveFile(file).then((shapes) => {
+          if (shapes) openArchiveShapes(shapes, view);
+        });
+      });
+    },
+  });
+
+  registerCommand({
+    id: "file.import",
+    label: "Import…",
+    hint: "Imports shapes from a saved Paint vector archive into this room.",
+    menu: "File",
+    run: () => {
+      pickArchive((file) => {
+        void readArchiveFile(file).then((shapes) => {
+          if (shapes) importArchiveShapes(currentRoom().doc, shapes, viewportCenter(view));
+        });
+      });
+    },
+  });
+
+  registerCommand({
+    id: "file.save-svg",
+    label: "Save as SVG",
+    hint: "Saves the picture, or the selection, as a reusable vector archive (.paint.svg).",
+    menu: "File",
+    separator: true,
+    shortcut: "Ctrl+S",
+    enabled: hasShapes,
+    run: () => {
+      const shapes = exportedShapes();
+      if (shapes.length === 0) return;
+      const svg = encodeSvg(shapes);
+      downloadBlob(new Blob([svg], { type: "image/svg+xml;charset=utf-8" }), fileName("paint.svg"));
+    },
+  });
 
   registerCommand({
     id: "file.save-png",
     label: "Save as PNG",
     hint: "Saves the picture, or the selection, as a PNG file.",
     menu: "File",
-    separator: true,
     enabled: hasShapes,
     run: () => {
       renderPng()
-        ?.then((blob) => {
-          const url = URL.createObjectURL(blob);
-          const link = document.createElement("a");
-          link.href = url;
-          link.download = fileName();
-          link.click();
-          setTimeout(() => URL.revokeObjectURL(url), 60_000);
-        })
+        ?.then((blob) => downloadBlob(blob, fileName("png")))
         .catch(failed("save the image"));
     },
   });
@@ -159,7 +368,7 @@ export function registerExportCommands(): void {
       run: () => {
         renderPng()
           ?.then((blob) =>
-            navigator.share({ files: [new File([blob], fileName(), { type: "image/png" })] }),
+            navigator.share({ files: [new File([blob], fileName("png"), { type: "image/png" })] }),
           )
           .catch((error: unknown) => {
             if ((error as Error | undefined)?.name !== "AbortError") failed("share the image")();
