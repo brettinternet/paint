@@ -30,56 +30,6 @@ export const select: Tool = {
   ]),
 };
 
-export const brush: Tool = {
-  id: "brush",
-  label: "Brush",
-  shortcut: "B",
-  options: [],
-  icon: pixelIcon([
-    blank,
-    ".............kk.",
-    "............kook",
-    "...........kook.",
-    "..........kook..",
-    ".........kook...",
-    "........kook....",
-    ".......kssk.....",
-    "......kssk......",
-    ".....kkkk.......",
-    "....kkkkk.......",
-    "...kkkkk........",
-    "..kkkkk.........",
-    "..kkkk..........",
-    ".kk.............",
-    blank,
-  ]),
-};
-
-export const spray: Tool = {
-  id: "spray",
-  label: "Spray can",
-  shortcut: "A",
-  options: [],
-  icon: pixelIcon([
-    "..k.............",
-    "k...k...........",
-    "..k...kkk.......",
-    "k...k.kbk.......",
-    "..k..kkkkk......",
-    ".....kbbbk......",
-    ".....kwbbk......",
-    ".....kwbbk......",
-    ".....kwbbk......",
-    ".....kwbbk......",
-    ".....kwbbk......",
-    ".....kwbbk......",
-    ".....kbbbk......",
-    ".....kkkkk......",
-    blank,
-    blank,
-  ]),
-};
-
 export const fill: Tool = {
   id: "fill",
   label: "Fill with color",

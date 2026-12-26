@@ -1,5 +1,5 @@
 import type { Shape } from "../doc";
-import { ellipse, line, type Raster, rect, stamp, tipOffset } from "./raster";
+import { ellipse, line, type Raster, rect, spray, stamp, type Tip, tipOffset } from "./raster";
 
 /** World-pixel bounds [x0, x1) × [y0, y1). */
 export type Bounds = { x0: number; y0: number; x1: number; y1: number };
@@ -9,12 +9,38 @@ const color = (value: number | undefined) =>
 
 const strokeWidth = (shape: Shape) => Math.min(Math.max(Math.round(shape.width ?? 1), 1), 5);
 
-/** Square tip size for a path or line. Pencil is always 1px. */
-function tipSize(shape: Shape): number {
-  if (shape.type === "line") return strokeWidth(shape);
-  if (shape.brush === "pencil") return 1;
-  return Math.max(Math.round(shape.size ?? 1), 1);
+/** Size step 1–3 of a brush or spray. */
+const sizeStep = (shape: Shape) => Math.min(Math.max(Math.round(shape.size ?? 1), 1), 3);
+
+/** Brush tip widths in pixels for size steps 1–3, as in Paint's tip grid. */
+export const BRUSH_SIZES: Record<Tip, readonly number[]> = {
+  round: [1, 4, 7],
+  square: [2, 5, 8],
+  slash: [2, 5, 8],
+  backslash: [2, 5, 8],
+};
+
+/** Spray disc radius and dots per sampled point for size steps 1–3. */
+export const SPRAY_SIZES: readonly { radius: number; dots: number }[] = [
+  { radius: 4, dots: 6 },
+  { radius: 8, dots: 12 },
+  { radius: 12, dots: 18 },
+];
+
+const tipOf = (shape: Shape): Tip =>
+  shape.tip && Object.hasOwn(BRUSH_SIZES, shape.tip) ? shape.tip : "square";
+
+/** Tip shape and width for a path or line. Pencil is always 1px square. */
+function tip(shape: Shape): { tip: Tip; size: number } {
+  if (shape.type === "line") return { tip: "square", size: strokeWidth(shape) };
+  if (shape.brush === "brush") {
+    const t = tipOf(shape);
+    return { tip: t, size: BRUSH_SIZES[t][sizeStep(shape) - 1] as number };
+  }
+  return { tip: "square", size: 1 };
 }
+
+const isSpray = (shape: Shape) => shape.type === "path" && shape.brush === "spray";
 
 /** Pixels a shape can touch, or undefined when it draws nothing this renderer understands. */
 export function shapeBounds(shape: Shape): Bounds | undefined {
@@ -29,7 +55,7 @@ export function shapeBounds(shape: Shape): Bounds | undefined {
     case "line":
     case "path": {
       const p = shape.points;
-      if (!p || p.length < 2 || shape.brush === "spray") return undefined;
+      if (!p || p.length < 2) return undefined;
       let minX = Number.POSITIVE_INFINITY;
       let minY = Number.POSITIVE_INFINITY;
       let maxX = Number.NEGATIVE_INFINITY;
@@ -42,7 +68,16 @@ export function shapeBounds(shape: Shape): Bounds | undefined {
         if (py < minY) minY = py;
         if (py > maxY) maxY = py;
       }
-      const size = tipSize(shape);
+      if (isSpray(shape)) {
+        const { radius } = SPRAY_SIZES[sizeStep(shape) - 1] as { radius: number };
+        return {
+          x0: shape.x + minX - radius,
+          y0: shape.y + minY - radius,
+          x1: shape.x + maxX + radius + 1,
+          y1: shape.y + maxY + radius + 1,
+        };
+      }
+      const { size } = tip(shape);
       const o = tipOffset(size);
       return {
         x0: shape.x + minX + o,
@@ -56,7 +91,7 @@ export function shapeBounds(shape: Shape): Bounds | undefined {
   }
 }
 
-/** Draws one shape into `r`. Text, fills, and spray draw nothing yet; every brush tip is square. */
+/** Draws one shape into `r`. Text and fills draw nothing yet. */
 export function drawShape(r: Raster, shape: Shape): void {
   switch (shape.type) {
     case "rect":
@@ -72,15 +107,23 @@ export function drawShape(r: Raster, shape: Shape): void {
     case "path": {
       const c = color(shape.stroke);
       const p = shape.points;
-      if (c === undefined || !p || p.length < 2 || shape.brush === "spray") return;
-      const size = tipSize(shape);
+      if (c === undefined || !p || p.length < 2) return;
+      if (isSpray(shape)) {
+        const { radius, dots } = SPRAY_SIZES[sizeStep(shape) - 1] as {
+          radius: number;
+          dots: number;
+        };
+        spray(r, shape.x, shape.y, p, (shape.seed ?? 0) | 0, radius, dots, c);
+        return;
+      }
+      const { tip: t, size } = tip(shape);
       let px = shape.x + (p[0] as number);
       let py = shape.y + (p[1] as number);
-      if (p.length < 4) stamp(r, px, py, size, c);
+      if (p.length < 4) stamp(r, px, py, size, c, t);
       for (let i = 2; i + 1 < p.length; i += 2) {
         const nx = shape.x + (p[i] as number);
         const ny = shape.y + (p[i + 1] as number);
-        line(r, px, py, nx, ny, size, c);
+        line(r, px, py, nx, ny, size, c, t);
         px = nx;
         py = ny;
       }

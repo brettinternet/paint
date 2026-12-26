@@ -34,13 +34,68 @@ export function tipOffset(size: number): number {
   return -((size - 1) >> 1);
 }
 
-/** Stamps a square tip `size` pixels wide centered on (x, y); even sizes lean up and left. */
-export function stamp(r: Raster, x: number, y: number, size: number, color: number): void {
-  const o = tipOffset(size);
-  fillRect(r, x + o, y + o, size, size, color);
+export type Tip = "square" | "round" | "slash" | "backslash";
+
+const masks = new Map<string, Int32Array>();
+
+/**
+ * Row spans of a tip mask `size` pixels square, relative to its top-left: row `i` covers columns
+ * [mask[2i], mask[2i + 1]]. Round is the pixels whose centers lie in the inscribed circle; slash
+ * and backslash are one-pixel diagonals.
+ */
+function tipMask(tip: Tip, size: number): Int32Array {
+  const key = `${tip}${size}`;
+  let mask = masks.get(key);
+  if (mask) return mask;
+  mask = new Int32Array(size * 2);
+  for (let i = 0; i < size; i++) {
+    let l = 0;
+    let rr = size - 1;
+    if (tip === "slash") l = rr = size - 1 - i;
+    else if (tip === "backslash") l = rr = i;
+    else if (tip === "round") {
+      const dy = (2 * i + 1 - size) / size;
+      const s = size * Math.sqrt(1 - dy * dy);
+      l = Math.ceil((size - 1 - s) / 2);
+      rr = Math.floor((size - 1 + s) / 2);
+    }
+    mask[2 * i] = l;
+    mask[2 * i + 1] = rr;
+  }
+  masks.set(key, mask);
+  return mask;
 }
 
-/** Bresenham line from (x0, y0) to (x1, y1), stamping a square tip at every step. */
+/** Stamps a tip `size` pixels wide centered on (x, y); even sizes lean up and left. */
+export function stamp(
+  r: Raster,
+  x: number,
+  y: number,
+  size: number,
+  color: number,
+  tip: Tip = "square",
+): void {
+  const o = tipOffset(size);
+  if (tip === "square") {
+    fillRect(r, x + o, y + o, size, size, color);
+    return;
+  }
+  const mask = tipMask(tip, size);
+  for (let i = 0; i < size; i++) {
+    hspan(
+      r,
+      x + o + (mask[2 * i] as number),
+      x + o + (mask[2 * i + 1] as number),
+      y + o + i,
+      color,
+    );
+  }
+}
+
+/**
+ * Bresenham line from (x0, y0) to (x1, y1), stamping a tip at every step. A one-pixel diagonal
+ * tip moving diagonally across itself also stamps the corner between steps, so it leaves no gaps.
+ */
 export function line(
   r: Raster,
   x0: number,
@@ -49,25 +104,76 @@ export function line(
   y1: number,
   size: number,
   color: number,
+  tip: Tip = "square",
 ): void {
   const dx = Math.abs(x1 - x0);
   const dy = -Math.abs(y1 - y0);
   const sx = x0 < x1 ? 1 : -1;
   const sy = y0 < y1 ? 1 : -1;
+  // Diagonal moves across the tip, not along it.
+  const corners = (tip === "slash" && sx === sy) || (tip === "backslash" && sx !== sy);
   let err = dx + dy;
   let x = x0;
   let y = y0;
   for (;;) {
-    stamp(r, x, y, size, color);
+    stamp(r, x, y, size, color, tip);
     if (x === x1 && y === y1) return;
     const e2 = 2 * err;
-    if (e2 >= dy) {
+    const stepX = e2 >= dy;
+    if (stepX) {
       err += dy;
       x += sx;
     }
     if (e2 <= dx) {
       err += dx;
+      if (stepX && corners) stamp(r, x, y, size, color, tip);
       y += sy;
+    }
+  }
+}
+
+/** Mulberry32: a 32-bit seeded PRNG returning floats in [0, 1), exact in every JS engine. */
+function prng(seed: number): () => number {
+  let a = seed | 0;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Spray: `dots` pixels per point, uniform in a disc of `radius` around (x + px, y + py) for each
+ * pair of the flat `points`. Each point draws from its own stream, seeded from `seed` and its
+ * index, so the dots are a pure function of the arguments and points off the raster are skipped.
+ * Repeated points add dots.
+ */
+export function spray(
+  r: Raster,
+  x: number,
+  y: number,
+  points: readonly number[],
+  seed: number,
+  radius: number,
+  dots: number,
+  color: number,
+): void {
+  const side = 2 * radius + 1;
+  for (let i = 0; i + 1 < points.length; i += 2) {
+    const cx = x + (points[i] as number);
+    const cy = y + (points[i + 1] as number);
+    if (cx + radius < r.x || cx - radius >= r.x + r.width) continue;
+    if (cy + radius < r.y || cy - radius >= r.y + r.height) continue;
+    const rand = prng(seed ^ Math.imul(i >> 1, 0x9e3779b9));
+    for (let n = 0; n < dots; n++) {
+      let dx: number;
+      let dy: number;
+      do {
+        dx = Math.floor(rand() * side) - radius;
+        dy = Math.floor(rand() * side) - radius;
+      } while (dx * dx + dy * dy > radius * radius);
+      hspan(r, cx + dx, cx + dx, cy + dy, color);
     }
   }
 }

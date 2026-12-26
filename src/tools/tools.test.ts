@@ -2,11 +2,13 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import { type NewShape, PaintDoc, type Shape } from "../doc";
 import { Input, type RawPointer } from "../input/input";
 import { setState, setToolOption } from "../ui/store";
-import type { DrawHost } from "./draw";
+import { brushTool } from "./brush";
+import { type DrawHost, MAX_POINTS } from "./draw";
 import { lineTool } from "./line";
-import { MAX_POINTS, pencilTool } from "./pencil";
+import { pencilTool } from "./pencil";
 import type { Point, Tool, ToolEvent } from "./registry";
 import { ellipseTool, rectTool } from "./shape";
+import { sprayTool } from "./spray";
 
 function setup() {
   const doc = new PaintDoc();
@@ -59,6 +61,24 @@ describe("commit", () => {
         [15, 25],
       ],
       { type: "path", brush: "pencil", x: 10, y: 20, points: [0, 0, 2, 1, 5, 5], stroke: 0 },
+    ],
+    [
+      "brush",
+      brushTool,
+      [
+        [10, 20],
+        [12, 21],
+      ],
+      {
+        type: "path",
+        brush: "brush",
+        tip: "round",
+        size: 2,
+        x: 10,
+        y: 20,
+        points: [0, 0, 2, 1],
+        stroke: 0,
+      },
     ],
     [
       "line",
@@ -141,7 +161,7 @@ describe("commit", () => {
 describe("cancel", () => {
   test("cancel discards the draft and leaves the document and undo stack unchanged", () => {
     const { doc, host } = setup();
-    for (const make of [pencilTool, lineTool, rectTool, ellipseTool]) {
+    for (const make of [pencilTool, brushTool, sprayTool, lineTool, rectTool, ellipseTool]) {
       const tool = make(host);
       tool.down?.(at(0, 0));
       tool.move?.({ ...at(20, 30), points: [[20, 30]] });
@@ -177,6 +197,79 @@ describe("cancel", () => {
     input.up(p(30));
     expect(doc.shapes()).toHaveLength(0);
     expect(doc.undoManager.undoStack).toHaveLength(0);
+  });
+});
+
+describe("brush and spray", () => {
+  test("brush tip and size options are stored on the stroke and persist per tool", () => {
+    const { doc, host } = setup();
+    setToolOption("brush", "tip", "slash");
+    setToolOption("brush", "size", 3);
+    setToolOption("spray", "size", 1);
+    drag(brushTool(host), [[1, 2]], { button: "secondary" });
+    drag(sprayTool(host), [[1, 2]]);
+    expect(
+      committed(doc).map(({ brush, tip, size, stroke }) => ({ brush, tip, size, stroke })),
+    ).toEqual([
+      { brush: "brush", tip: "slash", size: 3, stroke: 8 },
+      { brush: "spray", tip: undefined, size: 1, stroke: 0 },
+    ]);
+  });
+
+  test("dwelling with the spray can adds points at 60 Hz; the stroke is one undo step", async () => {
+    const { doc, host } = setup();
+    const tool = sprayTool(host);
+    tool.down?.(at(5, 6));
+    await Bun.sleep(40);
+    tool.move?.({ ...at(9, 6), points: [[9, 6]] });
+    await Bun.sleep(40);
+    tool.up?.(at(9, 6));
+    const [shape] = doc.shapes() as [Shape];
+    expect(doc.shapes()).toHaveLength(1);
+    expect(Number.isInteger(shape.seed)).toBe(true);
+    const points = shape.points ?? [];
+    const pairs = Array.from({ length: points.length / 2 }, (_, i) =>
+      points.slice(2 * i, 2 * i + 2).join(),
+    );
+    expect(pairs.filter((p) => p === "0,0").length).toBeGreaterThan(1);
+    expect(pairs.filter((p) => p === "4,0").length).toBeGreaterThan(1);
+    expect(host.drafts).toEqual([]);
+    await Bun.sleep(40);
+    expect(doc.shapes()[0]?.points).toEqual(points);
+    doc.undo();
+    expect(doc.shapes()).toHaveLength(0);
+  });
+
+  test("an early second finger cancels a brush or spray stroke and writes nothing", async () => {
+    for (const make of [brushTool, sprayTool]) {
+      const { doc, host } = setup();
+      const view = { getCamera: () => ({ x: 0, y: 0, zoom: 1 }), setCamera: () => {} };
+      const tool = make(host);
+      const input = new Input({ view, tool: () => tool, undo: () => {}, redo: () => {} });
+      const finger = (id: number, x: number, time: number): RawPointer => ({
+        id,
+        type: "touch",
+        button: 0,
+        buttons: 1,
+        x,
+        y: 5,
+        time,
+        shift: false,
+        ctrl: false,
+        alt: false,
+        meta: false,
+      });
+      input.down(finger(1, 0, 0));
+      input.move(finger(1, 3, 30));
+      await Bun.sleep(40);
+      input.down(finger(2, 50, 100));
+      await Bun.sleep(40);
+      input.up(finger(1, 3, 300));
+      input.up(finger(2, 50, 300));
+      expect(host.drafts).toEqual([]);
+      expect(doc.shapes()).toHaveLength(0);
+      expect(doc.undoManager.undoStack).toHaveLength(0);
+    }
   });
 });
 
