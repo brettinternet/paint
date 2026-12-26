@@ -124,10 +124,21 @@ button[aria-disabled="true"] .icon {
   text-overflow: ellipsis;
 }
 
+.slot-count,
 .slot-connection,
 .slot-share {
   display: flex;
   align-items: center;
+}
+
+.people {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.people[hidden] {
+  display: none;
 }
 
 .menubar {
@@ -162,6 +173,15 @@ button[aria-disabled="true"] .icon {
 }
 
 .menu-title[aria-disabled="true"],
+.menu-swatch {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border: 1px solid #000;
+  vertical-align: -1px;
+}
+
 .menu-item[aria-disabled="true"] {
   color: #808080;
   text-shadow: 1px 1px #fff;

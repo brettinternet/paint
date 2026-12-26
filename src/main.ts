@@ -8,6 +8,7 @@ import { Renderer } from "./render/renderer";
 import { currentRoom, onRoomOpen, startRooms } from "./room";
 import { registerTools } from "./tools";
 import { getActiveTool, getTools } from "./tools/registry";
+import { bindPresence } from "./ui/people";
 import { mountShell } from "./ui/shell";
 import { bindShortcuts } from "./ui/shortcuts";
 import { showMessage, trackView } from "./ui/status";
@@ -24,7 +25,10 @@ const tools = registerTools({
   get doc() {
     return currentRoom().doc;
   },
-  setDrafts: (shapes) => renderer.setDrafts(shapes),
+  setDrafts: (shapes) => {
+    renderer.setDrafts(shapes);
+    presence.setDrafts(shapes);
+  },
   zoom: () => renderer.getCamera().zoom,
   query: (bounds) => renderer.query(bounds),
   setHidden: (ids) => renderer.setHidden(ids),
@@ -39,6 +43,7 @@ mountShell(document.getElementById("app") as HTMLElement);
 const canvas = document.createElement("canvas");
 document.querySelector('[data-slot="canvas"]')?.append(canvas);
 const renderer = new Renderer(canvas);
+const presence = bindPresence(canvas, renderer);
 let detachSelect = () => {};
 onRoomOpen((room) => {
   renderer.setDoc(room.doc);
@@ -61,7 +66,7 @@ bindInput(canvas, input);
 // Networking never blocks drawing: load it after first paint and stay local if it fails.
 requestAnimationFrame(() => {
   setTimeout(() => {
-    import("./sync/trystero").then(({ startSync }) => startSync()).catch(() => {});
+    import("./sync/trystero").then(({ startSync }) => startSync(presence)).catch(() => {});
   });
 });
 
@@ -80,6 +85,7 @@ if (import.meta.env.DEV) {
         return currentRoom().doc;
       },
       renderer,
+      presence,
       input,
       runCommand,
       showMessage,

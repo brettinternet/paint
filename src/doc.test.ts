@@ -160,10 +160,10 @@ describe("change events", () => {
     doc.undo();
 
     expect(changes).toEqual([
-      { added: [], changed: ["a"], removed: [] },
-      { added: ["c"], changed: ["b"], removed: ["a"] },
-      { added: [], changed: ["c"], removed: [] },
-      { added: ["a"], changed: ["b"], removed: ["c"] },
+      { added: [], changed: ["a"], removed: [], local: true },
+      { added: ["c"], changed: ["b"], removed: ["a"], local: true },
+      { added: [], changed: ["c"], removed: [], local: false },
+      { added: ["a"], changed: ["b"], removed: ["c"], local: true },
     ]);
     off();
     doc.patch("b", { x: 4 });

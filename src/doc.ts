@@ -34,7 +34,13 @@ export type NewShape = Omit<Shape, "id" | "z"> & { id?: string };
 /** Fields a patch may change. `points` and `spans` are written once at commit. */
 export type ShapePatch = Partial<Omit<Shape, "id" | "type" | "points" | "spans">>;
 
-export type ShapeChange = { added: string[]; changed: string[]; removed: string[] };
+export type ShapeChange = {
+  added: string[];
+  changed: string[];
+  removed: string[];
+  /** Made by this client (an edit, undo, or redo) rather than applied from a peer. */
+  local: boolean;
+};
 
 type ShapeMap = Y.Map<unknown>;
 
@@ -174,6 +180,7 @@ export class PaintDoc {
         added: [...added].filter(known),
         changed: [...changed].filter((id) => !added.has(id) && known(id)),
         removed: [...removed].filter((id) => !this.shapesMap.has(id)),
+        local: events[0]?.transaction.local ?? true,
       };
       if (change.added.length || change.changed.length || change.removed.length) fn(change);
     };

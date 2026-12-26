@@ -67,6 +67,12 @@ export function createMenus(): HTMLElement {
     button.ariaDisabled = String(!isEnabled(command));
     const label = document.createElement("span");
     label.textContent = command.label;
+    if (command.swatch) {
+      const swatch = document.createElement("span");
+      swatch.className = "menu-swatch";
+      swatch.style.background = command.swatch;
+      label.prepend(swatch);
+    }
     const shortcut = document.createElement("span");
     shortcut.className = "menu-shortcut";
     shortcut.textContent = shortcutText(command) ?? "";

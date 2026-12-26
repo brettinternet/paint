@@ -12,6 +12,8 @@ export type Command = {
   hint?: string;
   /** The menu that lists it, in registration order. */
   menu?: MenuName;
+  /** A CSS color shown beside the label in menus. */
+  swatch?: string;
   /**
    * The first is displayed; every one triggers it. `Ctrl` means Ctrl or Cmd. Letters ignore case,
    * digits match the physical key (so `Shift+1` works on any layout), symbols such as `+` match
@@ -65,6 +67,14 @@ export function registerCommand(command: Command): void {
   commands.push(command);
   const shortcuts = typeof command.shortcut === "string" ? [command.shortcut] : command.shortcut;
   chords.set(command, (shortcuts ?? []).map(parse));
+  commandsChanged();
+}
+
+export function unregisterCommand(id: string): void {
+  const index = commands.findIndex((c) => c.id === id);
+  if (index < 0) return;
+  chords.delete(commands[index] as Command);
+  commands.splice(index, 1);
   commandsChanged();
 }
 
