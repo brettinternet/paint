@@ -1,4 +1,10 @@
-import { getRelaySockets, type JsonValue, joinRoom, type Room as PeerRoom } from "trystero";
+import {
+  clearUserIdentity,
+  getRelaySockets,
+  type JsonValue,
+  joinRoom,
+  type Room as PeerRoom,
+} from "trystero";
 import { roomLoaded } from "../persist";
 import { onRoomClose, onRoomOpen, type Room } from "../room";
 import { type ConnectionState, connectionState } from "./connection";
@@ -20,7 +26,8 @@ type Session = {
   /** Peer id to when it could not be reached. */
   unreachable: Map<string, number>;
   resync(): void;
-  leave(): void;
+  /** Settles once Trystero has let go of the room and its relay sockets. */
+  leave(): Promise<void>;
 };
 
 function join(room: Room, presence: Presence, changed: () => void): Session {
@@ -69,7 +76,7 @@ function join(room: Room, presence: Presence, changed: () => void): Session {
       offIdentity();
       shared.stop();
       stop();
-      peer.leave().catch(ignore);
+      return peer.leave().catch(ignore);
     },
   };
   peer.onError((error) => {
@@ -137,8 +144,9 @@ export function startSync(
     }
   };
   const disconnect = () => {
-    session?.leave();
+    const left = session?.leave();
     session = undefined;
+    return left;
   };
 
   onRoomOpen((opened) => {
@@ -160,8 +168,17 @@ export function startSync(
     // Offline there is nothing to rejoin; `online` will.
     if (!session || !navigator.onLine) return refresh();
     if (rejoin || stale(session)) {
-      disconnect();
-      connect();
+      // Rejoin as a new peer: the peer id is fixed per identity, and the others keep their dead
+      // state for the old one, ignoring it for up to a minute. Clearing the identity once the old
+      // room has let go gives this tab a fresh id; names travel in presence, not the identity.
+      const joined = room;
+      disconnect()
+        ?.then(() => clearUserIdentity(APP_ID))
+        .catch(ignore)
+        .then(() => {
+          if (!session && room === joined) connect();
+          refresh();
+        });
     } else {
       session.resync();
     }
