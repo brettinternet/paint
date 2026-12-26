@@ -157,7 +157,10 @@ function openRoom(id: string): void {
 
 /** Dev only: `?cap=N` lowers the lobby's shape cap. */
 function lobbyLimits(): Limits {
-  const cap = import.meta.env.DEV ? Number(new URLSearchParams(location.search).get("cap")) : 0;
+  const cap =
+    import.meta.env.DEV && typeof location !== "undefined"
+      ? Number(new URLSearchParams(location.search).get("cap"))
+      : 0;
   return { maxShapes: cap > 0 ? cap : LOBBY_MAX_SHAPES };
 }
 

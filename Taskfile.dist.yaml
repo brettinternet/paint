@@ -100,7 +100,7 @@ tasks:
 
   security:
     desc: Scan Git history for leaked secrets
-    cmd: mise exec betterleaks -- betterleaks git --redact --verbose --no-banner
+    cmd: mise exec betterleaks -- betterleaks git --redact --no-banner
 
   ci:
     desc: Full local and CI gate (security, static checks, types, tests, build)

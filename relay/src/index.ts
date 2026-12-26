@@ -25,11 +25,7 @@ const TURN_API = "https://rtc.live.cloudflare.com/v1/turn/keys";
 const PORT_53 = /:53(?:\?|$)/;
 
 type ErrorCode =
-  | "bad_request"
-  | "blob_too_large"
-  | "room_full"
-  | "too_many_sockets"
-  | "rate_limited";
+  "bad_request" | "blob_too_large" | "room_full" | "too_many_sockets" | "rate_limited";
 
 type IceServer = { urls: string | string[]; username?: string; credential?: string };
 

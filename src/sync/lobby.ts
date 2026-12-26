@@ -6,13 +6,17 @@ import { LOBBY } from "../room";
 // let documents diverge. The document rules live in `PaintDoc` limits.
 
 /** Dev only: `?app=NAME` keeps test traffic, such as a flood, away from real rooms. */
-const devApp = import.meta.env.DEV ? new URLSearchParams(location.search).get("app") : null;
+const devSearch =
+  import.meta.env.DEV && typeof location !== "undefined"
+    ? new URLSearchParams(location.search)
+    : null;
+const devApp = devSearch?.get("app") ?? null;
 export const APP_ID = devApp ? `brett.cloud/paint/${devApp}` : "brett.cloud/paint";
 /**
  * Dev only: `?ice=fail` gathers no ICE candidates, so every peer connection fails as it would
  * between two strict NATs. Signaling still works, so peers find each other and then can't connect.
  */
-const blockIce = import.meta.env.DEV && new URLSearchParams(location.search).get("ice") === "fail";
+const blockIce = devSearch?.get("ice") === "fail";
 const rtc: Pick<JoinRoomConfig, "rtcConfig"> = blockIce
   ? { rtcConfig: { iceServers: [], iceTransportPolicy: "relay" } }
   : {};
