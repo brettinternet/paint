@@ -24,7 +24,18 @@ export function bindChat(canvas: HTMLElement, presence: Presence): void {
   field.hidden = true;
   canvas.parentElement?.append(field);
 
+  const button = document.querySelector<HTMLButtonElement>('.history [data-command="room.chat"]');
+  let allowed = false;
+  const syncButton = () => {
+    if (button) button.hidden = !allowed || presence.people().length === 0;
+  };
+  presence.onChange(syncButton);
+
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const scheduleClose = () => {
+    clearTimeout(timer);
+    timer = setTimeout(close, CHAT_MS);
+  };
   const hide = () => {
     if (field.hidden) return;
     field.hidden = true;
@@ -60,13 +71,17 @@ export function bindChat(canvas: HTMLElement, presence: Presence): void {
 
   field.addEventListener("input", () => {
     presence.setChat(field.value);
-    clearTimeout(timer);
-    timer = setTimeout(close, CHAT_MS);
+    scheduleClose();
   });
   field.addEventListener("keydown", (event) => {
     if (event.key === "Escape") close();
-    else if (event.key === "Enter" && !event.isComposing) hide();
-    else return;
+    else if (event.key === "Enter" && !event.isComposing) {
+      if (field.value.trim()) {
+        presence.setChat(field.value, true);
+        scheduleClose();
+      }
+      hide();
+    } else return;
     event.preventDefault();
   });
   field.addEventListener("blur", hide);
@@ -80,10 +95,11 @@ export function bindChat(canvas: HTMLElement, presence: Presence): void {
     run: open,
   };
   onRoomOpen((room) => {
-    const allowed = !isLobby(room.id);
+    allowed = !isLobby(room.id);
     presence.setChatAllowed(allowed);
     close();
     unregisterCommand(command.id);
     if (allowed) registerCommand(command, "room.join-public");
+    syncButton();
   });
 }

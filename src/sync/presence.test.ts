@@ -219,3 +219,25 @@ test("with chat off (the lobby) chat is neither sent nor shown, and the laser st
   expect(a.presence.people()[0]?.chat).toBeUndefined();
   expect(a.presence.lasers()).toHaveLength(1);
 });
+
+test("setChat with refresh resends unchanged text and extends the peer's expiry", async () => {
+  const { a, b } = pair();
+  a.presence.setChat("hello");
+  await tick();
+  a.presence.setChat("hello");
+  await tick();
+  expect(a.link.sent.filter((m) => m.t === "hello")).toHaveLength(1);
+
+  a.presence.setChat("hello", true);
+  await tick();
+  expect(a.link.sent.filter((m) => m.t === "hello")).toHaveLength(2);
+  expect(b.presence.people()[0]?.chat).toBe("hello");
+
+  a.presence.setChat("", true);
+  await tick();
+  expect(b.presence.people()[0]?.chat).toBeUndefined();
+  const countAfterClear = a.link.sent.length;
+  a.presence.setChat("", true);
+  await tick();
+  expect(a.link.sent.length).toBe(countAfterClear);
+});

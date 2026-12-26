@@ -262,8 +262,8 @@ export function bindPresence(canvas: HTMLElement, view: PresenceView): Presence 
     );
     view.setLasers(presence.lasers().map(({ color, strokes }) => ({ color: hex(color), strokes })));
     view.setBubbles(
-      people.flatMap(({ cursor, last, chat, color }) => {
-        const at = cursor ?? last;
+      people.flatMap(({ cursor, last, view: peerView, chat, color }) => {
+        const at = cursor ?? last ?? peerView;
         return chat && at ? [{ x: at[0], y: at[1], text: chat, color: hex(color) }] : [];
       }),
     );

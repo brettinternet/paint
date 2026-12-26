@@ -74,6 +74,71 @@ const animates = (shape: Shape) =>
 const LIGHT = new Set(["#ffff00", "#00ff00", "#00ffff"]);
 
 const UI_FONT = 'Tahoma, "MS Sans Serif", "Segoe UI", Arial, sans-serif';
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+/** Maximum bubble text width in CSS px before wrapping. */
+const BUBBLE_MAX_CSS_W = 260;
+
+/** Splits `text` into lines whose `measure(line)` fits within `maxWidth`, breaking long words. */
+export function wrapBubbleText(
+  text: string,
+  maxWidth: number,
+  measure: (line: string) => number,
+): string[] {
+  if (!text) return [];
+  if (maxWidth <= 0 || measure(text) <= maxWidth) return [text];
+  const lines: string[] = [];
+  let line = "";
+  const pushWord = (word: string) => {
+    const joined = line ? `${line} ${word}` : word;
+    if (measure(joined) <= maxWidth) {
+      line = joined;
+      return;
+    }
+    if (line) {
+      lines.push(line);
+      line = "";
+    }
+    if (measure(word) <= maxWidth) {
+      line = word;
+      return;
+    }
+    for (const { segment } of GRAPHEMES.segment(word)) {
+      const next = line + segment;
+      if (line && measure(next) > maxWidth) {
+        lines.push(line);
+        line = segment;
+      } else {
+        line = next;
+      }
+    }
+  };
+  for (const word of text.split(" ")) {
+    if (word) pushWord(word);
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+/**
+ * Places a bubble box (`w` × `h` device px) near `(anchorX, anchorY)`, flipping left when it would
+ * clip past the right edge and clamping inside `[margin, view - size - margin]`.
+ */
+export function placeBubble(
+  anchorX: number,
+  anchorY: number,
+  w: number,
+  h: number,
+  viewW: number,
+  viewH: number,
+  s: number,
+): [x: number, y: number] {
+  const margin = 4 * s;
+  const maxX = Math.max(margin, viewW - w - margin);
+  const maxY = Math.max(margin, viewH - h - margin);
+  const rightX = anchorX + 14 * s;
+  const rawX = rightX + w + margin > viewW ? anchorX - w - 4 * s : rightX;
+  return [Math.min(maxX, Math.max(margin, rawX)), Math.min(maxY, Math.max(margin, anchorY))];
+}
 
 function clipBounds(a: Bounds, b: Bounds): Bounds | undefined {
   const x0 = Math.max(a.x0, b.x0);
@@ -606,10 +671,34 @@ export class Renderer {
     ctx.fillText(text, x + 3 * s, y + h / 2);
   }
 
-  /** Each bubble beside its point, right of where a cursor's arrow ends. Text only, never markup. */
+  /** Each bubble beside its point, wrapped and clamped to the canvas. Text only, never markup. */
   private drawBubbles(dx: (wx: number) => number, dy: (wy: number) => number): void {
+    if (!this.bubbles.length) return;
+    const { ctx } = this;
     const s = Math.max(1, Math.round(this.dpr));
-    for (const b of this.bubbles) this.drawTag(b.text, b.color, dx(b.x) + 14 * s, dy(b.y), s);
+    const padX = 3 * s;
+    const padY = 1 * s;
+    const lineH = 13 * s;
+    const maxTextW = Math.max(60 * s, Math.min(BUBBLE_MAX_CSS_W * s, this.width - 14 * s));
+    ctx.font = `${11 * s}px ${UI_FONT}`;
+    ctx.textBaseline = "middle";
+    const measure = (line: string) => ctx.measureText(line).width;
+    for (const b of this.bubbles) {
+      const lines = wrapBubbleText(b.text, maxTextW, measure);
+      if (!lines.length) continue;
+      const textW = Math.max(...lines.map(measure));
+      const w = Math.ceil(Math.min(maxTextW, textW)) + 2 * padX;
+      const h = lines.length * lineH + 2 * padY;
+      const [x, y] = placeBubble(dx(b.x), dy(b.y), w, h, this.width, this.height, s);
+      ctx.fillStyle = "#000000";
+      ctx.fillRect(x - s, y - s, w + 2 * s, h + 2 * s);
+      ctx.fillStyle = b.color;
+      ctx.fillRect(x, y, w, h);
+      ctx.fillStyle = LIGHT.has(b.color) ? "#000000" : "#ffffff";
+      lines.forEach((line, i) => {
+        ctx.fillText(line, x + padX, y + padY + (i + 0.5) * lineH);
+      });
+    }
   }
 
   /**
