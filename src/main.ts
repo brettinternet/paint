@@ -58,11 +58,11 @@ const renderer = new Renderer(canvas);
 const cursors = bindCursors(canvas);
 // Share commands register first so the Room menu starts with Share / Copy link / Show QR code.
 registerShareCommands();
-const presence = bindPresence(canvas, renderer);
+const { presence, peopleMenu } = bindPresence(canvas, renderer);
 const editor = createTextEditor(canvas, renderer, tools.text);
 bindChat(canvas, presence);
 onRoomClose(() => tools.text.commit());
-const showConnection = bindConnection();
+const showConnection = bindConnection(peopleMenu);
 let detachSelect = () => {};
 onRoomOpen((room) => {
   renderer.setDoc(room.doc);

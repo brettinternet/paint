@@ -16,6 +16,13 @@ import { iconImage, pixelIcon } from "./icon";
 
 const KEY = "paint.identity";
 
+export type PeopleMenu = {
+  /** Wires `button` to toggle the people list anchored `"below"` or `"above"` it. */
+  bind(button: HTMLButtonElement, place: "below" | "above"): void;
+  /** Closes the people list if it is currently anchored to `button`. */
+  close(button: HTMLElement): void;
+};
+
 export type PresenceView = {
   getCamera(): Camera;
   setCamera(camera: Camera): void;
@@ -83,9 +90,13 @@ const round = (n: number) => Math.round(n * 100) / 100;
 
 /**
  * This tab's presence, fed from `canvas` and `view` and drawn back into them: other people's
- * cursors and drafts, the people count in the title bar, and the Room menu's name and people.
+ * cursors and drafts, the clickable people count in the title bar, and the Room menu's name and
+ * people. Returns the presence instance and a binder for additional people-list triggers.
  */
-export function bindPresence(canvas: HTMLElement, view: PresenceView): Presence {
+export function bindPresence(
+  canvas: HTMLElement,
+  view: PresenceView,
+): { presence: Presence; peopleMenu: PeopleMenu } {
   const presence = new Presence(loadIdentity());
   window.addEventListener("storage", (event) => {
     const identity = event.key === KEY ? read(event.newValue) : undefined;
@@ -198,7 +209,10 @@ export function bindPresence(canvas: HTMLElement, view: PresenceView): Presence 
     run: openNameDialog,
   });
 
-  const count = document.createElement("div");
+  const hex = (color: number) => PALETTE[color]?.hex ?? "#000080";
+
+  const count = document.createElement("button");
+  count.type = "button";
   count.className = "people";
   count.hidden = true;
   const countText = document.createElement("span");
@@ -219,6 +233,225 @@ export function bindPresence(canvas: HTMLElement, view: PresenceView): Presence 
 
   let listed: Person[] = [];
   const command = (peer: string) => `room.person.${peer}`;
+
+  const popup = document.createElement("div");
+  popup.className = "menu people-menu";
+  popup.role = "menu";
+  popup.ariaLabel = "People here";
+  popup.hidden = true;
+  (document.querySelector(".window") ?? document.body).append(popup);
+
+  let openAnchor: HTMLButtonElement | undefined;
+  let openPlace: "below" | "above" = "below";
+  let popupKey = "";
+
+  const popupItems = () => [...popup.querySelectorAll<HTMLButtonElement>(".menu-item")];
+  const wrap = (index: number, length: number) => (index + length) % length;
+
+  const closePopup = () => {
+    if (!openAnchor) return;
+    openAnchor.ariaExpanded = "false";
+    openAnchor = undefined;
+    popupKey = "";
+    popup.hidden = true;
+    popup.style.left = "";
+    popup.style.top = "";
+    popup.replaceChildren();
+  };
+
+  const positionPopup = () => {
+    if (!openAnchor) return;
+    const rect = openAnchor.getBoundingClientRect();
+    const width = document.documentElement.clientWidth;
+    const maxHeight =
+      openPlace === "above" ? Math.max(0, rect.top) : Math.max(0, window.innerHeight - rect.bottom);
+    popup.style.left = "";
+    popup.style.top = "";
+    popup.style.maxHeight = `${maxHeight}px`;
+    const left = Math.max(0, Math.min(rect.right - popup.offsetWidth, width - popup.offsetWidth));
+    const top = openPlace === "above" ? Math.max(0, rect.top - popup.offsetHeight) : rect.bottom;
+    popup.style.left = `${left}px`;
+    popup.style.top = `${top}px`;
+  };
+
+  const menuItem = (
+    labelText: string,
+    swatch: string,
+    commandId: string,
+    enabled: boolean,
+    run: () => void,
+    tag?: string,
+  ): HTMLButtonElement => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "menu-item";
+    button.role = "menuitem";
+    button.tabIndex = -1;
+    button.dataset.command = commandId;
+    button.ariaDisabled = String(!enabled);
+
+    const label = document.createElement("span");
+    const box = document.createElement("span");
+    box.className = "menu-swatch";
+    box.style.background = swatch;
+    label.append(box, labelText);
+
+    const extra = document.createElement("span");
+    extra.className = "menu-shortcut";
+    extra.textContent = tag ?? "";
+
+    button.append(label, extra);
+    button.addEventListener("pointerenter", (event) => {
+      if (event.pointerType === "mouse") button.focus({ preventScroll: true });
+    });
+    button.addEventListener("click", () => {
+      if (button.ariaDisabled === "true") return;
+      closePopup();
+      (document.activeElement as HTMLElement | null)?.blur();
+      run();
+    });
+    return button;
+  };
+
+  const renderPopup = (force = false) => {
+    if (!openAnchor) return;
+    const people = presence.people();
+    const self = presence.identity;
+    const key = [
+      `${self.color}:${self.name}`,
+      ...people.map((p) => `${p.peer}:${p.color}:${p.name}:${p.view ? 1 : 0}`),
+    ].join("\0");
+    if (!force && key === popupKey) return;
+    popupKey = key;
+
+    const activeCommand =
+      document.activeElement instanceof HTMLElement && popup.contains(document.activeElement)
+        ? document.activeElement.dataset.command
+        : undefined;
+
+    const nodes: Node[] = [
+      menuItem(self.name, hex(self.color), "room.set-name", true, openNameDialog, "you"),
+    ];
+    if (people.length > 0) {
+      const sep = document.createElement("hr");
+      sep.className = "menu-separator";
+      sep.role = "separator";
+      nodes.push(sep);
+      for (const { peer, name, color, view: peerView } of people) {
+        nodes.push(
+          menuItem(name, hex(color), command(peer), Boolean(peerView), () => center(peer)),
+        );
+      }
+    }
+    popup.replaceChildren(...nodes);
+    positionPopup();
+    if (activeCommand) {
+      popupItems()
+        .find((b) => b.dataset.command === activeCommand)
+        ?.focus({ preventScroll: true });
+    }
+  };
+
+  const openPopup = (
+    anchor: HTMLButtonElement,
+    place: "below" | "above",
+    focus?: "first" | "last",
+  ) => {
+    closePopup();
+    openAnchor = anchor;
+    openPlace = place;
+    anchor.ariaExpanded = "true";
+    popup.hidden = false;
+    renderPopup(true);
+    const items = popupItems();
+    (focus === "last" ? items.at(-1) : focus === "first" ? items[0] : undefined)?.focus();
+  };
+
+  const peopleMenu: PeopleMenu = {
+    bind: (button, place) => {
+      button.ariaHasPopup = "menu";
+      button.ariaExpanded = "false";
+      button.addEventListener("click", (event) => {
+        if (openAnchor === button) closePopup();
+        else openPopup(button, place, event.detail === 0 ? "first" : undefined);
+      });
+      button.addEventListener("keydown", (event) => {
+        if (event.key === "ArrowDown") openPopup(button, place, "first");
+        else if (event.key === "ArrowUp") openPopup(button, place, "last");
+        else if (event.key === "Escape" && openAnchor === button) closePopup();
+        else return;
+        event.preventDefault();
+        event.stopPropagation();
+      });
+    },
+    close: (button) => {
+      if (openAnchor === button) closePopup();
+    },
+  };
+  peopleMenu.bind(count, "below");
+
+  popup.addEventListener("keydown", (event) => {
+    const items = popupItems();
+    if (!items.length) return;
+    const index = items.indexOf(event.target as HTMLButtonElement);
+    switch (event.key) {
+      case "ArrowDown":
+        items[wrap(index + 1, items.length)]?.focus();
+        break;
+      case "ArrowUp":
+        items[wrap(index < 0 ? items.length - 1 : index - 1, items.length)]?.focus();
+        break;
+      case "Home":
+        items[0]?.focus();
+        break;
+      case "End":
+        items.at(-1)?.focus();
+        break;
+      case "Enter":
+      case " ":
+        if (index >= 0) items[index]?.click();
+        else return;
+        break;
+      case "Escape": {
+        const trigger = openAnchor;
+        closePopup();
+        trigger?.focus();
+        break;
+      }
+      default:
+        return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+  });
+
+  document.addEventListener(
+    "pointerdown",
+    (event) => {
+      if (!openAnchor) return;
+      const target = event.target as Node;
+      if (!popup.contains(target) && !openAnchor.contains(target)) closePopup();
+    },
+    true,
+  );
+  document.addEventListener("keydown", (event) => {
+    if (!openAnchor || event.key !== "Escape") return;
+    const trigger = openAnchor;
+    const restore =
+      document.activeElement instanceof Node &&
+      (popup.contains(document.activeElement) || trigger.contains(document.activeElement));
+    closePopup();
+    if (restore) trigger.focus();
+    event.preventDefault();
+    event.stopPropagation();
+  });
+  popup.addEventListener("focusout", (event) => {
+    const next = event.relatedTarget as Node | null;
+    if (next && !popup.contains(next) && !openAnchor?.contains(next)) closePopup();
+  });
+  window.addEventListener("resize", closePopup);
+  window.addEventListener("hashchange", closePopup);
+
   const list = (people: Person[]) => {
     const same =
       people.length === listed.length &&
@@ -246,11 +479,13 @@ export function bindPresence(canvas: HTMLElement, view: PresenceView): Presence 
     });
     const n = people.length + 1;
     count.hidden = people.length === 0;
+    if (people.length === 0) peopleMenu.close(count);
     countText.textContent = String(n);
     count.title = `${n} people here`;
+    count.ariaLabel = `${n} people here`;
   };
 
-  const hex = (color: number) => PALETTE[color]?.hex ?? "#000080";
+  presence.onIdentity(() => renderPopup());
   presence.onChange(() => {
     const people = presence.people();
     view.setDrafts(presence.remoteDrafts(), "remote");
@@ -264,7 +499,8 @@ export function bindPresence(canvas: HTMLElement, view: PresenceView): Presence 
     );
     view.setLasers(presence.lasers().map(({ color, strokes }) => ({ color: hex(color), strokes })));
     list(people);
+    renderPopup();
   });
   presence.onReaction(({ emoji, x, y }) => view.addReaction(emoji, x, y));
-  return presence;
+  return { presence, peopleMenu };
 }

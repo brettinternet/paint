@@ -1,6 +1,7 @@
 import { registerCommand, runCommand } from "../commands/registry";
 import { nextStrategyHash } from "../room";
 import type { ConnectionState } from "../sync/connection";
+import type { PeopleMenu } from "./people";
 import { showMessage } from "./status";
 
 const NEXT_NETWORK = "room.next-network";
@@ -29,7 +30,7 @@ function describe(state: ConnectionState): [text: string, short: string] {
  * (phone layout). Tapping the indicator shows the full sentence. When every signaling relay
  * failed, both offer "Try another network". Returns the setter.
  */
-export function bindConnection(): (state: ConnectionState) => void {
+export function bindConnection(peopleMenu?: PeopleMenu): (state: ConnectionState) => void {
   let offer = false;
   // The strategy is part of the link, so switching is always the user's call (SPEC "Networking").
   registerCommand({
@@ -45,13 +46,18 @@ export function bindConnection(): (state: ConnectionState) => void {
 
   const status = document.createElement("span");
   status.role = "status";
+  const people = document.createElement("button");
+  people.type = "button";
+  people.className = "people-status";
+  people.hidden = true;
+  peopleMenu?.bind(people, "above");
   const next = document.createElement("button");
   next.type = "button";
   next.className = "next-network";
   next.textContent = "Try another network";
   next.dataset.command = NEXT_NETWORK;
   next.addEventListener("click", () => runCommand(NEXT_NETWORK));
-  document.querySelector('[data-slot="people"]')?.append(status, next);
+  document.querySelector('[data-slot="people"]')?.append(status, people, next);
 
   const compact = document.createElement("button");
   compact.type = "button";
@@ -67,7 +73,12 @@ export function bindConnection(): (state: ConnectionState) => void {
     if (text === shown) return;
     shown = text;
     offer = state.kind === "failed" && state.reason === "relay";
+    const connected = state.kind === "connected";
     status.textContent = text;
+    status.hidden = connected;
+    people.textContent = text;
+    people.hidden = !connected;
+    if (!connected) peopleMenu?.close(people);
     next.hidden = !offer;
     compact.textContent = offer ? "Try another network" : short;
     compact.ariaLabel = offer ? `${text}. Try another network` : text;

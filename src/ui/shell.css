@@ -122,10 +122,35 @@ button[aria-disabled="true"] .icon {
   display: flex;
   align-items: center;
   gap: 2px;
+  min-height: 16px;
+  padding: 0 4px;
+  background: none;
+  box-shadow: none;
+  color: inherit;
 }
 
 .people[hidden] {
   display: none;
+}
+
+.people:focus-visible {
+  outline: 1px dotted #fff;
+  outline-offset: -2px;
+}
+
+@media (hover: hover) {
+  .people:hover:not([aria-expanded="true"]) {
+    box-shadow:
+      inset 1px 1px rgb(255 255 255 / 0.6),
+      inset -1px -1px rgb(0 0 0 / 0.4);
+  }
+}
+
+.people[aria-expanded="true"],
+.people:active:not(:disabled) {
+  box-shadow:
+    inset 1px 1px rgb(0 0 0 / 0.5),
+    inset -1px -1px rgb(255 255 255 / 0.5);
 }
 
 .next-network {
@@ -780,6 +805,45 @@ button[aria-disabled="true"] .icon {
   text-overflow: ellipsis;
 }
 
+.slot-people:has(.people-status:not([hidden])) {
+  padding: 0;
+}
+
+.people-status {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 2px 4px;
+  text-align: left;
+  background: none;
+  box-shadow: none;
+  white-space: nowrap;
+}
+
+.people-status[hidden] {
+  display: none;
+}
+
+.people-status:focus-visible {
+  outline-offset: -2px;
+}
+
+@media (hover: hover) {
+  .people-status:hover:not([aria-expanded="true"]) {
+    box-shadow:
+      inset 1px 1px #fff,
+      inset -1px -1px #808080;
+  }
+}
+
+.people-status[aria-expanded="true"],
+.people-status:active:not(:disabled) {
+  background: var(--dither);
+  box-shadow:
+    inset 1px 1px #808080,
+    inset -1px -1px #fff;
+}
+
 .coords,
 .zoom {
   font-variant-numeric: tabular-nums;
@@ -820,6 +884,12 @@ button[aria-disabled="true"] .icon {
   .share {
     min-height: 32px;
     padding: 0 12px;
+  }
+
+  .people {
+    min-width: 32px;
+    min-height: 32px;
+    padding: 0 6px;
   }
 
   .dialog-close {
