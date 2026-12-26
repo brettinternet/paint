@@ -7,12 +7,12 @@ milestone: m-2
 blocked_by: [PAINT-5]
 rank: b
 created: 2026-12-26T05:47:58Z
-updated: 2026-12-26T06:28:53Z
+updated: 2026-12-26T06:44:01Z
 ---
 
 Sync the document peer to peer with Trystero 0.27 (SPEC "Networking"). Pin the exact Trystero version: 0.27 is a recent rewrite of its API.
 
-- `joinRoom({appId: 'brettinternet/paint'}, roomId)` with the default Nostr strategy. Trystero publishes only SHA-256 topic hashes and encrypts signaling with AES-256-GCM keyed from the room, so the 256-bit room id is what keeps relays out.
+- `joinRoom({appId: 'brett.cloud/paint'}, roomId)` with the default Nostr strategy. Trystero publishes only SHA-256 topic hashes and encrypts signaling with AES-256-GCM keyed from the room, so the 256-bit room id is what keeps relays out.
 - One binary action `sync`: when a peer connects, both sides send a state vector and answer with the missing update; local updates are broadcast as they happen. No `y-protocols` and no `y-webrtc`.
 - Anti-entropy: state vectors are re-exchanged with each peer every 30 s, so a dropped message heals itself.
 - The Yjs logic sits behind a small transport interface (send, receive, peer joined). Trystero implements it here, an in-memory fake implements it in tests, and the relay implements it in M6.

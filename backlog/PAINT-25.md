@@ -7,7 +7,7 @@ milestone: m-4
 blocked_by: [PAINT-7]
 rank: o
 created: 2026-12-26T06:27:46Z
-updated: 2026-12-26T06:27:54Z
+updated: 2026-12-26T06:44:01Z
 ---
 
 Installed to a phone's home screen the app runs full screen, which gives the canvas the space the browser bars take, and it starts with no network. Installed apps are also exempt from Safari's seven-day storage eviction.
@@ -16,6 +16,7 @@ Installed to a phone's home screen the app runs full screen, which gives the can
 - Service worker: hashed assets cache-first, `index.html` network-first with a cache fallback, so a new deploy is picked up on the next load and a stale shell is never served forever.
 - iOS standalone meta tags; safe-area insets respected in standalone.
 - No install prompt of our own.
+- The site sits behind Cloudflare, which may cache the service worker script for up to 10 minutes; the update path must tolerate that.
 
 ## Acceptance criteria
 

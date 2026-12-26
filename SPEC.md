@@ -31,7 +31,7 @@ Not in scope: accounts, permissions, anti-aliased rendering, SVG export, image i
 ## Networking
 
 ```
-Trystero joinRoom({ appId: 'brettinternet/paint' }, roomId)     Nostr strategy, version pinned
+Trystero joinRoom({ appId: 'brett.cloud/paint' }, roomId)     Nostr strategy, version pinned
    ├─ action "sync"       Yjs state vectors and updates (binary)
    ├─ action "live"       cursors and in-progress strokes (ephemeral, ~30 Hz)
    ├─ user state "who"    name and color (low frequency)
@@ -255,18 +255,19 @@ public/            icons, fonts, Open Graph image, manifest
 
 ## Deploy
 
-- `vite.config.ts` sets `base: '/paint/'` (repo-name path on GitHub Pages).
+- The site is published at `https://brett.cloud/paint/`: a GitHub Pages project site under the owner's custom domain, proxied by Cloudflare. `vite.config.ts` sets `base: '/paint/'`.
 - A GitHub Actions workflow builds and publishes `dist/` with `actions/upload-pages-artifact` and `actions/deploy-pages` on every push to `main`.
-- The relay deploys separately with `wrangler deploy` from `relay/` (M6). The Pages build reads `VITE_RELAY_URL` from a repository variable.
+- The relay deploys separately with `wrangler deploy` from `relay/` (M6) to a route on the same zone, `brett.cloud/paint-relay/*`: same origin as the site, and reachable from networks that block `workers.dev`. The Pages build reads `VITE_RELAY_URL` from a repository variable.
+- Agents merge to `main` locally and push after `task ci` passes. Every push to `main` deploys.
 
 ## Milestones
 
 1. **Solo canvas.** Scaffold and Pages deploy, document model, tile rasterizer and camera, pointer and touch input, responsive Win98 shell, command registry and menus, pencil/line/rect/ellipse, select/move/delete, undo. Usable on a phone.
-2. **Multiplayer and sharing.** 256-bit hash rooms, Trystero + Yjs sync, cursors and live strokes, IndexedDB persistence, connection state and resume, share link/QR/share sheet, real-device pass.
+2. **Multiplayer and sharing.** 256-bit hash rooms, Trystero + Yjs sync, cursors and live strokes, IndexedDB persistence, connection state and resume, share link/QR/share sheet, scripted device pass (Chromium touch, WebKit, iOS Simulator).
 3. **Full toolbox.** Brush, spray can, eraser, fill bucket, text, PNG export with copy and share.
 4. **Productivity and install.** Copy/paste, duplicate, nudge, reorder, PWA.
 5. **Hardening.** Signaling strategy in the link, public lobby with safeguards, large-board performance pass.
-6. **Always-on relay.** Encrypted room log on a free Cloudflare Worker + Durable Object, client relay provider, TURN credentials, deploy.
+6. **Always-on relay.** Encrypted room log on a free Cloudflare Worker + Durable Object, client relay provider, TURN credentials, deploy. Ends with the one human real-device pass.
 
 ## Risks and open questions
 

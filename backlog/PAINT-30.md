@@ -7,13 +7,13 @@ milestone: m-6
 blocked_by: [PAINT-27, PAINT-28, PAINT-29]
 rank: x
 created: 2026-12-26T06:27:46Z
-updated: 2026-12-26T06:27:54Z
+updated: 2026-12-26T06:44:01Z
 ---
 
 Put the relay in production and connect the published site to it.
 
-- `.github/workflows/relay.yml`: on pushes to `main` that touch `relay/**`, run the relay tests, then `wrangler deploy` with the repository secret and variables. Actions pinned by SHA like `ci.yaml`.
-- After the first deploy, store the Worker URL as the repository variable `RELAY_URL`; the Pages build passes it as `VITE_RELAY_URL`, so nothing is hardcoded.
+- `.github/workflows/relay.yml`: on pushes to `main` that touch `relay/**`, run the relay tests, then `wrangler deploy` with the repository secret and variables. Deploy to the route `brett.cloud/paint-relay/*` (zone `brett.cloud`) rather than `workers.dev`, which some corporate networks block. Pass the TURN secrets with `wrangler deploy --secrets-file`, built from repository secrets in the job. Actions pinned by SHA like `ci.yaml`.
+- Set the repository variable `RELAY_URL` to `wss://brett.cloud/paint-relay` (`gh variable set`); the Pages build passes it as `VITE_RELAY_URL`, so nothing is hardcoded.
 - `scripts/relay-smoke.ts`: appends an encrypted entry to a throwaway room on a given relay URL and reads it back.
 - README and SPEC: state what the relay can and cannot see, its free-plan limits, and how a fork runs without it.
 

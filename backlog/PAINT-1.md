@@ -6,7 +6,7 @@ labels: [scaffold, deploy]
 milestone: m-1
 rank: 0h
 created: 2026-12-26T05:47:37Z
-updated: 2026-12-26T06:27:53Z
+updated: 2026-12-26T06:44:00Z
 ---
 
 Stand up the static app so every later item has a build, a test runner, and a deploy target.
@@ -16,10 +16,9 @@ Scope:
 - `package.json` (bun), strict `tsconfig.json`, `vite.config.ts` with `base: '/paint/'`, `index.html`, `src/main.ts`.
 - Taskfile targets `dev`, `build`, `typecheck`, and `test` (`bun test`); `task ci` gains typecheck, test, and build. CI installs what those need.
 - `.github/workflows/pages.yml`: build with the pinned mise toolchain, publish `dist/` with `actions/upload-pages-artifact` and `actions/deploy-pages` on push to `main`, actions pinned by SHA like `ci.yaml`.
-- Enable the `/node_modules/` copy-ignored entries in `.worktreeinclude` and `.config/wt.toml`.
 - Mobile baseline in `index.html`, so no later item retrofits it: viewport meta `width=device-width, initial-scale=1, viewport-fit=cover`; an app root sized `100dvh` with `overscroll-behavior: none` and `touch-action: none`; static title, description, and Open Graph tags with a placeholder preview image (SPEC "Sharing").
 
-Out of scope: drawing, chrome, networking. The repository has no remote yet, so the live deploy is verified in the "Publish the repository" item, not here.
+Out of scope: drawing, chrome, networking. The first live deploy is verified in PAINT-18. The site is published at `https://brett.cloud/paint/`; use that for absolute Open Graph URLs.
 
 ## Acceptance criteria
 
