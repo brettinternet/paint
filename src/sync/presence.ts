@@ -247,6 +247,7 @@ export class Presence {
   private laserPoints: number[] = [];
   private laserBase = 0;
   private chat: string | null = null;
+  private chatVersion = 0;
   private chatAllowed = true;
   private readonly flushes = new Set<() => void>();
   private readonly sends = new Set<(message: Live) => void>();
@@ -317,11 +318,15 @@ export class Presence {
     this.changed();
   }
 
-  /** This tab's chat text, shown beside its cursor on every peer, or null to close it. */
-  setChat(text: string | null): void {
+  /**
+   * This tab's chat text, shown beside its cursor on every peer, or null to close it. Pass
+   * `refresh: true` to resend the current text and reset peers' expiry timer (e.g. on Enter).
+   */
+  setChat(text: string | null, refresh = false): void {
     const next = (this.chatAllowed && chatText(text)) || null;
-    if (next === this.chat) return;
+    if (next === this.chat && (!refresh || !next)) return;
     this.chat = next;
+    this.chatVersion++;
     this.changedLocal();
   }
 
@@ -419,6 +424,7 @@ export class Presence {
     /** Points of the current laser stroke sent, counting those before `laserPoints`. */
     let sentLaser = this.laserBase + this.laserPoints.length / 2;
     let sentChat: string | null = null;
+    let sentChatVersion = this.chatVersion;
     /** Shapes this tab committed while its drafts were open. */
     const committed = new Set<string>();
     let lastSend = Number.NEGATIVE_INFINITY;
@@ -456,7 +462,7 @@ export class Presence {
       else if (sentLaser < this.laserBase + laser.length / 2) {
         message.l = laser.slice(Math.max(0, 2 * (sentLaser - this.laserBase)));
       }
-      if (this.chat !== sentChat) message.t = this.chat;
+      if (this.chat !== sentChat || this.chatVersion !== sentChatVersion) message.t = this.chat;
       if (Object.keys(message).length === 0) return;
       sentCursor = c && [c[0], c[1]];
       sentView = v && [v[0], v[1]];
@@ -464,6 +470,7 @@ export class Presence {
       sentLaserId = this.laserId;
       sentLaser = this.laserBase + laser.length / 2;
       sentChat = this.chat;
+      sentChatVersion = this.chatVersion;
       send(message);
     };
     const schedule = () => {

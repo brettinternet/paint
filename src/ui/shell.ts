@@ -28,6 +28,25 @@ const undoArt = [
   "................",
 ];
 
+const chatArt = [
+  "................",
+  "................",
+  "...kkkkkkkkkk...",
+  "..kwwwwwwwwwwk..",
+  ".kwwwwwwwwwwwwk.",
+  ".kwwkkkkkkkkwwk.",
+  ".kwwwwwwwwwwwwk.",
+  ".kwwkkkkkkwwwwk.",
+  ".kwwwwwwwwwwwwk.",
+  "..kwwwwwwwwwwk..",
+  "...kkwwwwkkkk...",
+  "....kwwwk.......",
+  "....kwwk........",
+  "....kwk.........",
+  "....kk..........",
+  "................",
+];
+
 function element(tag: string, className: string, ...children: (Node | string)[]): HTMLElement {
   const node = document.createElement(tag);
   node.className = className;
@@ -58,6 +77,8 @@ export function mountShell(root: HTMLElement): void {
     shareButton(),
   );
 
+  const chatButton = commandButton("room.chat", pixelIcon(chatArt));
+  chatButton.hidden = true;
   const menubar = element(
     "nav",
     "menubar",
@@ -65,6 +86,7 @@ export function mountShell(root: HTMLElement): void {
     element(
       "div",
       "history",
+      chatButton,
       commandButton("edit.undo", pixelIcon(undoArt)),
       commandButton("edit.redo", pixelIcon(mirror(undoArt))),
     ),
