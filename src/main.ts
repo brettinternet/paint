@@ -78,6 +78,14 @@ requestAnimationFrame(() => {
   });
 });
 
+// Offline start and installability (src/sw.js). `updateViaCache: "none"` checks the script past
+// the HTTP cache on every load.
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  navigator.serviceWorker
+    .register(`${import.meta.env.BASE_URL}sw.js`, { updateViaCache: "none" })
+    .catch(() => {});
+}
+
 if (import.meta.env.DEV) {
   const seed = Number(new URLSearchParams(location.search).get("seed"));
   if (seed > 0) {
