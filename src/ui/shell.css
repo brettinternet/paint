@@ -1,0 +1,393 @@
+@font-face {
+  font-family: "Pixelify Sans";
+  src: url("./fonts/pixelify-sans-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Pixelify Sans";
+  src: url("./fonts/pixelify-sans-latin-700-normal.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+}
+
+:root {
+  --face: #c0c0c0;
+  --raised:
+    inset -1px -1px #000, inset 1px 1px #fff, inset -2px -2px #808080, inset 2px 2px #dfdfdf;
+  --pressed:
+    inset -1px -1px #fff, inset 1px 1px #000, inset -2px -2px #dfdfdf, inset 2px 2px #808080;
+  --sunken:
+    inset -1px -1px #fff, inset 1px 1px #808080, inset -2px -2px #dfdfdf, inset 2px 2px #000;
+  --dither: repeating-conic-gradient(#fff 0 25%, var(--face) 0 50%) 0 0 / 2px 2px;
+  --tool-w: 25px;
+  --tool-h: 25px;
+  --cell-w: 16px;
+  --cell-h: 16px;
+  --icon: 16px;
+
+  font:
+    13px "Pixelify Sans",
+    "MS Sans Serif",
+    Tahoma,
+    system-ui,
+    sans-serif;
+  color: #000;
+  -webkit-font-smoothing: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.window {
+  box-sizing: border-box;
+  height: 100%;
+  position: relative;
+  display: grid;
+  grid-template:
+    "title title" auto
+    "menu menu" auto
+    "tools view" auto
+    "options view" 1fr
+    "palette palette" auto
+    "status status" auto
+    / auto minmax(0, 1fr);
+  gap: 2px;
+  padding: max(2px, env(safe-area-inset-top)) max(2px, env(safe-area-inset-right))
+    max(2px, env(safe-area-inset-bottom)) max(2px, env(safe-area-inset-left));
+  background: var(--face);
+  overflow: hidden;
+}
+
+.icon {
+  display: block;
+  width: var(--icon);
+  height: var(--icon);
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+
+.titlebar .icon {
+  --icon: 16px;
+}
+
+button {
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--face);
+  box-shadow: var(--raised);
+  font: inherit;
+  color: inherit;
+  touch-action: manipulation;
+}
+
+button:focus-visible {
+  outline: 1px dotted #000;
+  outline-offset: -4px;
+}
+
+button:active:not(:disabled),
+button[aria-pressed="true"] {
+  box-shadow: var(--pressed);
+}
+
+button:disabled .icon {
+  opacity: 0.4;
+}
+
+.titlebar {
+  grid-area: title;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 20px;
+  padding: 0 3px;
+  background: linear-gradient(90deg, #000080, #1084d0);
+  color: #fff;
+}
+
+.title {
+  flex: 1;
+  margin: 0;
+  font-size: inherit;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.slot-connection,
+.slot-share {
+  display: flex;
+  align-items: center;
+}
+
+.menubar {
+  grid-area: menu;
+  display: flex;
+  align-items: center;
+  min-height: 20px;
+}
+
+.slot-menus {
+  flex: 1;
+  display: flex;
+}
+
+.history {
+  display: none;
+  gap: 2px;
+}
+
+.command {
+  width: var(--tool-w);
+  height: var(--tool-h);
+}
+
+.toolbox {
+  grid-area: tools;
+  display: grid;
+  grid-template-columns: repeat(2, var(--tool-w));
+  grid-auto-rows: var(--tool-h);
+  justify-content: center;
+  align-content: start;
+  padding: 2px;
+}
+
+.tool[aria-pressed="true"] {
+  background: var(--dither);
+}
+
+.options {
+  grid-area: options;
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 4px;
+  padding: 4px;
+  box-shadow: var(--sunken);
+  min-height: 40px;
+  max-height: 100%;
+  overflow: auto;
+  /* The toolbox alone sets the column width. */
+  contain: inline-size;
+}
+
+.option {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.choice {
+  min-width: var(--tool-w);
+  min-height: 20px;
+  box-shadow: none;
+}
+
+.choice[aria-pressed="true"] {
+  background: #000080;
+  box-shadow: none;
+}
+
+.choice[aria-pressed="true"] .icon {
+  filter: invert(1);
+}
+
+.viewport {
+  grid-area: view;
+  min-height: 0;
+  background: #fff;
+  box-shadow: var(--sunken);
+}
+
+.palette {
+  grid-area: palette;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px;
+}
+
+.swatch {
+  position: relative;
+  width: calc(2 * var(--cell-h));
+  height: calc(2 * var(--cell-h));
+  box-shadow: var(--sunken);
+  background: var(--dither);
+}
+
+.swatch:active:not(:disabled) {
+  box-shadow: var(--sunken);
+}
+
+.swatch span {
+  position: absolute;
+  width: 50%;
+  height: 50%;
+  box-shadow:
+    inset 1px 1px #fff,
+    inset -1px -1px #808080,
+    0 0 0 1px #000;
+}
+
+.swatch-primary {
+  left: 20%;
+  top: 20%;
+}
+
+.swatch-secondary {
+  right: 20%;
+  bottom: 20%;
+}
+
+.colors {
+  display: grid;
+  grid-template-columns: repeat(8, var(--cell-w));
+  grid-auto-rows: var(--cell-h);
+}
+
+.color {
+  background: var(--color);
+  box-shadow: var(--sunken);
+}
+
+.color:focus-visible {
+  outline-color: #808080;
+  outline-offset: -3px;
+}
+
+.color:active:not(:disabled) {
+  box-shadow: var(--sunken);
+}
+
+.statusbar {
+  grid-area: status;
+  display: grid;
+  grid-template-columns: 1fr repeat(3, minmax(64px, auto));
+  gap: 2px;
+  min-height: 20px;
+}
+
+.statusbar > * {
+  padding: 2px 4px;
+  box-shadow:
+    inset -1px -1px #fff,
+    inset 1px 1px #808080;
+}
+
+@media (pointer: coarse) {
+  :root {
+    --tool-w: 40px;
+    --tool-h: 44px;
+    --cell-w: 36px;
+    --cell-h: 28px;
+    --icon: 32px;
+  }
+
+  .menubar {
+    min-height: 44px;
+  }
+
+  .history {
+    display: flex;
+  }
+
+  .choice {
+    min-width: 32px;
+    min-height: 44px;
+  }
+
+  .swatch {
+    width: 48px;
+  }
+}
+
+/* A landscape phone is short: lay the toolbox out in two rows and drop the status bar. */
+@media (pointer: coarse) and (max-height: 600px) {
+  .toolbox {
+    grid-template-columns: repeat(5, var(--tool-w));
+  }
+}
+
+@media (pointer: coarse) and (max-height: 500px) {
+  .statusbar {
+    display: none;
+  }
+}
+
+/* Phone portrait. Must match PHONE_LAYOUT in toolbox.ts. */
+@media (orientation: portrait) and (max-width: 639.98px) {
+  .window {
+    grid-template:
+      "title" auto
+      "menu" auto
+      "view" minmax(0, 1fr)
+      "tools" auto
+      "palette" auto
+      / minmax(0, 1fr);
+  }
+
+  .document,
+  .statusbar {
+    display: none;
+  }
+
+  .history {
+    display: flex;
+  }
+
+  .toolbox {
+    display: flex;
+    justify-content: space-between;
+  }
+
+  .tool {
+    flex: 1 1 0;
+    min-width: 32px;
+    max-width: 44px;
+    height: var(--tool-h);
+  }
+
+  .options {
+    position: absolute;
+    grid-area: tools;
+    bottom: 100%;
+    left: 0;
+    z-index: 1;
+    margin: 0 0 2px;
+    max-height: none;
+    contain: none;
+    background: var(--face);
+    box-shadow:
+      var(--raised),
+      2px 2px 0 #000;
+  }
+
+  .options:not(.open) {
+    display: none;
+  }
+
+  .option {
+    flex-wrap: nowrap;
+    justify-content: start;
+  }
+
+  .palette {
+    justify-content: center;
+  }
+}
+
+@media (orientation: portrait) and (max-width: 379.98px) {
+  .tool {
+    --icon: 16px;
+  }
+}
