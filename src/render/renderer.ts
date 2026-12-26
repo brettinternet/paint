@@ -1,9 +1,8 @@
 import type { PaintDoc, Shape } from "../doc";
-import { PALETTE } from "../palette";
-import { EMOJI_SIZE, emojiPixels, onEmojiLoad } from "../raster/emoji";
+import { drawNativeEmoji, EMOJI_SIZE } from "../raster/emoji";
 import { rgbaTable } from "../raster/palette";
 import { EMPTY, type Raster } from "../raster/raster";
-import { type Bounds, drawShape, drawsEmoji, shapeBounds } from "../raster/shape";
+import { type Bounds, drawShape, drawsEmoji, shapeBounds, shapeEmojis } from "../raster/shape";
 import { getSticker, STICKER_FPS } from "../raster/stickers";
 import { LASER_MS, type LaserStroke } from "../sync/presence";
 import { type Camera, clampZoom, DEFAULT_ZOOM, settle } from "./camera";
@@ -73,6 +72,16 @@ const animates = (shape: Shape) =>
 
 /** Palette colors light enough to need black text. */
 const LIGHT = new Set(["#ffff00", "#00ff00", "#00ffff"]);
+
+const UI_FONT = 'Tahoma, "MS Sans Serif", "Segoe UI", Arial, sans-serif';
+
+function clipBounds(a: Bounds, b: Bounds): Bounds | undefined {
+  const x0 = Math.max(a.x0, b.x0);
+  const y0 = Math.max(a.y0, b.y0);
+  const x1 = Math.min(a.x1, b.x1);
+  const y1 = Math.min(a.y1, b.y1);
+  return x0 < x1 && y0 < y1 ? { x0, y0, x1, y1 } : undefined;
+}
 
 export type RenderStats = {
   /** Frames that drew to the canvas. */
@@ -147,13 +156,6 @@ export class Renderer {
       budgetBytes,
     };
     this.observeSize();
-    // Emoji drew as placeholders until the table arrived.
-    this.cleanup.push(
-      onEmojiLoad(() => {
-        this.index.redraw(drawsEmoji);
-        this.invalidate();
-      }),
-    );
     // The sticker clock stops while the tab is hidden or motion is reduced; a frame restarts it.
     const onVisibility = () => {
       if (!document.hidden) this.invalidate();
@@ -327,7 +329,16 @@ export class Renderer {
     this.dpr = dpr;
     this.canvas.width = width;
     this.canvas.height = height;
-    this.setCamera(this.camera);
+    const [ax, ay] = [width / dpr / 2, height / dpr / 2];
+    this.camera = settle(this.camera, dpr, ax, ay);
+    for (const fn of this.cameraListeners) fn(this.getCamera());
+    // Resizing clears the alpha:false backing store to black; redraw synchronously before paint
+    // so window resize never flashes.
+    if (this.frame) {
+      cancelAnimationFrame(this.frame);
+      this.frame = 0;
+    }
+    this.render();
   }
 
   private readonly render = () => {
@@ -464,15 +475,19 @@ export class Renderer {
         ctx.drawImage(entry.canvas, x0, y0, dx((tx + 1) * TILE) - x0, dy((ty + 1) * TILE) - y0);
       }
     }
-    const stickers = this.index.visibleStickers(this.viewBounds());
+    const viewBounds = this.viewBounds();
+    this.drawCommittedEmojis(viewBounds, dx, dy);
+    const stickers = this.index.visibleStickers(viewBounds);
     for (const shape of stickers) this.drawSticker(shape, tick, dx, dy);
-    const draft = this.rasterizeDrafts(tick);
+    const drafts = [...this.drafts.values()].flat();
+    const draft = this.rasterizeDrafts(drafts, viewBounds, tick);
     if (draft) {
       const { x0, y0, x1, y1 } = draft;
       const w = x1 - x0;
       const h = y1 - y0;
       ctx.drawImage(this.draftCanvas, 0, 0, w, h, dx(x0), dy(y0), dx(x1) - dx(x0), dy(y1) - dy(y0));
     }
+    this.drawDraftEmojis(drafts, viewBounds, dx, dy, tick);
     this.drawOverlay(dx, dy);
     this.drawLasers(dx, dy);
     this.drawCursors(dx, dy);
@@ -579,7 +594,7 @@ export class Renderer {
   /** `text` on a black-edged tag in `color` with its top-left at device px (x, y). */
   private drawTag(text: string, color: string, x: number, y: number, s: number): void {
     const { ctx } = this;
-    ctx.font = `${12 * s}px "Pixelify Sans", sans-serif`;
+    ctx.font = `${11 * s}px ${UI_FONT}`;
     ctx.textBaseline = "middle";
     const w = Math.ceil(ctx.measureText(text).width) + 6 * s;
     const h = 15 * s;
@@ -636,44 +651,124 @@ export class Renderer {
   }
 
   /**
-   * Each reaction's emoji centered on its point, rising and fading; with reduced motion it only
-   * fades. Keeps drawing frames while any is showing.
+   * Each reaction's native emoji centered on its point, rising and fading; with reduced motion it
+   * only fades. Keeps drawing frames while any is showing.
    */
   private drawReactions(dx: (wx: number) => number, dy: (wy: number) => number): void {
     const now = performance.now();
     this.reactions = this.reactions.filter((r) => now - r.start < REACTION_MS);
     if (!this.reactions.length) return;
     const { ctx } = this;
-    const s = Math.max(1, Math.round(this.dpr)) * REACTION_SCALE;
-    const half = (EMOJI_SIZE * s) / 2;
+    const size = EMOJI_SIZE * Math.max(1, Math.round(this.dpr)) * REACTION_SCALE;
+    const half = size / 2;
     const still = this.reducedMotion.matches;
     for (const r of this.reactions) {
-      const pixels = emojiPixels(r.emoji);
-      if (!pixels) continue;
       const t = (now - r.start) / REACTION_MS;
       const rise = still ? 0 : Math.round(t * REACTION_RISE * this.dpr);
       const left = dx(r.x + 0.5) - half;
       const top = dy(r.y + 0.5) - half - rise;
       ctx.globalAlpha = 1 - t;
-      for (let i = 0; i < pixels.length; i++) {
-        const hex = PALETTE[pixels[i] as number]?.hex;
-        if (!hex) continue;
-        ctx.fillStyle = hex;
-        ctx.fillRect(left + (i % EMOJI_SIZE) * s, top + Math.floor(i / EMOJI_SIZE) * s, s, s);
-      }
+      drawNativeEmoji(ctx, r.emoji, left, top, size, size);
     }
     ctx.globalAlpha = 1;
     this.invalidate();
   }
 
   /**
+   * Rasterizes `shapes` over world box `b` into the shared draft canvas and blits them to the
+   * viewport. Used for both drafts and higher-z shapes that overlap a native emoji.
+   */
+  private blitRegion(
+    shapes: readonly Shape[],
+    b: Bounds,
+    dx: (wx: number) => number,
+    dy: (wy: number) => number,
+    tick: number,
+  ): void {
+    const w = b.x1 - b.x0;
+    const h = b.y1 - b.y0;
+    if (w <= 0 || h <= 0) return;
+    if (this.draftBuffer.length < w * h) this.draftBuffer = new Uint8Array(w * h);
+    const r: Raster = {
+      data: this.draftBuffer.subarray(0, w * h),
+      x: b.x0,
+      y: b.y0,
+      width: w,
+      height: h,
+    };
+    r.data.fill(EMPTY);
+    for (const shape of shapes) drawShape(r, shape, tick);
+    if (this.draftImage?.width !== w || this.draftImage.height !== h)
+      this.draftImage = new ImageData(w, h);
+    const pixels = new Uint32Array(this.draftImage.data.buffer);
+    const table = this.transparent;
+    for (let i = 0; i < r.data.length; i++) pixels[i] = table[r.data[i] as number] as number;
+    const c = this.draftCanvas;
+    if (c.width < w || c.height < h) {
+      c.width = Math.max(c.width, w);
+      c.height = Math.max(c.height, h);
+    }
+    this.draftCtx.putImageData(this.draftImage, 0, 0);
+    this.ctx.drawImage(c, 0, 0, w, h, dx(b.x0), dy(b.y0), dx(b.x1) - dx(b.x0), dy(b.y1) - dy(b.y0));
+  }
+
+  /** Draws committed native emojis at full resolution, keeping higher-z shapes painted over them. */
+  private drawCommittedEmojis(
+    view: Bounds,
+    dx: (wx: number) => number,
+    dy: (wy: number) => number,
+  ): void {
+    const shapes = this.index.visibleEmojiShapes(view);
+    if (!shapes.length) return;
+    for (const shape of shapes) {
+      for (const e of shapeEmojis(shape)) {
+        const clip = clipBounds(view, { x0: e.x, y0: e.y, x1: e.x + e.size, y1: e.y + e.size });
+        if (!clip) continue;
+        const x0 = dx(e.x);
+        const y0 = dy(e.y);
+        drawNativeEmoji(this.ctx, e.cluster, x0, y0, dx(e.x + e.size) - x0, dy(e.y + e.size) - y0);
+        const above = this.index.visibleAbove(shape, clip);
+        if (above.length) this.blitRegion(above, clip, dx, dy, 0);
+      }
+    }
+  }
+
+  /** Draws native emojis inside drafts, keeping later drafts painted over them. */
+  private drawDraftEmojis(
+    drafts: readonly Shape[],
+    view: Bounds,
+    dx: (wx: number) => number,
+    dy: (wy: number) => number,
+    tick: number,
+  ): void {
+    for (let i = 0; i < drafts.length; i++) {
+      const shape = drafts[i] as Shape;
+      if (!drawsEmoji(shape)) continue;
+      for (const e of shapeEmojis(shape)) {
+        const clip = clipBounds(view, { x0: e.x, y0: e.y, x1: e.x + e.size, y1: e.y + e.size });
+        if (!clip) continue;
+        const x0 = dx(e.x);
+        const y0 = dy(e.y);
+        drawNativeEmoji(this.ctx, e.cluster, x0, y0, dx(e.x + e.size) - x0, dy(e.y + e.size) - y0);
+        const above = drafts.slice(i + 1).filter((s) => {
+          const b = shapeBounds(s);
+          return b !== undefined && clipBounds(b, clip) !== undefined;
+        });
+        if (above.length) this.blitRegion(above, clip, dx, dy, tick);
+      }
+    }
+  }
+
+  /**
    * Rasterizes the drafts' visible part, stickers at frame `tick`, into the top-left of the draft
    * canvas. `animated` reports an animated sticker among them.
    */
-  private rasterizeDrafts(tick: number): (Bounds & { animated: boolean }) | undefined {
-    const drafts = [...this.drafts.values()].flat();
+  private rasterizeDrafts(
+    drafts: readonly Shape[],
+    view: Bounds,
+    tick: number,
+  ): (Bounds & { animated: boolean }) | undefined {
     if (!drafts.length) return undefined;
-    const view = this.viewBounds();
     const b: Bounds = {
       x0: Number.POSITIVE_INFINITY,
       y0: Number.POSITIVE_INFINITY,

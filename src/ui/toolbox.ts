@@ -1,8 +1,7 @@
 import { getCommand, isEnabled, onCommandsChanged } from "../commands/registry";
-import { EMOJI_SIZE, emojiPixels, onEmojiLoad } from "../raster/emoji";
-import { getTools, type Tool, toolCommand } from "../tools/registry";
+import { getTools, type Tool, type ToolOption, toolCommand } from "../tools/registry";
 import { commandButton } from "./button";
-import { iconImage, paletteIcon, swatchIcon } from "./icon";
+import { iconImage, swatchIcon } from "./icon";
 import { getState, setState, setToolOption, subscribe } from "./store";
 
 /** Must match the phone block in shell.css. */
@@ -28,6 +27,7 @@ export function createToolbox(): { toolbox: HTMLElement; options: HTMLElement } 
 
   let open = false;
   let renderedTool: string | undefined;
+  let optionGroups: { option: ToolOption; group: HTMLElement }[] = [];
 
   const actions = new Map(
     getTools().map((tool) => [
@@ -98,40 +98,44 @@ export function createToolbox(): { toolbox: HTMLElement; options: HTMLElement } 
     if (renderedTool !== current.tool.id) {
       renderedTool = current.tool.id;
       options.ariaLabel = `${current.tool.label} options`;
-      options.replaceChildren(
-        ...current.tool.options.map((option) => {
-          const group = document.createElement("div");
-          group.className = "option";
-          group.role = "group";
-          group.ariaLabel = option.label;
-          group.dataset.key = option.key;
-          const choices = option.toggle ? option.choices.slice(1, 2) : option.choices;
-          for (const choice of choices) {
-            const button = document.createElement("button");
-            button.type = "button";
-            button.className = "choice";
-            button.dataset.key = option.key;
-            button.dataset.value = String(choice.value);
-            button.ariaLabel = choice.label;
-            button.title = choice.label;
-            const pixels = choice.emoji && emojiPixels(choice.emoji);
-            if (option.cells) button.classList.add("cell");
-            if (choice.color !== undefined) button.classList.add("color");
-            if (pixels) button.append(iconImage(paletteIcon(pixels, EMOJI_SIZE)));
-            else if (choice.color !== undefined) button.append(iconImage(swatchIcon(choice.color)));
-            else if (choice.icon) button.append(iconImage(choice.icon));
-            else button.textContent = choice.emoji ?? choice.label;
-            button.addEventListener("click", () => {
-              const off = option.choices[0];
-              const on = getState().options[current.tool.id]?.[option.key] === choice.value;
-              const value = option.toggle && on && off ? off.value : choice.value;
-              setToolOption(current.tool.id, option.key, value);
-            });
-            group.append(button);
+      optionGroups = current.tool.options.map((option) => {
+        const group = document.createElement("div");
+        group.className = "option";
+        group.role = "group";
+        group.ariaLabel = option.label;
+        group.dataset.key = option.key;
+        const choices = option.toggle ? option.choices.slice(1, 2) : option.choices;
+        for (const choice of choices) {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "choice";
+          button.dataset.key = option.key;
+          button.dataset.value = String(choice.value);
+          button.ariaLabel = choice.label;
+          button.title = choice.label;
+          if (option.cells) button.classList.add("cell");
+          if (choice.color !== undefined) button.classList.add("color");
+          if (choice.emoji) {
+            button.classList.add("emoji");
+            button.textContent = choice.emoji;
+          } else if (choice.color !== undefined) {
+            button.append(iconImage(swatchIcon(choice.color)));
+          } else if (choice.icon) {
+            button.append(iconImage(choice.icon));
+          } else {
+            button.textContent = choice.label;
           }
-          return group;
-        }),
-      );
+          button.addEventListener("click", () => {
+            const off = option.choices[0];
+            const on = getState().options[current.tool.id]?.[option.key] === choice.value;
+            const value = option.toggle && on && off ? off.value : choice.value;
+            setToolOption(current.tool.id, option.key, value);
+          });
+          group.append(button);
+        }
+        return { option, group };
+      });
+      options.replaceChildren(...optionGroups.map(({ group }) => group));
       const buttons = actions.get(current.tool) ?? [];
       actionGroup.replaceChildren(...buttons);
       if (buttons.length) options.append(actionGroup);
@@ -139,9 +143,8 @@ export function createToolbox(): { toolbox: HTMLElement; options: HTMLElement } 
     for (const button of actions.get(current.tool) ?? []) {
       button.hidden = !enabled(button.dataset.command ?? "");
     }
-    for (const option of current.tool.options) {
-      const group = options.querySelector<HTMLElement>(`.option[data-key="${option.key}"]`);
-      if (group) group.hidden = option.shown ? !option.shown(values) : false;
+    for (const { option, group } of optionGroups) {
+      group.hidden = option.shown ? !option.shown(values) : false;
     }
     for (const button of options.querySelectorAll<HTMLButtonElement>(".choice")) {
       const key = button.dataset.key ?? "";
@@ -169,11 +172,6 @@ export function createToolbox(): { toolbox: HTMLElement; options: HTMLElement } 
 
   subscribe(render);
   onCommandsChanged(render);
-  // Emoji choices showed as text until the table arrived.
-  onEmojiLoad(() => {
-    renderedTool = undefined;
-    render();
-  });
   render();
   return { toolbox, options };
 }

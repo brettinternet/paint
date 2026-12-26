@@ -2,7 +2,7 @@
 import type { Shape } from "../doc";
 import { FILL_WINDOW, type FillRegion, floodFill } from "./fill";
 import { createRaster, EMPTY } from "./raster";
-import { drawShape, loadEmojiFor } from "./shape";
+import { drawShape } from "./shape";
 
 export type FillRequest = { id: number; shapes: Shape[]; x: number; y: number; color: number };
 export type FillResponse = { id: number; result: FillRegion | "same" | "open" };
@@ -15,9 +15,7 @@ const scope = globalThis as unknown as {
   postMessage(message: FillResponse, transfer: Transferable[]): void;
 };
 
-scope.onmessage = async ({ data: { id, shapes, x, y, color } }) => {
-  // The flood must see the emoji the user sees, not their placeholders.
-  await loadEmojiFor(shapes);
+scope.onmessage = ({ data: { id, shapes, x, y, color } }) => {
   scratch.x = x - half;
   scratch.y = y - half;
   scratch.data.fill(EMPTY);

@@ -36,10 +36,6 @@ tasks:
     desc: Build the static site to dist/
     cmd: mise exec -- bun run build
 
-  emoji:build:
-    desc: Regenerate the pixel emoji table from the pinned Noto Emoji images (needs network once)
-    cmd: mise exec -- bun run emoji
-
   typecheck:
     desc: Type-check TypeScript
     cmds:

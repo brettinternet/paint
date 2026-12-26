@@ -12,6 +12,8 @@ export type Command = {
   hint?: string;
   /** The menu that lists it, in registration order. */
   menu?: MenuName;
+  /** Draws a Win98 etched divider before this item in its menu when it is not first. */
+  separator?: boolean;
   /** A CSS color shown beside the label in menus. */
   swatch?: string;
   /**

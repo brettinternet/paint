@@ -11,6 +11,7 @@ import {
   type Person,
   Presence,
 } from "../sync/presence";
+import { createDialog } from "./dialog";
 import { iconImage, pixelIcon } from "./icon";
 
 const KEY = "paint.identity";
@@ -134,18 +135,68 @@ export function bindPresence(canvas: HTMLElement, view: PresenceView): Presence 
   view.onCamera(sendView);
   sendView(view.getCamera());
 
+  let nameDialog: HTMLDialogElement | undefined;
+  let nameField: HTMLInputElement;
+  const openNameDialog = () => {
+    if (!nameDialog) {
+      const { dialog, body } = createDialog("Set name");
+      const form = document.createElement("form");
+      form.className = "dialog-form";
+
+      const label = document.createElement("label");
+      label.className = "dialog-label";
+      label.htmlFor = "paint-name";
+      label.textContent = "Your name:";
+
+      nameField = document.createElement("input");
+      nameField.id = "paint-name";
+      nameField.name = "name";
+      nameField.type = "text";
+      nameField.className = "field";
+      nameField.maxLength = MAX_NAME;
+      nameField.autocomplete = "off";
+
+      const ok = document.createElement("button");
+      ok.type = "submit";
+      ok.className = "dialog-button";
+      ok.textContent = "OK";
+
+      const cancel = document.createElement("button");
+      cancel.type = "button";
+      cancel.className = "dialog-button";
+      cancel.textContent = "Cancel";
+      cancel.addEventListener("click", () => dialog.close());
+
+      const actions = document.createElement("div");
+      actions.className = "dialog-actions";
+      actions.append(ok, cancel);
+
+      form.append(label, nameField, actions);
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        const name = nameField.value.trim().slice(0, MAX_NAME);
+        if (!name) return;
+        const identity = { ...presence.identity, name };
+        save(identity);
+        presence.setIdentity(identity);
+        dialog.close();
+      });
+      body.append(form);
+      nameDialog = dialog;
+    }
+    nameField.value = presence.identity.name;
+    if (!nameDialog.open) nameDialog.showModal();
+    nameField.focus();
+    nameField.select();
+  };
+
   registerCommand({
     id: "room.set-name",
     label: "Set name…",
     hint: "Changes the name others see.",
     menu: "Room",
-    run: () => {
-      const name = prompt("Your name", presence.identity.name)?.trim().slice(0, MAX_NAME);
-      if (!name) return;
-      const identity = { ...presence.identity, name };
-      save(identity);
-      presence.setIdentity(identity);
-    },
+    separator: true,
+    run: openNameDialog,
   });
 
   const count = document.createElement("div");
@@ -179,17 +230,21 @@ export function bindPresence(canvas: HTMLElement, view: PresenceView): Presence 
     if (same) return;
     for (const p of listed) unregisterCommand(command(p.peer));
     listed = people;
-    for (const { peer, name, color } of people) {
-      registerCommand({
-        id: command(peer),
-        label: name,
-        hint: `Shows what ${name} sees.`,
-        menu: "Room",
-        swatch: PALETTE[color]?.hex ?? "",
-        enabled: () => presence.people().some((p) => p.peer === peer && p.view),
-        run: () => center(peer),
-      });
-    }
+    people.forEach(({ peer, name, color }, i) => {
+      registerCommand(
+        {
+          id: command(peer),
+          label: name,
+          hint: `Shows what ${name} sees.`,
+          menu: "Room",
+          separator: i === 0,
+          swatch: PALETTE[color]?.hex ?? "",
+          enabled: () => presence.people().some((p) => p.peer === peer && p.view),
+          run: () => center(peer),
+        },
+        "room.join-public",
+      );
+    });
     const n = people.length + 1;
     count.hidden = people.length === 0;
     countText.textContent = String(n);

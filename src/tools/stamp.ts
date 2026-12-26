@@ -2,6 +2,7 @@ import type { NewShape } from "../doc";
 import { getSticker, STICKERS, stickerScale } from "../raster/stickers";
 import { textSize } from "../raster/text";
 import { paletteIcon, pixelIcon } from "../ui/icon";
+import { getState, setToolOption, subscribe } from "../ui/store";
 import { colors, type DrawHost, draft, option } from "./draw";
 import type { Tool, ToolOption } from "./registry";
 
@@ -38,18 +39,32 @@ export const STAMPS: readonly { emoji: string; label: string }[] = [
   { emoji: "🔵", label: "Blue dot" },
 ];
 
+const stampKind: ToolOption = {
+  key: "kind",
+  label: "Stamp picker",
+  default: "emoji",
+  choices: [
+    { value: "emoji", label: "Emoji" },
+    { value: "sticker", label: "Retro" },
+  ],
+};
+
 const stampEmoji: ToolOption = {
   key: "emoji",
   label: "Emoji",
   default: "👍",
   cells: true,
+  shown: (values) => values[stampKind.key] !== "sticker",
   choices: STAMPS.map(({ emoji, label }) => ({ value: emoji, label, emoji })),
 };
 
-/** The same choice as the emoji row: the stamp is one emoji or one sticker id. */
+/** Separate picker for the hand-drawn animated pixel stickers; writes the same `emoji` slot. */
 const stampSticker: ToolOption = {
-  ...stampEmoji,
-  label: "Stickers",
+  key: "emoji",
+  label: "Retro stickers",
+  default: "👍",
+  cells: true,
+  shown: (values) => values[stampKind.key] === "sticker",
   choices: STICKERS.map(({ id, label, frames, width }) => ({
     value: id,
     label,
@@ -68,6 +83,7 @@ const stampMode: ToolOption = {
   key: "mode",
   label: "Stamp mode",
   default: "stick",
+  shown: (values) => values[stampKind.key] !== "sticker",
   choices: [
     { value: "stick", label: "Stick" },
     { value: "react", label: "React" },
@@ -85,6 +101,28 @@ export function stampTool(host: StampHost): Tool {
   let shape: NewShape | undefined;
   /** A React press waiting for its release. */
   let reacting = false;
+  let lastKind = "emoji";
+  let lastEmoji = "👍";
+  let lastSticker = STICKERS[0]?.id ?? "construction";
+
+  // Switching between the Emoji and Retro pickers restores the last choice in that picker.
+  subscribe(() => {
+    const opts = getState().options.stamp;
+    if (!opts) return;
+    const kind = String(opts.kind ?? "emoji");
+    const current = String(opts.emoji ?? lastEmoji);
+    if (kind !== lastKind) {
+      lastKind = kind;
+      if (kind === "sticker" && !getSticker(current)) {
+        setToolOption("stamp", "emoji", lastSticker);
+      } else if (kind !== "sticker" && getSticker(current)) {
+        setToolOption("stamp", "emoji", lastEmoji);
+      }
+      return;
+    }
+    if (getSticker(current)) lastSticker = current;
+    else lastEmoji = current;
+  });
 
   const place = (x: number, y: number) => {
     if (!shape) return;
@@ -107,7 +145,7 @@ export function stampTool(host: StampHost): Tool {
     id: "stamp",
     label: "Stamp",
     shortcut: "S",
-    options: [stampEmoji, stampSticker, stampScale, stampMode],
+    options: [stampKind, stampEmoji, stampSticker, stampScale, stampMode],
     icon: pixelIcon([
       blank,
       "......kkkk......",

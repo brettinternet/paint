@@ -51,6 +51,7 @@ export function registerCoreCommands(view: CommandView): void {
     label: "Join public canvas",
     hint: "Opens the public canvas, where anyone can draw.",
     menu: "Room",
+    separator: true,
     enabled: () => currentRoom().id !== LOBBY,
     run: () => goToRoom(LOBBY),
   });
@@ -95,6 +96,7 @@ export function registerCoreCommands(view: CommandView): void {
     label: "100%",
     hint: "Shows the picture at actual size.",
     menu: "View",
+    separator: true,
     shortcut: "Ctrl+0",
     run: () => zoomTo(1),
   });

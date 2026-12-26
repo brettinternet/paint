@@ -13,6 +13,8 @@ const MARGIN = 4;
  */
 export function bindChat(canvas: HTMLElement, presence: Presence): void {
   const field = document.createElement("input");
+  field.id = "paint-chat";
+  field.name = "chat";
   field.type = "text";
   field.className = "field chat";
   field.maxLength = MAX_CHAT;
@@ -82,6 +84,6 @@ export function bindChat(canvas: HTMLElement, presence: Presence): void {
     presence.setChatAllowed(allowed);
     close();
     unregisterCommand(command.id);
-    if (allowed) registerCommand(command, "room.set-name");
+    if (allowed) registerCommand(command, "room.join-public");
   });
 }

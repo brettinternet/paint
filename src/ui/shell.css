@@ -1,17 +1,3 @@
-@font-face {
-  font-family: "Pixelify Sans";
-  src: url("./fonts/pixelify-sans-latin-400-normal.woff2") format("woff2");
-  font-weight: 400;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "Pixelify Sans";
-  src: url("./fonts/pixelify-sans-latin-700-normal.woff2") format("woff2");
-  font-weight: 700;
-  font-display: swap;
-}
-
 :root {
   --face: #c0c0c0;
   --raised:
@@ -21,20 +7,20 @@
   --sunken:
     inset -1px -1px #fff, inset 1px 1px #808080, inset -2px -2px #dfdfdf, inset 2px 2px #000;
   --dither: repeating-conic-gradient(#fff 0 25%, var(--face) 0 50%) 0 0 / 2px 2px;
-  --tool-w: 25px;
+  --emoji-font: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
+  --tool-w: 26px;
   --tool-h: 25px;
-  --cell-w: 16px;
-  --cell-h: 16px;
+  --cell-w: 15px;
+  --cell-h: 15px;
   --icon: 16px;
 
   font:
-    13px "Pixelify Sans",
+    11px / 1.2 Tahoma,
     "MS Sans Serif",
-    Tahoma,
-    system-ui,
+    "Segoe UI",
+    Arial,
     sans-serif;
   color: #000;
-  -webkit-font-smoothing: none;
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
@@ -58,6 +44,7 @@
   padding: max(2px, env(safe-area-inset-top)) max(2px, env(safe-area-inset-right))
     max(2px, env(safe-area-inset-bottom)) max(2px, env(safe-area-inset-left));
   background: var(--face);
+  cursor: default;
   overflow: hidden;
 }
 
@@ -85,6 +72,7 @@ button {
   box-shadow: var(--raised);
   font: inherit;
   color: inherit;
+  cursor: default;
   touch-action: manipulation;
 }
 
@@ -109,7 +97,7 @@ button[aria-disabled="true"] .icon {
   align-items: center;
   gap: 4px;
   min-height: 20px;
-  padding: 0 3px;
+  padding: 2px 3px;
   background: linear-gradient(90deg, #000080, #1084d0);
   color: #fff;
 }
@@ -153,7 +141,7 @@ button[aria-disabled="true"] .icon {
 
 .share {
   min-height: 16px;
-  padding: 0 6px;
+  padding: 0 7px;
   color: #000;
 }
 
@@ -168,6 +156,7 @@ button[aria-disabled="true"] .icon {
     var(--raised),
     2px 2px 0 #000;
   color: #000;
+  cursor: default;
 }
 
 .dialog::backdrop {
@@ -180,7 +169,7 @@ button[aria-disabled="true"] .icon {
   justify-content: space-between;
   gap: 8px;
   min-height: 18px;
-  padding: 0 2px 0 3px;
+  padding: 2px 2px 2px 4px;
   background: linear-gradient(90deg, #000080, #1084d0);
   color: #fff;
   font-weight: 700;
@@ -189,9 +178,19 @@ button[aria-disabled="true"] .icon {
 .dialog-close {
   width: 16px;
   height: 14px;
-  font-size: 10px;
-  line-height: 1;
   color: #000;
+}
+
+.dialog-close-icon {
+  display: block;
+  width: 8px;
+  height: 7px;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+
+.dialog-close:active .dialog-close-icon {
+  transform: translate(1px, 1px);
 }
 
 .dialog-body {
@@ -200,6 +199,24 @@ button[aria-disabled="true"] .icon {
   align-items: center;
   gap: 8px;
   padding: 10px 8px 8px;
+}
+
+.dialog-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(260px, calc(100vw - 40px));
+}
+
+.dialog-label {
+  display: block;
+}
+
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 2px;
 }
 
 .qr {
@@ -221,7 +238,7 @@ button[aria-disabled="true"] .icon {
   box-sizing: border-box;
   flex: 1;
   min-width: 0;
-  min-height: 23px;
+  min-height: 21px;
   padding: 3px 4px;
   border: 0;
   border-radius: 0;
@@ -229,6 +246,7 @@ button[aria-disabled="true"] .icon {
   box-shadow: var(--sunken);
   font: inherit;
   color: #000;
+  cursor: text;
   user-select: text;
   -webkit-user-select: text;
 }
@@ -271,6 +289,10 @@ button[aria-disabled="true"] .icon {
   display: flex;
   align-items: center;
   min-height: 20px;
+  margin-bottom: 1px;
+  padding-bottom: 1px;
+  border-bottom: 1px solid #808080;
+  box-shadow: 0 1px 0 #fff;
 }
 
 .menus {
@@ -286,8 +308,16 @@ button[aria-disabled="true"] .icon {
 }
 
 .menu-title {
-  min-height: 20px;
+  min-height: 18px;
   padding: 0 6px;
+}
+
+@media (hover: hover) {
+  .menu-title:hover:not([aria-disabled="true"], [aria-expanded="true"]) {
+    box-shadow:
+      inset 1px 1px #fff,
+      inset -1px -1px #808080;
+  }
 }
 
 .menu-title[aria-expanded="true"],
@@ -298,6 +328,11 @@ button[aria-disabled="true"] .icon {
 }
 
 .menu-title[aria-disabled="true"],
+.menu-item[aria-disabled="true"] {
+  color: #808080;
+  text-shadow: 1px 1px #fff;
+}
+
 .menu-swatch {
   display: inline-block;
   width: 8px;
@@ -307,23 +342,26 @@ button[aria-disabled="true"] .icon {
   vertical-align: -1px;
 }
 
-.menu-item[aria-disabled="true"] {
-  color: #808080;
-  text-shadow: 1px 1px #fff;
-}
-
 .menu {
   position: fixed;
   z-index: 10;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  min-width: 160px;
+  min-width: 164px;
   max-width: 100vw;
   padding: 3px;
   overflow-y: auto;
   background: var(--face);
   box-shadow: var(--raised);
+}
+
+.menu-separator {
+  height: 0;
+  margin: 3px 2px;
+  border: 0;
+  border-top: 1px solid #808080;
+  border-bottom: 1px solid #fff;
 }
 
 .menu[hidden],
@@ -338,8 +376,8 @@ button[aria-disabled="true"] .icon {
   justify-content: space-between;
   align-items: center;
   gap: 24px;
-  min-height: 20px;
-  padding: 0 8px 0 20px;
+  min-height: 19px;
+  padding: 0 10px 0 18px;
 }
 
 .menu-item:focus {
@@ -360,7 +398,7 @@ button[aria-disabled="true"] .icon {
 .tooltip {
   position: fixed;
   z-index: 20;
-  padding: 1px 3px;
+  padding: 2px 4px;
   border: 1px solid #000;
   background: #ffffe1;
   white-space: nowrap;
@@ -397,9 +435,11 @@ button[aria-disabled="true"] .icon {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  margin: 0 4px;
-  padding: 4px;
-  box-shadow: var(--sunken);
+  margin: 0 2px;
+  padding: 3px;
+  box-shadow:
+    inset 1px 1px #808080,
+    inset -1px -1px #fff;
   min-height: 40px;
   max-height: 100%;
   overflow: auto;
@@ -411,6 +451,7 @@ button[aria-disabled="true"] .icon {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
+  gap: 1px;
 }
 
 /* One column in the sidebar well; a grid in the phone popup. */
@@ -420,7 +461,8 @@ button[aria-disabled="true"] .icon {
 
 .choice {
   min-width: var(--tool-w);
-  min-height: 20px;
+  min-height: 19px;
+  padding: 0 3px;
   box-shadow: none;
 }
 
@@ -434,15 +476,36 @@ button[aria-disabled="true"] .icon {
   filter: invert(1);
 }
 
-.option:has(> .cell) {
+.tool[aria-pressed="true"] .icon,
+.tool:active:not(:disabled, [aria-disabled="true"]) .icon {
+  transform: translate(1px, 1px);
+}
+
+.option:not([hidden]):has(> .cell),
+.option:not([hidden])[data-key="tip"] {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
 }
 
+.option:not([hidden]) ~ .option:not([hidden]),
+.option:not([hidden]) ~ .actions:has(> :not([hidden])) {
+  padding-top: 4px;
+  border-top: 1px solid #808080;
+  box-shadow: inset 0 1px 0 #fff;
+}
+
+.option[data-key="tip"] .choice,
 .choice.cell {
   min-width: 0;
   min-height: 0;
+  padding: 0;
   aspect-ratio: 1;
+}
+
+.choice.emoji {
+  font-family: var(--emoji-font);
+  font-size: 13px;
+  line-height: 1;
 }
 
 .choice.color[aria-pressed="true"] .icon,
@@ -467,7 +530,7 @@ button[aria-disabled="true"] .icon {
   left: 50%;
   transform: translateX(-50%);
   max-width: calc(100% - 8px);
-  padding: 1px 6px;
+  padding: 2px 6px;
   border: 1px solid #000;
   background: #ffffe1;
   white-space: nowrap;
@@ -488,6 +551,7 @@ button[aria-disabled="true"] .icon {
   display: block;
   width: calc(100% - 4px);
   height: calc(100% - 4px);
+  background: #fff;
   touch-action: none;
 }
 
@@ -516,6 +580,7 @@ button[aria-disabled="true"] .icon {
   caret-color: transparent;
   font-family: monospace;
   white-space: pre;
+  cursor: text;
   transform-origin: 0 0;
   touch-action: none;
   -webkit-touch-callout: none;
@@ -553,14 +618,16 @@ button[aria-disabled="true"] .icon {
   grid-area: palette;
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 2px;
+  gap: 3px;
+  padding: 4px 2px 3px;
+  border-top: 1px solid #808080;
+  box-shadow: inset 0 1px 0 #fff;
 }
 
 .swatch {
   position: relative;
-  width: calc(2 * var(--cell-h));
-  height: calc(2 * var(--cell-h));
+  width: calc(2 * var(--cell-h) + 1px);
+  height: calc(2 * var(--cell-h) + 1px);
   box-shadow: var(--sunken);
   background: var(--dither);
 }
@@ -570,34 +637,38 @@ button[aria-disabled="true"] .icon {
 }
 
 .swatch span {
+  box-sizing: border-box;
   position: absolute;
-  width: 50%;
-  height: 50%;
-  box-shadow:
-    inset 1px 1px #fff,
-    inset -1px -1px #808080,
-    0 0 0 1px #000;
+  width: 48%;
+  height: 48%;
+  border: 1px solid;
+  border-color: #fff #808080 #808080 #fff;
+  box-shadow: inset 0 0 0 1px #c0c0c0;
 }
 
 .swatch-primary {
-  left: 20%;
-  top: 20%;
+  left: 12%;
+  top: 12%;
 }
 
 .swatch-secondary {
-  right: 20%;
-  bottom: 20%;
+  right: 12%;
+  bottom: 12%;
 }
 
 .colors {
   display: grid;
   grid-template-columns: repeat(8, var(--cell-w));
   grid-auto-rows: var(--cell-h);
+  gap: 1px;
 }
 
 .color {
   background: var(--color);
-  box-shadow: var(--sunken);
+  box-shadow:
+    inset 1px 1px #808080,
+    inset -1px -1px #fff,
+    inset 2px 2px #000;
 }
 
 .color:focus-visible {
@@ -606,15 +677,21 @@ button[aria-disabled="true"] .icon {
 }
 
 .color:active:not(:disabled) {
-  box-shadow: var(--sunken);
+  box-shadow:
+    inset 1px 1px #808080,
+    inset -1px -1px #fff,
+    inset 2px 2px #000;
 }
 
 .statusbar {
   grid-area: status;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) repeat(3, minmax(64px, auto));
+  grid-template-columns: minmax(0, 1fr) 84px 52px minmax(110px, auto);
   gap: 2px;
   min-height: 20px;
+  padding-top: 2px;
+  border-top: 1px solid #808080;
+  box-shadow: inset 0 1px 0 #fff;
 }
 
 .statusbar > * {
@@ -625,6 +702,11 @@ button[aria-disabled="true"] .icon {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.coords,
+.zoom {
+  font-variant-numeric: tabular-nums;
 }
 
 /* Transient messages take the hint's place on the wide layout and the title's on the phone. */
@@ -644,6 +726,7 @@ button[aria-disabled="true"] .icon {
     --cell-w: 36px;
     --cell-h: 28px;
     --icon: 32px;
+    font-size: 13px;
   }
 
   .menubar {
@@ -666,7 +749,11 @@ button[aria-disabled="true"] .icon {
   .dialog-close {
     width: 44px;
     height: 44px;
-    font-size: 16px;
+  }
+
+  .dialog-close-icon {
+    width: 16px;
+    height: 14px;
   }
 
   .field,
@@ -681,6 +768,10 @@ button[aria-disabled="true"] .icon {
   .choice {
     min-width: 32px;
     min-height: 44px;
+  }
+
+  .choice.emoji {
+    font-size: 20px;
   }
 
   .swatch {
@@ -767,6 +858,7 @@ button[aria-disabled="true"] .icon {
     left: 0;
     z-index: 1;
     margin: 0 0 2px;
+    padding: 4px;
     max-height: none;
     contain: none;
     background: var(--face);
@@ -784,19 +876,28 @@ button[aria-disabled="true"] .icon {
     justify-content: start;
   }
 
-  .option:has(> .cell) {
+  .option:not([hidden]):has(> .cell) {
     display: grid;
     grid-template-columns: repeat(8, 36px);
     grid-auto-rows: 36px;
   }
 
+  .option:not([hidden])[data-key="tip"] {
+    display: flex;
+  }
+
+  .option[data-key="tip"] .choice,
   .choice.cell {
     min-width: 36px;
     min-height: 36px;
   }
 
-  .choice:not(:has(.icon)) {
-    padding: 0 6px;
+  .choice.emoji {
+    font-size: 20px;
+  }
+
+  .choice:not(:has(.icon)):not(.cell) {
+    padding: 0 8px;
   }
 
   .actions {

@@ -9,7 +9,6 @@
     "dev": "vite",
     "build": "bun scripts/glyphs.ts && vite build",
     "glyphs": "bun scripts/glyphs.ts",
-    "emoji": "bun scripts/emoji.ts",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "bun test --pass-with-no-tests ./src"
