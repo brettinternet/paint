@@ -16,6 +16,7 @@ See [SPEC.md](./SPEC.md) for architecture, data model, rendering, tools, and mil
 | TypeScript, JS, JSON, or CSS                  | `task check:code`    |
 | Shell scripts                                 | `task check:scripts` |
 | YAML or Markdown docs                         | `task check:format`  |
+| Input, layout, or sync (local only, not CI)   | `task device:check`  |
 | Cross-cutting changes, release, or final gate | `task ci`            |
 
 - Format with `task fix`. Never run Prettier from a subdirectory (it resolves `.prettierignore` relative to cwd).
