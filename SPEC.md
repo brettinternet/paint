@@ -64,7 +64,7 @@ It is a blind append-only log, not a Yjs peer:
 - Limits: 8 MB per room, 32 sockets per room, per-socket rate limit, storage deleted 30 days after the last write. Requests from other origins are refused.
 - What it sees: derived room names, IP addresses, blob sizes, and timing. Never a room id, a key, or a drawing.
 - Free-plan ceilings, shared by every room: 100,000 Durable Object requests a day (a socket open is one; incoming messages may count 20 to 1), 100,000 SQLite rows written a day, 13,000 GB-s of duration a day, 5 GB stored. Past a ceiling the relay errors until 00:00 UTC, and the app falls back to peer to peer.
-- `GET /turn` mints short-lived Cloudflare TURN credentials for the client's `turnConfig`.
+- `GET /turn` mints 24-hour Cloudflare TURN credentials for the client's `turnConfig`: same origin check, 10 requests a minute per IP, 503 without the TURN secrets. The client fetches it before each join with a 2 s timeout and otherwise joins with STUN only. With a relay, "can't reach" shows only when a peer fails with TURN configured; `?ice=relay` forces every peer connection through TURN.
 - Enabled by the build variable `VITE_RELAY_URL`. Without it the app is pure P2P, so forks work unchanged: leave the repository variables `RELAY_URL` and `CLOUDFLARE_ACCOUNT_ID` unset, and the Relay workflow only runs the tests. The public lobby never uses the relay.
 - `bun scripts/relay-smoke.ts <relay-url>` appends an encrypted entry to a throwaway room and reads it back.
 

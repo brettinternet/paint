@@ -57,7 +57,7 @@ task relay:dev   # relay Worker on wrangler dev
 task ci          # full gate
 ```
 
-To sync through the local relay, start the dev server with `VITE_RELAY_URL=ws://localhost:8787/paint-relay`; add `?p2p=off` to the page URL to make the relay the only path between tabs. `bun scripts/relay-smoke.ts ws://localhost:8787/paint-relay http://localhost:5173` checks the local relay.
+To sync through the local relay, start the dev server with `VITE_RELAY_URL=ws://localhost:8787/paint-relay`; add `?p2p=off` to the page URL to make the relay the only path between tabs. `bun scripts/relay-smoke.ts ws://localhost:8787/paint-relay http://localhost:5173` checks the local relay. For TURN, put `TURN_KEY_ID` and `TURN_KEY_API_TOKEN` in `relay/.dev.vars`; `?ice=relay` forces peer connections through it.
 
 In the dev server, `?seed=5000` loads a reproducible 5,000-shape board, and `paint.renderer.stats` in the console reports draws, rasterized tiles, and cached tile bytes.
 

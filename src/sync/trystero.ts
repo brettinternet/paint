@@ -15,6 +15,7 @@ import {
   strategyFromHash,
 } from "../room";
 import { type ConnectionState, connectionState } from "./connection";
+import { type IceConfig, iceConfig } from "./ice";
 import type { Identity, Presence } from "./presence";
 import { stateVectorMessage, syncDoc } from "./sync";
 
@@ -28,6 +29,10 @@ const UNREACHABLE_MS = 60_000;
 const ignore = () => {};
 /** Dev only: `?p2p=off` skips Trystero, so the relay is the only path between tabs. */
 const P2P = !(import.meta.env.DEV && new URLSearchParams(location.search).get("p2p") === "off");
+/** `?ice=relay` sends every peer connection through TURN, to test it against the deployed relay. */
+const RELAY_ONLY = new URLSearchParams(location.search).get("ice") === "relay";
+// Only builds with a relay contain or load it.
+const RELAY_URL = import.meta.env.VITE_RELAY_URL;
 
 type Signaling = { joinRoom: typeof joinRoom; getRelaySockets: typeof getRelaySockets };
 
@@ -60,11 +65,12 @@ type Session = {
 function join(
   strategy: Strategy,
   signaling: Signaling,
+  ice: IceConfig,
   room: Room,
   presence: Presence,
   changed: () => void,
 ): Session {
-  const peer = signaling.joinRoom({ appId: APP_ID }, room.id);
+  const peer = signaling.joinRoom({ appId: APP_ID, ...ice }, room.id);
   peer.ready.catch(ignore);
   const action = peer.makeAction<Uint8Array>("sync");
   const stop = syncDoc(room.doc.ydoc, {
@@ -116,9 +122,11 @@ function join(
   };
   peer.onError((error) => {
     if (error.code === "relay-failed") session.relayFailed = true;
-    else if (error.code === "peer-connect-failed")
+    else if (error.code === "peer-connect-failed") {
+      // With a relay, the document still syncs through it; only a failure through TURN is news.
+      if (RELAY_URL && !error.turnConfigured) return;
       session.unreachable.set(error.peerId, Date.now());
-    else return;
+    } else return;
     changed();
   });
   peer.onPeerJoin(({ peerId }) => {
@@ -180,13 +188,13 @@ export function startSync(
     const strategy = strategyFromHash(location.hash);
     const via = parseHash(location.hash).get("via");
     if (via && via !== strategy) console.warn(`Unknown via "${via}": using nostr`);
-    loadSignaling(strategy)
-      .then((signaling) => {
+    Promise.all([loadSignaling(strategy), iceConfig(RELAY_URL, { relayOnly: RELAY_ONLY })])
+      .then(([signaling, ice]) => {
         if (session || room !== joining) return;
         // The link changed strategy while this one loaded.
         if (strategyFromHash(location.hash) !== strategy) return connect();
         try {
-          session = join(strategy, signaling, joining, presence, refresh);
+          session = join(strategy, signaling, ice, joining, presence, refresh);
         } catch {
           // No WebRTC or WebCrypto: stay local.
         }
@@ -257,12 +265,10 @@ export function startSync(
   setInterval(refresh, POLL_MS);
   refresh();
 
-  // Only builds with a relay contain or load it.
-  const relayUrl = import.meta.env.VITE_RELAY_URL;
-  if (relayUrl) {
+  if (RELAY_URL) {
     import("./relay")
       .then(({ startRelay }) => {
-        relay = startRelay(relayUrl, refresh);
+        relay = startRelay(RELAY_URL, refresh);
       })
       .catch(ignore);
   }
