@@ -323,3 +323,38 @@ export function ellipse(
   const rows = rowWindow(r, y, h, width);
   if (rows) drawSpans(r, ellipseSpans(x, y, w, h, rows[0], rows[1]), fill, stroke, width);
 }
+
+/**
+ * Filled triangle: the pixels whose centers lie inside or on the triangle with integer pixel
+ * vertices (ax, ay), (bx, by), (cx, cy). Exact integer edge tests, so it is the same in any tile.
+ */
+export function triangle(
+  r: Raster,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  cx: number,
+  cy: number,
+  color: number,
+): void {
+  // Signed by the winding, so every inside pixel has edge values ≥ 0 either way.
+  const s = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax) < 0 ? -1 : 1;
+  const edge = (x0: number, y0: number, x1: number, y1: number, x: number, y: number) =>
+    s * ((x1 - x0) * (y - y0) - (y1 - y0) * (x - x0));
+  const left = Math.max(Math.min(ax, bx, cx), r.x);
+  const right = Math.min(Math.max(ax, bx, cx), r.x + r.width - 1);
+  const top = Math.max(Math.min(ay, by, cy), r.y);
+  const bottom = Math.min(Math.max(ay, by, cy), r.y + r.height - 1);
+  const inside = (x: number, y: number) =>
+    edge(ax, ay, bx, by, x, y) >= 0 &&
+    edge(bx, by, cx, cy, x, y) >= 0 &&
+    edge(cx, cy, ax, ay, x, y) >= 0;
+  for (let y = top; y <= bottom; y++) {
+    let x0 = left;
+    while (x0 <= right && !inside(x0, y)) x0++;
+    let x1 = right;
+    while (x1 >= x0 && !inside(x1, y)) x1--;
+    if (x0 <= x1) hspan(r, x0, x1, y, color);
+  }
+}

@@ -461,6 +461,15 @@ describe("select", () => {
     expect(tap(50, 50)).toEqual([]);
   });
 
+  test("a tap on an arrowhead selects its line", () => {
+    const { doc, tap } = selectSetup();
+    // The head's base corners are at (34, 47) and (34, 53), 3 px off the line's row.
+    const plain = doc.add({ type: "line", x: 0, y: 50, points: [0, 0, 40, 0], stroke: 0 });
+    expect(tap(34, 44)).toEqual([]);
+    doc.patch(plain, { arrow: "end" });
+    expect(tap(34, 44)).toEqual([plain]);
+  });
+
   test("a 1px line is selected by touch from 10 CSS px away at 200% zoom", () => {
     const { doc, tap } = selectSetup(2);
     const flat = doc.add({ type: "line", x: 0, y: 50, points: [0, 0, 100, 0], stroke: 0 });

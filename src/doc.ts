@@ -19,6 +19,8 @@ export type Shape = {
   stroke?: number;
   fill?: number;
   width?: number;
+  /** Line arrowheads: at the last point, or at both ends. */
+  arrow?: "end" | "both";
   brush?: "pencil" | "brush" | "spray";
   tip?: "square" | "round" | "slash" | "backslash";
   size?: number;
@@ -55,6 +57,7 @@ const SHAPE_KEYS = [
   "stroke",
   "fill",
   "width",
+  "arrow",
   "brush",
   "tip",
   "size",
