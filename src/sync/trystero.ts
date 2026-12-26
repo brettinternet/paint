@@ -6,7 +6,14 @@ import {
   type Room as PeerRoom,
 } from "trystero";
 import { roomLoaded } from "../persist";
-import { onRoomClose, onRoomOpen, type Room } from "../room";
+import {
+  onRoomClose,
+  onRoomOpen,
+  parseHash,
+  type Room,
+  type Strategy,
+  strategyFromHash,
+} from "../room";
 import { type ConnectionState, connectionState } from "./connection";
 import type { Identity, Presence } from "./presence";
 import { stateVectorMessage, syncDoc } from "./sync";
@@ -22,7 +29,25 @@ const ignore = () => {};
 /** Dev only: `?p2p=off` skips Trystero, so the relay is the only path between tabs. */
 const P2P = !(import.meta.env.DEV && new URLSearchParams(location.search).get("p2p") === "off");
 
+type Signaling = { joinRoom: typeof joinRoom; getRelaySockets: typeof getRelaySockets };
+
+const nostr: Signaling = { joinRoom, getRelaySockets };
+
+/** Nostr ships in this chunk; the others load only for a link whose `via` names them. */
+function loadSignaling(strategy: Strategy): Promise<Signaling> {
+  switch (strategy) {
+    case "nostr":
+      return Promise.resolve(nostr);
+    case "torrent":
+      return import("@trystero-p2p/torrent");
+    case "mqtt":
+      return import("@trystero-p2p/mqtt");
+  }
+}
+
 type Session = {
+  strategy: Strategy;
+  signaling: Signaling;
   peer: PeerRoom;
   relayFailed: boolean;
   /** Peer id to when it could not be reached. */
@@ -32,8 +57,14 @@ type Session = {
   leave(): Promise<void>;
 };
 
-function join(room: Room, presence: Presence, changed: () => void): Session {
-  const peer = joinRoom({ appId: APP_ID }, room.id);
+function join(
+  strategy: Strategy,
+  signaling: Signaling,
+  room: Room,
+  presence: Presence,
+  changed: () => void,
+): Session {
+  const peer = signaling.joinRoom({ appId: APP_ID }, room.id);
   peer.ready.catch(ignore);
   const action = peer.makeAction<Uint8Array>("sync");
   const stop = syncDoc(room.doc.ydoc, {
@@ -70,6 +101,8 @@ function join(room: Room, presence: Presence, changed: () => void): Session {
   const offIdentity = presence.onIdentity(publish);
 
   const session: Session = {
+    strategy,
+    signaling,
     peer,
     relayFailed: false,
     unreachable: new Map(),
@@ -96,14 +129,16 @@ function join(room: Room, presence: Presence, changed: () => void): Session {
   return session;
 }
 
-const relaySockets = () => Object.values(getRelaySockets());
+// MQTT clients report no socket until they have one.
+const relaySockets = (session: Session | undefined) =>
+  Object.values((session?.signaling ?? nostr).getRelaySockets()).filter(Boolean);
 const peerConnections = (session: Session) =>
   Object.values(session.peer.getPeers()).map((p) => p.connection);
 const closed = (pc: RTCPeerConnection | null) =>
   pc?.connectionState === "closed" || pc?.connectionState === "failed";
 
 function derive(session: Session | undefined, relayLog: boolean): ConnectionState {
-  const relays = relaySockets().filter((s) => s.readyState === WebSocket.OPEN).length;
+  const relays = relaySockets(session).filter((s) => s.readyState === WebSocket.OPEN).length;
   if (session && relays > 0) session.relayFailed = false;
   const now = Date.now();
   return connectionState({
@@ -120,7 +155,7 @@ function derive(session: Session | undefined, relayLog: boolean): ConnectionStat
 
 /** A session that cannot recover on its own: no relay socket alive, or a peer connection gone. */
 function stale(session: Session): boolean {
-  const sockets = relaySockets();
+  const sockets = relaySockets(session);
   return (
     sockets.every((s) => s.readyState >= WebSocket.CLOSING) ||
     peerConnections(session).some((pc) => closed(pc) || pc?.connectionState === "disconnected")
@@ -141,11 +176,23 @@ export function startSync(
   const refresh = () => show(derive(session, relay?.up() ?? false));
   const connect = () => {
     if (!room || !P2P) return;
-    try {
-      session = join(room, presence, refresh);
-    } catch {
-      // No WebRTC or WebCrypto: stay local.
-    }
+    const joining = room;
+    const strategy = strategyFromHash(location.hash);
+    const via = parseHash(location.hash).get("via");
+    if (via && via !== strategy) console.warn(`Unknown via "${via}": using nostr`);
+    loadSignaling(strategy)
+      .then((signaling) => {
+        if (session || room !== joining) return;
+        // The link changed strategy while this one loaded.
+        if (strategyFromHash(location.hash) !== strategy) return connect();
+        try {
+          session = join(strategy, signaling, joining, presence, refresh);
+        } catch {
+          // No WebRTC or WebCrypto: stay local.
+        }
+        refresh();
+      })
+      .catch(ignore);
   };
   const disconnect = () => {
     const left = session?.leave();
@@ -195,6 +242,17 @@ export function startSync(
     if (event.persisted) resume(false);
   });
   window.addEventListener("online", () => resume(true));
+  // A new `via` in the same room ("Try another network", or an edited link) rejoins on that
+  // strategy. Nothing else ever changes it: peers on different strategies cannot meet.
+  window.addEventListener("hashchange", () => {
+    if (!session || session.strategy === strategyFromHash(location.hash)) return;
+    const joined = room;
+    disconnect()?.then(() => {
+      if (!session && room === joined) connect();
+      refresh();
+    });
+    refresh();
+  });
   window.addEventListener("offline", refresh);
   setInterval(refresh, POLL_MS);
   refresh();
@@ -218,7 +276,7 @@ export function startSync(
 
   return {
     killConnections: () => {
-      for (const socket of relaySockets()) socket.close();
+      for (const socket of relaySockets(session)) socket.close();
       if (session) for (const pc of peerConnections(session)) pc?.close();
       relay?.kill();
       refresh();
