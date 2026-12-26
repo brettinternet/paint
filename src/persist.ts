@@ -2,7 +2,7 @@ import { IndexeddbPersistence } from "y-indexeddb";
 import type * as Y from "yjs";
 import { unionBounds } from "./raster/shape";
 import { type Camera, fitCamera } from "./render/camera";
-import { deriveName, onRoomClose, onRoomOpen, type Room } from "./room";
+import { deriveName, LOBBY, onRoomClose, onRoomOpen, type Room } from "./room";
 
 // A local replica of every visited room (SPEC "Networking"), named from the derived storage name
 // so neither IndexedDB nor localStorage holds a room id.
@@ -97,7 +97,7 @@ function requestPersist(): void {
  * A first visit fits the camera to the content once the first sync completes, unless the visitor
  * has started drawing; with nothing to show it stays put. Returns a function that stops waiting.
  */
-function arrive(room: Room, view: View, db: IndexeddbPersistence): () => void {
+function arrive(room: Room, view: View, db?: IndexeddbPersistence): () => void {
   const ydoc = room.doc.ydoc;
   let timer = 0;
   const stop = () => {
@@ -123,13 +123,18 @@ function arrive(room: Room, view: View, db: IndexeddbPersistence): () => void {
   return stop;
 }
 
-/** Keeps each open room's document and camera in local storage until the room closes. */
+/** Keeps each open room but the lobby's document and camera in local storage until it closes. */
 export function startPersistence(view: View): void {
   const closers = new Map<Room, () => void>();
   let pruned = false;
   let persistRequested = false;
 
   onRoomOpen((room) => {
+    // Nothing of the lobby is stored: it is empty when nobody is there (SPEC "Public lobby").
+    if (room.id === LOBBY) {
+      closers.set(room, arrive(room, view));
+      return;
+    }
     let closed = false;
     let cleanup = () => {};
     let resolveLoaded = () => {};

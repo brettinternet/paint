@@ -1,13 +1,13 @@
 import { beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import * as Y from "yjs";
 import { runCommand } from "../commands/registry";
-import { type NewShape, PaintDoc, type Shape } from "../doc";
+import { MAX_POINTS, type NewShape, PaintDoc, type Shape } from "../doc";
 import { Input, type RawPointer } from "../input/input";
 import type { Bounds } from "../raster/shape";
 import { TileIndex } from "../render/tiles";
 import { getState, setState, setToolOption } from "../ui/store";
 import { brushTool } from "./brush";
-import { type DrawHost, MAX_POINTS } from "./draw";
+import type { DrawHost } from "./draw";
 import { eraserTool } from "./eraser";
 import { fillTool } from "./fill";
 import { hitTest } from "./hit";

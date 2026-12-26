@@ -1,8 +1,23 @@
 import * as Y from "yjs";
+import { FILL_WINDOW } from "./raster/fill";
+import { shapeBounds } from "./raster/shape";
+import { MAX_TEXT } from "./raster/text";
 
 // The only module that reads or writes shapes (SPEC "Data model").
 
 export const SCHEMA_VERSION = 1;
+
+/** Points in one path (SPEC "Data model"); a longer stroke continues as a new shape. */
+export const MAX_POINTS = 4096;
+/** Widest and tallest a shape may be in a bounded document, in world px (128 tiles). */
+export const MAX_EXTENT = 32_768;
+
+/**
+ * The public lobby's rules (SPEC "Public lobby"). Shapes past the data-model bounds are never read
+ * and are deleted on arrival; above `maxShapes`, the lowest in stacking order are deleted. The
+ * rules depend only on the document, so every client deletes the same ids.
+ */
+export type Limits = { maxShapes: number };
 
 export const SHAPE_TYPES = ["path", "line", "rect", "ellipse", "text", "fill", "sticker"] as const;
 export type ShapeType = (typeof SHAPE_TYPES)[number];
@@ -77,17 +92,45 @@ export class PaintDoc {
   private readonly shapesMap: Y.Map<ShapeMap>;
   /** Transaction origin for this client's edits; the only origin the undo manager tracks. */
   private readonly origin = {};
+  private readonly limits: Limits | undefined;
+  private readonly limitsOrigin = {};
 
-  constructor(ydoc: Y.Doc = new Y.Doc()) {
+  constructor(ydoc: Y.Doc = new Y.Doc(), limits?: Limits) {
     this.ydoc = ydoc;
     this.shapesMap = ydoc.getMap("shapes");
+    this.limits = limits;
     const meta = ydoc.getMap<number>("meta");
     if (meta.get("v") === undefined) meta.set("v", SCHEMA_VERSION);
     this.undoManager = new Y.UndoManager(this.shapesMap, {
       trackedOrigins: new Set([this.origin]),
       captureTimeout: 0,
     });
+    if (limits) this.shapesMap.observeDeep(this.enforce);
   }
+
+  /** Deletes what breaks the limits, outside the undo stack so no one can undo it back. */
+  private readonly enforce = (events: Y.YEvent<Y.AbstractType<unknown>>[]) => {
+    const { maxShapes } = this.limits as Limits;
+    const doomed = new Set<string>();
+    for (const event of events) {
+      const ids =
+        event.target === this.shapesMap ? event.changes.keys.keys() : [event.path[0] as string];
+      for (const id of ids) {
+        const map = this.shapesMap.get(id);
+        if (map && isKnown(map) && !this.readable(map)) doomed.add(id);
+      }
+    }
+    if (this.shapesMap.size - doomed.size > maxShapes) {
+      const shapes = this.shapes();
+      const excess = shapes.length - maxShapes;
+      for (let i = 0; i < excess; i++) doomed.add((shapes[i] as Shape).id);
+    }
+    if (doomed.size) {
+      this.ydoc.transact(() => {
+        for (const id of doomed) this.shapesMap.delete(id);
+      }, this.limitsOrigin);
+    }
+  };
 
   /**
    * Runs `fn` as one transaction and one undo step. Helpers called inside join it. With `join`, the
@@ -122,7 +165,7 @@ export class PaintDoc {
   /** Moves, restyles, or reorders a known shape. Fields not named in `fields` are untouched. */
   patch(id: string, fields: ShapePatch): void {
     const map = this.shapesMap.get(id);
-    if (!map || !readShape(id, map)) return;
+    if (!map || !this.read(id, map)) return;
     this.batch(() => {
       for (const key of SHAPE_KEYS) {
         if (!(key in fields)) continue;
@@ -134,7 +177,7 @@ export class PaintDoc {
 
   bringToFront(id: string): void {
     const map = this.shapesMap.get(id);
-    if (!map || !readShape(id, map)) return;
+    if (!map || !this.read(id, map)) return;
     this.batch(() => {
       const top = this.maxZ(id);
       if ((map.get("z") as number) <= top) map.set("z", top + 1);
@@ -148,14 +191,14 @@ export class PaintDoc {
 
   get(id: string): Shape | undefined {
     const map = this.shapesMap.get(id);
-    return map && readShape(id, map);
+    return map && this.read(id, map);
   }
 
   /** Known shapes in stacking order: `z` ascending, ties by id. */
   shapes(): Shape[] {
     const out: Shape[] = [];
     for (const [id, map] of this.shapesMap) {
-      const shape = readShape(id, map);
+      const shape = this.read(id, map);
       if (shape) out.push(shape);
     }
     return out.sort((a, b) => a.z - b.z || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -183,7 +226,7 @@ export class PaintDoc {
       }
       const known = (id: string) => {
         const map = this.shapesMap.get(id);
-        return map !== undefined && isKnown(map);
+        return map !== undefined && this.readable(map);
       };
       const change: ShapeChange = {
         added: [...added].filter(known),
@@ -207,6 +250,15 @@ export class PaintDoc {
 
   destroy(): void {
     this.undoManager.destroy();
+  }
+
+  /** Whether readers understand the shape and, in a bounded document, it is within bounds. */
+  private readable(map: ShapeMap): boolean {
+    return isKnown(map) && (!this.limits || withinBounds(map));
+  }
+
+  private read(id: string, map: ShapeMap): Shape | undefined {
+    return this.readable(map) ? readShape(id, map) : undefined;
   }
 
   private maxZ(exclude?: string): number {
@@ -237,8 +289,21 @@ function isKnown(map: ShapeMap): boolean {
   );
 }
 
-function readShape(id: string, map: ShapeMap): Shape | undefined {
-  if (!isKnown(map)) return undefined;
+/** Within the data-model bounds, checking sizes before reading anything that could be large. */
+function withinBounds(map: ShapeMap): boolean {
+  const points = map.get("points");
+  if (points !== undefined && (!Array.isArray(points) || points.length > 2 * MAX_POINTS)) {
+    return false;
+  }
+  const text = map.get("text");
+  if (text !== undefined && (typeof text !== "string" || text.length > MAX_TEXT)) return false;
+  const fits = (n: unknown) => typeof n === "number" && n <= FILL_WINDOW;
+  if (map.get("type") === "fill" && !(fits(map.get("w")) && fits(map.get("h")))) return false;
+  const bounds = shapeBounds(readShape("", map));
+  return !bounds || (bounds.x1 - bounds.x0 <= MAX_EXTENT && bounds.y1 - bounds.y0 <= MAX_EXTENT);
+}
+
+function readShape(id: string, map: ShapeMap): Shape {
   const shape: Record<string, unknown> = { id, type: map.get("type") };
   for (const key of SHAPE_KEYS) {
     const value = map.get(key);

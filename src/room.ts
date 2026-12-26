@@ -1,4 +1,4 @@
-import { PaintDoc } from "./doc";
+import { type Limits, PaintDoc } from "./doc";
 
 // Room identity lives in the URL fragment (SPEC "Rooms and URLs"). The id is the room's only
 // secret: never log it, and derive anything that names storage or leaves the device.
@@ -6,6 +6,9 @@ import { PaintDoc } from "./doc";
 const ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 const MAX_ID_LENGTH = 128;
 const SALT = new TextEncoder().encode("brett.cloud/paint");
+/** The well-known public room (SPEC "Public lobby"). */
+export const LOBBY = "public";
+const LOBBY_MAX_SHAPES = 2000;
 
 export function base58Encode(bytes: Uint8Array): string {
   let n = 0n;
@@ -123,8 +126,14 @@ function openRoom(id: string): void {
     closing.doc.destroy();
     closing.doc.ydoc.destroy();
   }
-  current = { id, doc: new PaintDoc() };
+  current = { id, doc: new PaintDoc(undefined, id === LOBBY ? lobbyLimits() : undefined) };
   for (const fn of openHooks) fn(current);
+}
+
+/** Dev only: `?cap=N` lowers the lobby's shape cap. */
+function lobbyLimits(): Limits {
+  const cap = import.meta.env.DEV ? Number(new URLSearchParams(location.search).get("cap")) : 0;
+  return { maxShapes: cap > 0 ? cap : LOBBY_MAX_SHAPES };
 }
 
 function syncHash(): void {
@@ -139,9 +148,14 @@ export function startRooms(): void {
   addEventListener("hashchange", syncHash);
 }
 
-/** Moves to a fresh room as a new history entry, keeping the hash's other keys. */
-export function newRoom(): void {
+/** Moves to room `id` as a new history entry, keeping the hash's other keys. */
+export function goToRoom(id: string): void {
   const params = parseHash(location.hash);
-  params.set("room", newRoomId());
+  params.set("room", id);
   location.hash = formatHash(params);
+}
+
+/** Moves to a fresh room. */
+export function newRoom(): void {
+  goToRoom(newRoomId());
 }

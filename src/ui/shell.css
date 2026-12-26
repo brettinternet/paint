@@ -447,6 +447,26 @@ button[aria-disabled="true"] .icon {
   box-shadow: var(--sunken);
 }
 
+.notice {
+  position: absolute;
+  z-index: 1;
+  top: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 8px);
+  padding: 1px 6px;
+  border: 1px solid #000;
+  background: #ffffe1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.notice[hidden] {
+  display: none;
+}
+
 /* Out of flow so the canvas backing size never feeds back into the grid; inside the bevel. */
 .viewport > canvas {
   position: absolute;

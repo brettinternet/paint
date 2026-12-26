@@ -1,5 +1,5 @@
 // Shared pieces of the drawing tools: the canvas they draw on, color roles, constrain, options.
-import type { NewShape, PaintDoc, Shape } from "../doc";
+import { MAX_POINTS, type NewShape, type PaintDoc, type Shape } from "../doc";
 import { createRaster, EMPTY, type Raster } from "../raster/raster";
 import { pixelIcon } from "../ui/icon";
 import { getState } from "../ui/store";
@@ -104,9 +104,6 @@ export function colors(event: ToolEvent): { act: number; other: number } {
     ? { act: secondary, other: primary }
     : { act: primary, other: secondary };
 }
-
-/** Points in one path (SPEC "Data model"); a longer stroke continues as a new shape. */
-export const MAX_POINTS = 4096;
 
 /** A path shape whose points are relative to its origin. */
 export type PathShape = NewShape & { points: number[] };

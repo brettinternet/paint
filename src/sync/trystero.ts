@@ -6,14 +6,14 @@ import {
   type Room as PeerRoom,
 } from "trystero";
 import { roomLoaded } from "../persist";
-import { onRoomClose, onRoomOpen, type Room } from "../room";
+import { LOBBY, onRoomClose, onRoomOpen, type Room } from "../room";
 import { type ConnectionState, connectionState } from "./connection";
+import { APP_ID, floodGuard, joinConfig, LOBBY_FLOOD } from "./lobby";
 import type { Identity, Presence } from "./presence";
 import { stateVectorMessage, syncDoc } from "./sync";
 
 // Loaded with a dynamic import after first paint. Any failure here leaves the app local-only.
 
-const APP_ID = "brett.cloud/paint";
 /** How often the connection state is re-derived; relay sockets have no events of their own. */
 const POLL_MS = 1000;
 /** How long a `peer-connect-failed` shows; Trystero keeps redialing, and the peer may be gone. */
@@ -33,8 +33,13 @@ type Session = {
 };
 
 function join(room: Room, presence: Presence, changed: () => void): Session {
-  const peer = joinRoom({ appId: APP_ID }, room.id);
+  const peer: PeerRoom = joinRoom(joinConfig(room.id), room.id);
   peer.ready.catch(ignore);
+  // In the lobby, a peer over budget is disconnected and ignored for the rest of this session.
+  const admit =
+    room.id === LOBBY
+      ? floodGuard(LOBBY_FLOOD, (peerId) => peer.getPeers()[peerId]?.connection?.close())
+      : () => true;
   const action = peer.makeAction<Uint8Array>("sync");
   const stop = syncDoc(room.doc.ydoc, {
     send: (data, target) => {
@@ -42,7 +47,7 @@ function join(room: Room, presence: Presence, changed: () => void): Session {
     },
     onMessage: (fn) =>
       action.onMessage((data, { peerId }) => {
-        if (data instanceof Uint8Array) fn(data, peerId);
+        if (data instanceof Uint8Array && admit(peerId, data.length)) fn(data, peerId);
       }),
     onPeerJoin: (fn) => peer.onPeerJoin(({ peerId }) => fn(peerId)),
   });
@@ -53,7 +58,10 @@ function join(room: Room, presence: Presence, changed: () => void): Session {
     send: (message, target) => {
       live.send(message as JsonValue, target ? { target } : undefined).catch(ignore);
     },
-    onMessage: (fn) => live.onMessage((message, { peerId, userId }) => fn(message, peerId, userId)),
+    onMessage: (fn) =>
+      live.onMessage((message, { peerId, userId }) => {
+        if (admit(peerId, 0)) fn(message, peerId, userId);
+      }),
     onPeerJoin: (fn) => peer.onPeerJoin(({ peerId, userId }) => fn(peerId, userId)),
     onPeerLeave: (fn) => peer.onPeerLeave(({ peerId }) => fn(peerId)),
   });
@@ -177,7 +185,8 @@ export function startSync(
       // room has let go gives this tab a fresh id; names travel in presence, not the identity.
       const joined = room;
       disconnect()
-        ?.then(() => clearUserIdentity(APP_ID))
+        // The lobby makes a fresh identity on every join and must not touch IndexedDB.
+        ?.then(() => (joined?.id === LOBBY ? undefined : clearUserIdentity(APP_ID)))
         .catch(ignore)
         .then(() => {
           if (!session && room === joined) connect();

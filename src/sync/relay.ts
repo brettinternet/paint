@@ -1,7 +1,7 @@
 import * as Y from "yjs";
 import { MAX_BLOB, MAX_ROOM } from "../../relay/src/limits";
 import { type RoomStore, roomStore } from "../persist";
-import { deriveBits, deriveName, onRoomClose, onRoomOpen, type Room } from "../room";
+import { deriveBits, deriveName, LOBBY, onRoomClose, onRoomOpen, type Room } from "../room";
 
 // The relay's encrypted room log (SPEC "Relay"), loaded only when the build sets VITE_RELAY_URL.
 // The Worker sees a derived room name and AES-256-GCM blobs, never the room id or a drawing.
@@ -33,8 +33,6 @@ const BACKOFF_MAX_MS = 60_000;
 const COMPACT_ENTRIES = 200;
 const COMPACT_BYTES = 1024 * 1024;
 const STATE_KEY = "relay";
-/** The public lobby never uses the relay (SPEC "Public lobby"). */
-const LOBBY = "public";
 const OPEN = 1;
 const ignore = () => {};
 
