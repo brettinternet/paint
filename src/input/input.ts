@@ -119,6 +119,8 @@ export class Input {
 
   down(p: RawPointer): void {
     if (p.type === "pen") this.penSeen = true;
+    // A fresh down for an already-tracked or mode-owning pointer means its previous up was missed.
+    if (this.pointers.has(p.id) || this.ownsMode(p.id)) this.releaseStale(p.id, p);
     const t: Tracked = {
       type: p.type,
       x: p.x,
@@ -151,6 +153,11 @@ export class Input {
     if (p.type === "pen") this.penSeen = true;
     const t = this.pointers.get(p.id);
     if (!t) return;
+    // Mouse/pen moving with no buttons held means its pointerup was missed.
+    if (p.type !== "touch" && p.buttons === 0) {
+      this.releaseStale(p.id, p);
+      return;
+    }
     t.x = p.x;
     t.y = p.y;
     t.travel = Math.max(t.travel, Math.hypot(p.x - t.startX, p.y - t.startY));
@@ -180,14 +187,30 @@ export class Input {
     this.end(p, true);
   }
 
-  /** Discards the tool gesture in progress (Esc). Its pointer is ignored until it lifts. */
+  /** Discards the tool gesture in progress (Esc or tool switch). Its pointer is ignored until it lifts. */
   cancelGesture(): void {
     const mode = this.mode;
     if (mode.kind !== "tool") return;
-    mode.tool?.cancel?.();
     const t = this.pointers.get(mode.id);
     if (t) t.ignored = true;
     this.mode = IDLE;
+    mode.tool?.cancel?.();
+  }
+
+  /** Cancels any gesture, pan, or touch navigation in progress and clears held state (blur/hide). */
+  reset(): void {
+    const mode = this.mode;
+    this.mode = IDLE;
+    this.pointers.clear();
+    this.tap = undefined;
+    this.space = false;
+    try {
+      if (mode.kind === "tool") mode.tool?.cancel?.();
+      else if (mode.kind === "pan") this.rest(mode.x, mode.y);
+      else if (mode.kind === "nav") this.rest(mode.cx, mode.cy);
+    } finally {
+      this.emitPanState();
+    }
   }
 
   /** Wheel or two-finger scroll at canvas point (x, y), deltas in CSS px; `zoom` for Ctrl/Cmd or pinch. */
@@ -231,19 +254,45 @@ export class Input {
 
     if (mode.kind === "tool") {
       const first = this.pointers.get(mode.id);
-      if (p.time - mode.start < ARBITRATION_MS || (first?.travel ?? 0) < ARBITRATION_SLOP) {
-        mode.tool?.cancel?.();
-      } else {
-        mode.tool?.up?.(this.event(mode, first ?? t, p));
-        this.tap = undefined;
-      }
+      const cancel =
+        p.time - mode.start < ARBITRATION_MS || (first?.travel ?? 0) < ARBITRATION_SLOP;
+      if (!cancel) this.tap = undefined;
       this.mode = this.navStart();
+      if (cancel) mode.tool?.cancel?.();
+      else mode.tool?.up?.(this.event(mode, first ?? t, p));
     } else if (mode.kind === "nav") {
       this.mode = this.navStart();
     } else if (fingers === 1 && !this.penSeen) {
       this.startTool(p, "primary");
     } else {
       this.mode = this.navStart();
+    }
+  }
+
+  private ownsMode(id: number): boolean {
+    return (this.mode.kind === "tool" || this.mode.kind === "pan") && this.mode.id === id;
+  }
+
+  /** Ends a pointer whose `up` was missed, at its last known coordinates rather than `p`'s. */
+  private releaseStale(id: number, p: RawPointer): void {
+    const t = this.pointers.get(id);
+    this.pointers.delete(id);
+    const mode = this.mode;
+    if (mode.kind === "tool" && mode.id === id) {
+      this.mode = IDLE;
+      if (t && !t.ignored) mode.tool?.up?.(this.event(mode, t, p));
+      else mode.tool?.cancel?.();
+    } else if (mode.kind === "pan" && mode.id === id) {
+      this.mode = IDLE;
+      this.rest(mode.x, mode.y);
+      this.emitPanState();
+    } else if (mode.kind === "nav" && t && !t.ignored && t.type === "touch") {
+      if (this.liveTouches().length) {
+        this.mode = this.navStart();
+      } else {
+        this.mode = IDLE;
+        this.rest(mode.cx, mode.cy);
+      }
     }
   }
 
@@ -256,23 +305,23 @@ export class Input {
     t.y = p.y;
     const mode = this.mode;
     if (mode.kind === "tool" && mode.id === p.id) {
+      this.mode = IDLE;
       if (cancelled) {
         mode.tool?.cancel?.();
       } else {
         this.toolMove(mode, p);
         mode.tool?.up?.(this.event(mode, t, p));
       }
-      this.mode = IDLE;
     } else if (mode.kind === "pan" && mode.id === p.id) {
-      this.rest(p.x, p.y);
       this.mode = IDLE;
+      this.rest(cancelled ? mode.x : p.x, cancelled ? mode.y : p.y);
       this.emitPanState();
     } else if (mode.kind === "nav" && t.type === "touch") {
       if (this.liveTouches().length) {
         this.mode = this.navStart();
       } else {
-        this.rest(mode.cx, mode.cy);
         this.mode = IDLE;
+        this.rest(mode.cx, mode.cy);
       }
     }
     if (t.type !== "touch") return;
@@ -300,7 +349,12 @@ export class Input {
       last,
     };
     this.mode = mode;
-    tool?.down?.(this.event(mode, { x: p.x, y: p.y }, p));
+    try {
+      tool?.down?.(this.event(mode, { x: p.x, y: p.y }, p));
+    } catch (error) {
+      if (this.mode === mode) this.mode = IDLE;
+      throw error;
+    }
   }
 
   /** Sends every new coalesced point as integer world pixels, skipping repeats. */
@@ -353,11 +407,11 @@ export class Input {
   /** Ends whatever the fingers were doing, without keeping it, and ignores them until they lift. */
   private dropTouches(): void {
     const mode = this.mode;
-    if (mode.kind === "tool") mode.tool?.cancel?.();
-    if (mode.kind === "nav") this.rest(mode.cx, mode.cy);
     for (const t of this.pointers.values()) if (t.type === "touch") t.ignored = true;
     this.tap = undefined;
     this.mode = IDLE;
+    if (mode.kind === "tool") mode.tool?.cancel?.();
+    if (mode.kind === "nav") this.rest(mode.cx, mode.cy);
   }
 
   /** A navigation baseline from the live touches; call again whenever a finger lands or lifts. */

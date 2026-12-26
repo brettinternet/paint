@@ -242,3 +242,135 @@ describe("mouse", () => {
     expect(view.camera).toEqual({ x: 10, y: 10, zoom: 1 });
   });
 });
+
+describe("recovery from missed pointerup", () => {
+  test("a hover move (buttons=0) ends a stale mouse stroke without dragging to the hover point", () => {
+    const { input, log } = setup();
+    input.down(ptr(1, "mouse", 10, 10, 0));
+    input.move(ptr(1, "mouse", 30, 10, 10));
+    // pointerup missed; mouse hovers back onto the canvas with no buttons held.
+    input.move(ptr(1, "mouse", 100, 100, 20, { buttons: 0 }));
+    input.move(ptr(1, "mouse", 120, 120, 30, { buttons: 0 }));
+    // Next click works normally.
+    input.down(ptr(1, "mouse", 50, 50, 40));
+    input.up(ptr(1, "mouse", 50, 50, 50, { buttons: 0 }));
+    expect(log).toEqual([
+      "down 10,10 mouse primary",
+      "move 30,10",
+      "up 30,10",
+      "down 50,50 mouse primary",
+      "up 50,50",
+    ]);
+  });
+
+  test("a fresh down with the same pointerId after a missed up does not lock out subsequent tools", () => {
+    const log: string[] = [];
+    const make = (name: string): Tool => ({
+      id: name,
+      label: name,
+      icon: "",
+      shortcut: "",
+      options: [],
+      down: (e) => log.push(`${name}:down ${e.x},${e.y}`),
+      move: (e) => log.push(`${name}:move ${e.x},${e.y}`),
+      up: (e) => log.push(`${name}:up ${e.x},${e.y}`),
+      cancel: () => log.push(`${name}:cancel`),
+    });
+    let current = make("pencil");
+    const stamp = make("stamp");
+    const view = {
+      camera: { x: 0, y: 0, zoom: 1 },
+      getCamera: () => ({ ...view.camera }),
+      setCamera: (c: Camera) => {
+        view.camera = { ...c };
+      },
+    };
+    const input = new Input({ view, tool: () => current, undo: () => {}, redo: () => {} });
+
+    input.down(ptr(1, "mouse", 10, 10, 0));
+    input.move(ptr(1, "mouse", 20, 10, 10));
+    // pointerup missed; user switches to stamp and clicks the canvas with the same mouse pointerId.
+    current = stamp;
+    input.down(ptr(1, "mouse", 40, 40, 20));
+    input.up(ptr(1, "mouse", 40, 40, 30, { buttons: 0 }));
+    // Subsequent stamp clicks also work.
+    input.down(ptr(1, "mouse", 60, 60, 40));
+    input.up(ptr(1, "mouse", 60, 60, 50, { buttons: 0 }));
+    expect(log).toEqual([
+      "pencil:down 10,10",
+      "pencil:move 20,10",
+      "pencil:up 20,10",
+      "stamp:down 40,40",
+      "stamp:up 40,40",
+      "stamp:down 60,60",
+      "stamp:up 60,60",
+    ]);
+  });
+
+  test("reset cancels an active gesture or pan, clears Space, and restores idle", () => {
+    const panStates: string[] = [];
+    const { input, log, view } = setup();
+    const tracked = new Input({
+      view,
+      tool: () => ({
+        id: "t",
+        label: "T",
+        icon: "",
+        shortcut: "",
+        options: [],
+        down: () => log.push("down"),
+        cancel: () => log.push("cancel"),
+      }),
+      undo: () => {},
+      redo: () => {},
+      onPanState: (s) => panStates.push(s),
+    });
+
+    tracked.down(ptr(1, "mouse", 5, 5, 0));
+    tracked.setSpace(true);
+    tracked.reset();
+    expect(tracked.panState).toBe("none");
+    expect(panStates).toEqual(["ready", "none"]);
+    // Next click works as a tool gesture, not pan or ignored.
+    tracked.down(ptr(1, "mouse", 15, 15, 10));
+    tracked.up(ptr(1, "mouse", 15, 15, 20, { buttons: 0 }));
+    expect(log).toEqual(["down", "cancel", "down"]);
+    // Also verify reset is safe while idle.
+    input.reset();
+  });
+
+  test("a throwing tool up callback does not wedge Input out of idle", () => {
+    let calls = 0;
+    const view = {
+      camera: { x: 0, y: 0, zoom: 1 },
+      getCamera: () => ({ ...view.camera }),
+      setCamera: (c: Camera) => {
+        view.camera = { ...c };
+      },
+    };
+    const input = new Input({
+      view,
+      tool: () => ({
+        id: "flaky",
+        label: "Flaky",
+        icon: "",
+        shortcut: "",
+        options: [],
+        down: () => {
+          calls++;
+        },
+        up: () => {
+          if (calls === 1) throw new Error("boom");
+        },
+      }),
+      undo: () => {},
+      redo: () => {},
+    });
+
+    input.down(ptr(1, "mouse", 0, 0, 0));
+    expect(() => input.up(ptr(1, "mouse", 5, 5, 10, { buttons: 0 }))).toThrow("boom");
+    input.down(ptr(1, "mouse", 10, 10, 20));
+    input.up(ptr(1, "mouse", 10, 10, 30, { buttons: 0 }));
+    expect(calls).toBe(2);
+  });
+});

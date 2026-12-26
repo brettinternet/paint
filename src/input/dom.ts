@@ -90,19 +90,24 @@ export function bindInput(canvas: HTMLCanvasElement, input: Input): () => void {
     event.preventDefault();
     input.setSpace(event.type === "keydown");
   };
-  const onBlur = () => input.setSpace(false);
+  const onBlur = () => input.reset();
+  const onVisibility = () => {
+    if (document.hidden) input.reset();
+  };
 
   const listeners: [EventTarget, string, EventListener][] = [
     [canvas, "pointerdown", onDown as EventListener],
     [canvas, "pointermove", onMove as EventListener],
     [canvas, "pointerup", onUp as EventListener],
     [canvas, "pointercancel", onCancel as EventListener],
+    [canvas, "lostpointercapture", onCancel as EventListener],
     [canvas, "wheel", onWheel as EventListener],
     [canvas, "gesturestart", onGestureStart],
     [canvas, "gesturechange", onGestureChange],
     [window, "keydown", onKey as EventListener],
     [window, "keyup", onKey as EventListener],
     [window, "blur", onBlur],
+    [document, "visibilitychange", onVisibility],
   ];
   for (const [target, type, fn] of listeners) target.addEventListener(type, fn, { passive: false });
   return () => {

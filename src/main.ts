@@ -17,7 +17,7 @@ import { registerShareCommands } from "./ui/share";
 import { mountShell } from "./ui/shell";
 import { bindShortcuts } from "./ui/shortcuts";
 import { showMessage, trackView } from "./ui/status";
-import { getState, setState } from "./ui/store";
+import { getState, setState, subscribe } from "./ui/store";
 import { createTextEditor } from "./ui/text-editor";
 
 // iOS Safari ignores touch-action for pinch zoom; cancel its gesture events.
@@ -83,6 +83,14 @@ const input = new Input({
   onPanState: cursors.setPanState,
 });
 bindInput(canvas, input);
+let activeTool = getState().tool;
+subscribe(() => {
+  const next = getState().tool;
+  if (next === activeTool) return;
+  activeTool = next;
+  input.cancelGesture();
+});
+onRoomClose(() => input.reset());
 
 // Networking never blocks drawing: load it after first paint and stay local if it fails.
 requestAnimationFrame(() => {
