@@ -9,6 +9,7 @@ import {
 import { PALETTE } from "./palette";
 import { decodeSpans } from "./raster/fill";
 import { GLYPH_HEIGHT } from "./raster/glyphs";
+import { detectImageMime, isValidImageBytes } from "./raster/image";
 import { exportBounds } from "./raster/png";
 import { EMPTY, forEachSprayDot, tipOffset } from "./raster/raster";
 import { arrowHeads, noteOf, SPRAY_SIZES, shapeTip, unionBounds } from "./raster/shape";
@@ -93,7 +94,10 @@ export function encodeArchiveJson(shapes: readonly Shape[]): string {
       if (key === "z") continue;
       const value = shape[key];
       if (value === undefined) continue;
-      out[key] = key === "spans" && value instanceof Uint8Array ? bytesToBase64(value) : value;
+      out[key] =
+        (key === "spans" || key === "image") && value instanceof Uint8Array
+          ? bytesToBase64(value)
+          : value;
     }
     return out;
   });
@@ -315,6 +319,14 @@ function shapeToSvg(shape: Shape): string {
       }
       return paths.length ? `<g>${paths.join("")}</g>` : "";
     }
+    case "image": {
+      const w = shape.w ?? 0;
+      const h = shape.h ?? 0;
+      if (w <= 0 || h <= 0 || !isValidImageBytes(shape.image)) return "";
+      const mime = detectImageMime(shape.image);
+      if (!mime) return "";
+      return `<image x="${shape.x}" y="${shape.y}" width="${w}" height="${h}" href="data:${mime};base64,${bytesToBase64(shape.image)}" preserveAspectRatio="none"/>`;
+    }
   }
 }
 
@@ -455,6 +467,14 @@ function parseJsonPayload(text: string): ArchiveResult {
       const bytes = base64ToBytes(record.spans);
       if (!bytes) return { ok: false, error: "Corrupt fill data in archive" };
       record.spans = bytes;
+    }
+    if ("image" in record) {
+      if (typeof record.image !== "string") {
+        return { ok: false, error: "Invalid image data in archive" };
+      }
+      const bytes = base64ToBytes(record.image);
+      if (!bytes) return { ok: false, error: "Corrupt image data in archive" };
+      record.image = bytes;
     }
     const shape = validateShape(record);
     if (!shape) return { ok: false, error: "Invalid or out-of-bounds shape in archive" };

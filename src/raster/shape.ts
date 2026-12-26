@@ -3,6 +3,7 @@ import { PALETTE } from "../palette";
 import { hasEmoji } from "./emoji";
 import { drawFill } from "./fill";
 import { GLYPH_HEIGHT } from "./glyphs";
+import { isValidImageBytes } from "./image";
 import {
   blit,
   ellipse,
@@ -228,6 +229,12 @@ export function shapeBounds(shape: Shape): Bounds | undefined {
       const k = stickerScale(shape.scale);
       return { x0: shape.x, y0: shape.y, x1: shape.x + s.width * k, y1: shape.y + s.height * k };
     }
+    case "image": {
+      const w = shape.w ?? 0;
+      const h = shape.h ?? 0;
+      if (w <= 0 || h <= 0 || !isValidImageBytes(shape.image)) return undefined;
+      return { x0: shape.x, y0: shape.y, x1: shape.x + w, y1: shape.y + h };
+    }
     default:
       return undefined;
   }
@@ -247,8 +254,9 @@ export const drawsEmoji = (shape: Shape) =>
   typeof shape.text === "string" &&
   hasEmoji(shape.text);
 
-/** Whether the shape renders native 2D canvas content (smooth text or emojis) above tiles. */
-export const drawsNative = (shape: Shape) => drawsSmoothText(shape) || drawsEmoji(shape);
+/** Whether the shape renders native 2D canvas content (pictures, smooth text, or emojis) above tiles. */
+export const drawsNative = (shape: Shape) =>
+  shape.type === "image" || drawsSmoothText(shape) || drawsEmoji(shape);
 
 /** World-pixel placements of every native emoji inside `shape`, or empty if none. */
 export function shapeEmojis(shape: Shape): EmojiPlacement[] {
@@ -398,5 +406,8 @@ export function drawShape(r: Raster, shape: Shape, tick = 0): void {
       blit(r, shape.x, shape.y, frame, s.width, stickerScale(shape.scale));
       return;
     }
+    case "image":
+      // Full-color images are composited in the renderer and RGBA PNG export, not the 16-color raster.
+      return;
   }
 }

@@ -13,6 +13,10 @@ import {
   SEND_MS,
 } from "./presence";
 
+const WEBP_SAMPLE = new Uint8Array([
+  0x52, 0x49, 0x46, 0x46, 0x10, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20,
+]);
+
 type Endpoint = PresenceTransport & { sent: Live[]; deliver(raw: unknown): void };
 
 /** Two presences on an in-memory link, each with its own document. */
@@ -240,4 +244,39 @@ test("setChat with refresh resends unchanged text and extends the peer's expiry"
   a.presence.setChat("", true);
   await tick();
   expect(a.link.sent.length).toBe(countAfterClear);
+});
+
+test("image move drafts omit binary bytes over live and send a lightweight wireframe rect", async () => {
+  const { a, b } = pair();
+  const img: Shape = {
+    id: "pic1",
+    type: "image",
+    z: 1,
+    x: 20,
+    y: 30,
+    w: 100,
+    h: 80,
+    image: WEBP_SAMPLE,
+  };
+  a.presence.setDrafts([img]);
+  await tick();
+
+  const wire = a.link.sent.find((m) => m.d)?.d?.[0];
+  expect(wire).toEqual({
+    id: "pic1",
+    z: 1,
+    type: "rect",
+    x: 20,
+    y: 30,
+    w: 100,
+    h: 80,
+    stroke: 1,
+    width: 1,
+  });
+  expect(wire).not.toHaveProperty("image");
+  expect(b.presence.remoteDrafts()[0]?.type).toBe("rect");
+
+  // A malicious peer sending an image draft directly is dropped on receipt.
+  b.link.deliver({ d: [img] });
+  expect(b.presence.remoteDrafts()).toHaveLength(0);
 });

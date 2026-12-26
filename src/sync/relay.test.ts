@@ -6,6 +6,10 @@ import type { RoomStore } from "../persist";
 import { base58Encode, deriveBits, deriveName } from "../room";
 import { openRelay, type Relay, type RelayKeys, relayKeys, seal, unseal } from "./relay";
 
+const WEBP_SAMPLE = new Uint8Array([
+  0x52, 0x49, 0x46, 0x46, 0x10, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20,
+]);
+
 /** The relay Worker's protocol (relay/src/index.ts) in memory, with a switch to take it down. */
 class FakeRelay {
   log: { seq: number; blob: string }[] = [];
@@ -355,5 +359,53 @@ describe("relay compaction", () => {
     const b = await joiner(relay);
     expect(ids(b)).toEqual(["big"]);
     expect(b.get("big")?.text).toHaveLength(MAX_BLOB * 2);
+  });
+
+  test("an image shape syncs through the relay intact and room_full triggers onRoomFull", async () => {
+    const relay = new FakeRelay();
+    const a = await client(relay);
+    a.doc.add({ id: "pic", type: "image", x: 5, y: 6, w: 64, h: 48, image: WEBP_SAMPLE });
+    await settle();
+
+    const b = await joiner(relay);
+    expect(b.get("pic")?.image).toEqual(WEBP_SAMPLE);
+    expect(b.get("pic")?.w).toBe(64);
+    expect(b.get("pic")?.h).toBe(48);
+
+    let full = 0;
+    const keys = await relayKeys("room-full-test");
+    const doc = new PaintDoc();
+    const fullRelay = await openRelay({
+      url: "ws://fake/room-full",
+      keys,
+      doc: doc.ydoc,
+      connect: () => {
+        const ws = {
+          readyState: 1,
+          onopen: undefined as (() => void) | undefined,
+          onmessage: undefined as ((e: { data: string }) => void) | undefined,
+          onclose: undefined as (() => void) | undefined,
+          send(raw: string) {
+            const frame = JSON.parse(raw) as { type: string };
+            if (frame.type === "hello") {
+              ws.onmessage?.({ data: JSON.stringify({ type: "synced", head: 0 }) });
+            } else if (frame.type === "append") {
+              ws.onmessage?.({ data: JSON.stringify({ type: "error", code: "room_full" }) });
+            }
+          },
+          close() {
+            ws.readyState = 3;
+          },
+        };
+        queueMicrotask(() => ws.onopen?.());
+        return ws as unknown as WebSocket;
+      },
+      onRoomFull: () => full++,
+    });
+    await until(() => fullRelay.up);
+    doc.add({ id: "overflow", type: "image", x: 0, y: 0, w: 10, h: 10, image: WEBP_SAMPLE });
+    await until(() => full > 0);
+    expect(full).toBe(1);
+    fullRelay.close();
   });
 });

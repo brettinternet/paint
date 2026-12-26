@@ -1,4 +1,5 @@
 import type { PaintDoc, Shape } from "../doc";
+import { ImageBitmapCache } from "../images";
 import { drawNativeEmoji, EMOJI_SIZE } from "../raster/emoji";
 import { rgbaTable } from "../raster/palette";
 import { EMPTY, type Raster } from "../raster/raster";
@@ -211,6 +212,8 @@ export class Renderer {
   private readonly reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   /** Each sticker frame as a canvas of its own pixels, made on first use. */
   private readonly stickerFrames = new WeakMap<Uint8Array, HTMLCanvasElement>();
+  /** Decoded full-color bitmaps for `image` shapes, LRU-bounded and closed on eviction/clear. */
+  private readonly images: ImageBitmapCache;
   /** The pending tick of the sticker clock, which runs only while an animated sticker shows. */
   private tickTimer: ReturnType<typeof setTimeout> | undefined;
   private camera: Camera = { x: 0, y: 0, zoom: DEFAULT_ZOOM };
@@ -227,6 +230,7 @@ export class Renderer {
     budgetBytes = DEFAULT_BUDGET,
   ) {
     this.ctx = context(canvas, { alpha: false });
+    this.images = new ImageBitmapCache(this.invalidate);
     this.stats = {
       draws: 0,
       rasterized: 0,
@@ -255,6 +259,7 @@ export class Renderer {
     this.detachDoc();
     for (const entry of this.cache.values()) entry.canvas.width = 0;
     this.cache.clear();
+    this.images.clear();
     this.updateCacheStats();
     this.index = new TileIndex();
     this.drafts.clear();
@@ -352,6 +357,7 @@ export class Renderer {
     for (const fn of this.cleanup) fn();
     this.detachDoc();
     this.cache.clear();
+    this.images.clear();
   }
 
   private readonly invalidate = () => {
@@ -844,9 +850,29 @@ export class Renderer {
     this.ctx.drawImage(c, 0, 0, w, h, dx(b.x0), dy(b.y0), dx(b.x1) - dx(b.x0), dy(b.y1) - dy(b.y0));
   }
 
+  /** Draws one `image` shape's decoded bitmap if ready; returns whether anything was drawn. */
+  private drawImageShape(
+    shape: Shape,
+    dx: (wx: number) => number,
+    dy: (wy: number) => number,
+  ): boolean {
+    const b = shapeBounds(shape);
+    if (!b) return false;
+    const bitmap = this.images.get(shape.id, shape.image);
+    if (!bitmap) return false;
+    const x0 = dx(b.x0);
+    const y0 = dy(b.y0);
+    const prev = this.ctx.imageSmoothingEnabled;
+    this.ctx.imageSmoothingEnabled = true;
+    this.ctx.imageSmoothingQuality = "high";
+    this.ctx.drawImage(bitmap, x0, y0, dx(b.x1) - x0, dy(b.y1) - y0);
+    this.ctx.imageSmoothingEnabled = prev;
+    return true;
+  }
+
   /**
-   * Draws committed native 2D canvas content (smooth-font text and native emojis) at full
-   * resolution, keeping higher-z tile shapes painted over them.
+   * Draws committed native 2D canvas content (pictures, smooth-font text, and native emojis) at
+   * full resolution in exact stacking order, keeping higher-z tile shapes painted over them.
    */
   private drawCommittedNative(
     view: Bounds,
@@ -857,6 +883,18 @@ export class Renderer {
     const shapes = this.index.visibleNativeShapes(view);
     if (!shapes.length) return;
     for (const shape of shapes) {
+      if (shape.type === "image") {
+        const b = shapeBounds(shape);
+        const clip = b && clipBounds(view, b);
+        if (!clip || !this.drawImageShape(shape, dx, dy)) continue;
+        const above = this.index.visibleAbove(shape, clip);
+        if (above.length) {
+          const ab = unionBounds(above);
+          const patch = ab && clipBounds(clip, ab);
+          if (patch) this.blitRegion(above, patch, dx, dy, 0);
+        }
+        continue;
+      }
       if (drawsSmoothText(shape)) {
         const b = shapeBounds(shape);
         const clip = b && clipBounds(view, b);
@@ -882,7 +920,7 @@ export class Renderer {
     }
   }
 
-  /** Draws native smooth text and emojis inside drafts, keeping later drafts painted over them. */
+  /** Draws pictures, smooth text, and native emojis inside drafts, keeping later drafts painted over them. */
   private drawDraftNative(
     drafts: readonly Shape[],
     view: Bounds,
@@ -894,12 +932,29 @@ export class Renderer {
     for (let i = 0; i < drafts.length; i++) {
       const shape = drafts[i] as Shape;
       if (!drawsNative(shape)) continue;
+      if (shape.type === "image") {
+        const b = shapeBounds(shape);
+        const clip = b && clipBounds(view, b);
+        if (!clip || !this.drawImageShape(shape, dx, dy)) continue;
+        const above = drafts.slice(i + 1).filter((s) => {
+          if (s.type === "image") return false;
+          const sb = shapeBounds(s);
+          return sb !== undefined && clipBounds(sb, clip) !== undefined;
+        });
+        if (above.length) {
+          const ab = unionBounds(above);
+          const patch = ab && clipBounds(clip, ab);
+          if (patch) this.blitRegion(above, patch, dx, dy, tick);
+        }
+        continue;
+      }
       if (drawsSmoothText(shape)) {
         const b = shapeBounds(shape);
         const clip = b && clipBounds(view, b);
         if (!clip) continue;
         drawShapeSmoothText(this.ctx, shape, dx, dy, k);
         const above = drafts.slice(i + 1).filter((s) => {
+          if (s.type === "image") return false;
           const sb = shapeBounds(s);
           return sb !== undefined && clipBounds(sb, clip) !== undefined;
         });
@@ -917,6 +972,7 @@ export class Renderer {
         const y0 = dy(e.y);
         drawNativeEmoji(this.ctx, e.cluster, x0, y0, dx(e.x + e.size) - x0, dy(e.y + e.size) - y0);
         const above = drafts.slice(i + 1).filter((s) => {
+          if (s.type === "image") return false;
           const sb = shapeBounds(s);
           return sb !== undefined && clipBounds(sb, clip) !== undefined;
         });

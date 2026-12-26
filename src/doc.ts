@@ -1,5 +1,6 @@
 import * as Y from "yjs";
 import { decodeSpans, FILL_WINDOW } from "./raster/fill";
+import { isValidImageBytes, MAX_IMAGE_WORLD_SIDE } from "./raster/image";
 import { shapeBounds } from "./raster/shape";
 import { MAX_TEXT } from "./raster/text";
 
@@ -19,7 +20,16 @@ export const MAX_EXTENT = 32_768;
  */
 export type Limits = { maxShapes: number };
 
-export const SHAPE_TYPES = ["path", "line", "rect", "ellipse", "text", "fill", "sticker"] as const;
+export const SHAPE_TYPES = [
+  "path",
+  "line",
+  "rect",
+  "ellipse",
+  "text",
+  "fill",
+  "sticker",
+  "image",
+] as const;
 export type ShapeType = (typeof SHAPE_TYPES)[number];
 
 export const TEXT_FONTS = ["retro", "sans", "serif", "mono"] as const;
@@ -50,6 +60,8 @@ export type Shape = {
   spans?: Uint8Array;
   /** Sticker: id of a bundled animation. */
   sticker?: string;
+  /** Image: compressed inline WebP/JPEG/PNG bytes, written once at commit. */
+  image?: Uint8Array;
 };
 
 /** Fields supplied when adding a shape; `id` defaults to a random UUID and `z` to max + 1. */
@@ -57,10 +69,10 @@ export type NewShape = Omit<Shape, "id" | "z"> & { id?: string };
 
 /**
  * Fields a patch may change; one set to `undefined` is removed, as a note's `fill` and `w` are when
- * it becomes plain text. `points` and `spans` are written once at commit.
+ * it becomes plain text. `points`, `spans`, and `image` are written once at commit.
  */
 export type ShapePatch = Partial<Pick<Shape, "z" | "x" | "y">> & {
-  [K in Exclude<keyof Shape, "id" | "type" | "z" | "x" | "y" | "points" | "spans">]?:
+  [K in Exclude<keyof Shape, "id" | "type" | "z" | "x" | "y" | "points" | "spans" | "image">]?:
     | Shape[K]
     | undefined;
 };
@@ -96,6 +108,7 @@ export const SHAPE_KEYS = [
   "font",
   "spans",
   "sticker",
+  "image",
 ] as const;
 const INTEGER_KEYS: ReadonlySet<string> = new Set(["z", "x", "y", "w", "h"]);
 const KNOWN_SHAPE_FIELDS: ReadonlySet<string> = new Set(["type", ...SHAPE_KEYS]);
@@ -325,6 +338,8 @@ const MAX_FIELDS = 2 * SHAPE_KEYS.length;
 function withinBounds(map: ShapeMap): boolean {
   if (map.size > MAX_FIELDS) return false;
   const type = map.get("type");
+  // The public lobby forbids image shapes outright (SPEC "Whiteboard extras" / "Public lobby").
+  if (type === "image") return false;
   for (const [key, value] of map) if (!fieldFits(key, value, type)) return false;
   if (type === "fill") {
     const w = map.get("w");
@@ -356,7 +371,8 @@ function fieldFits(key: string, value: unknown, type: unknown): boolean {
           Array.isArray(value) && value.length <= 2 * MAX_POINTS && value.every(Number.isFinite)
         );
       }
-      return key === "spans" && type === "fill" && value instanceof Uint8Array;
+      if (key === "spans") return type === "fill" && value instanceof Uint8Array;
+      return key === "image" && type === "image" && isValidImageBytes(value);
   }
 }
 
@@ -440,6 +456,9 @@ export function validateShape(raw: Record<string, unknown>): NewShape | undefine
       case "spans":
         if (!(value instanceof Uint8Array)) return undefined;
         break;
+      case "image":
+        if (!isValidImageBytes(value)) return undefined;
+        break;
     }
     out[key] = value;
   }
@@ -450,6 +469,21 @@ export function validateShape(raw: Record<string, unknown>): NewShape | undefine
     if (spans.length > h * (2 + 2 * w + Math.ceil(w / 128))) return undefined;
     const decoded = decodeSpans(spans, w, h);
     if (decoded.runs.length === 0) return undefined;
+  }
+
+  if (type === "image") {
+    const { w, h, image } = out;
+    if (
+      !isFiniteInt(w) ||
+      !isFiniteInt(h) ||
+      w <= 0 ||
+      h <= 0 ||
+      w > MAX_IMAGE_WORLD_SIDE ||
+      h > MAX_IMAGE_WORLD_SIDE ||
+      !isValidImageBytes(image)
+    ) {
+      return undefined;
+    }
   }
 
   const candidate = { id: "", z: 0, ...out } as Shape;

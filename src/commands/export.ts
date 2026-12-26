@@ -1,6 +1,11 @@
+import * as Y from "yjs";
+import { MAX_ROOM } from "../../relay/src/limits";
 import { encodeSvg, MAX_ARCHIVE_BYTES, parseArchive, placeArchiveShapes } from "../archive";
 import type { NewShape, PaintDoc, Shape } from "../doc";
+import { decodeImageBytes, encodeImageBlob } from "../images";
+import { isEditable } from "../input/dom";
 import { drawNativeEmoji } from "../raster/emoji";
+import { IMAGE_ROOM_LIMIT_RATIO, IMAGE_ROOM_WARN_RATIO, isRasterImageFile } from "../raster/image";
 import { rgbaTable } from "../raster/palette";
 import { encodePng, exportBounds, exportScale, rasterizeShapes } from "../raster/png";
 import { createRaster, type Raster } from "../raster/raster";
@@ -24,6 +29,7 @@ import { registerCommand } from "./registry";
 
 const TOO_LARGE = "Too large to export; select less";
 const ARCHIVE_ACCEPT = ".svg,.json,image/svg+xml,application/json";
+const IMAGE_ACCEPT = "image/*";
 
 /** The selected shapes, or every shape when nothing is selected, in stacking order. */
 function exportedShapes(): Shape[] {
@@ -54,59 +60,98 @@ function blitIndexed(
   ctx.drawImage(src, dx, dy, r.width * scale, r.height * scale);
 }
 
-/** Full-color RGBA PNG used when shapes include smooth fonts or native emojis, preserving z-order. */
-function renderRgbaPng(shapes: readonly Shape[], bounds: Bounds, scale: number): Promise<Blob> {
+/** Full-color RGBA PNG used when shapes include pictures, smooth fonts, or native emojis, preserving z-order. */
+async function renderRgbaPng(
+  shapes: readonly Shape[],
+  bounds: Bounds,
+  scale: number,
+): Promise<Blob> {
   const canvas = document.createElement("canvas");
   canvas.width = (bounds.x1 - bounds.x0) * scale;
   canvas.height = (bounds.y1 - bounds.y0) * scale;
   const ctx = canvas.getContext("2d");
-  if (!ctx) return Promise.reject(new Error("2D canvas unavailable"));
-  blitIndexed(ctx, rasterizeShapes(shapes, bounds), 0, 0, scale, rgbaTable(0xffffffff));
-  const transparent = rgbaTable(0);
-  const dx = (wx: number) => (wx - bounds.x0) * scale;
-  const dy = (wy: number) => (wy - bounds.y0) * scale;
-  const clip = (a: Bounds, b: Bounds): Bounds | undefined => {
-    const x0 = Math.max(a.x0, b.x0);
-    const y0 = Math.max(a.y0, b.y0);
-    const x1 = Math.min(a.x1, b.x1);
-    const y1 = Math.min(a.y1, b.y1);
-    return x0 < x1 && y0 < y1 ? { x0, y0, x1, y1 } : undefined;
-  };
-  const blitAbove = (i: number, box: Bounds) => {
-    const above = shapes.slice(i + 1).filter((s) => {
-      const b = shapeBounds(s);
-      return b !== undefined && clip(b, box) !== undefined;
+  if (!ctx) throw new Error("2D canvas unavailable");
+  const bitmaps = new Map<string, ImageBitmap>();
+  try {
+    for (const shape of shapes) {
+      if (shape.type === "image" && shape.image) {
+        const bitmap = await decodeImageBytes(shape.image);
+        if (bitmap) bitmaps.set(shape.id, bitmap);
+      }
+    }
+    blitIndexed(ctx, rasterizeShapes(shapes, bounds), 0, 0, scale, rgbaTable(0xffffffff));
+    const transparent = rgbaTable(0);
+    const dx = (wx: number) => (wx - bounds.x0) * scale;
+    const dy = (wy: number) => (wy - bounds.y0) * scale;
+    const clip = (a: Bounds, b: Bounds): Bounds | undefined => {
+      const x0 = Math.max(a.x0, b.x0);
+      const y0 = Math.max(a.y0, b.y0);
+      const x1 = Math.min(a.x1, b.x1);
+      const y1 = Math.min(a.y1, b.y1);
+      return x0 < x1 && y0 < y1 ? { x0, y0, x1, y1 } : undefined;
+    };
+    const blitAbove = (i: number, box: Bounds) => {
+      const above = shapes.slice(i + 1).filter((s) => {
+        if (s.type === "image") return false;
+        const b = shapeBounds(s);
+        return b !== undefined && clip(b, box) !== undefined;
+      });
+      if (!above.length) return;
+      const ab = unionBounds(above);
+      const region = ab && clip(box, ab);
+      if (!region) return;
+      const patch = createRaster(
+        region.x0,
+        region.y0,
+        region.x1 - region.x0,
+        region.y1 - region.y0,
+      );
+      for (const s of above) drawShape(patch, s);
+      blitIndexed(ctx, patch, dx(region.x0), dy(region.y0), scale, transparent);
+    };
+    for (let i = 0; i < shapes.length; i++) {
+      const shape = shapes[i] as Shape;
+      if (!drawsNative(shape)) continue;
+      if (shape.type === "image") {
+        const bitmap = bitmaps.get(shape.id);
+        const box = shapeBounds(shape);
+        const visible = box && clip(bounds, box);
+        if (!bitmap || !box || !visible) continue;
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
+        ctx.drawImage(
+          bitmap,
+          dx(box.x0),
+          dy(box.y0),
+          (box.x1 - box.x0) * scale,
+          (box.y1 - box.y0) * scale,
+        );
+        ctx.imageSmoothingEnabled = false;
+        blitAbove(i, visible);
+        continue;
+      }
+      if (drawsSmoothText(shape)) {
+        const box = shapeBounds(shape);
+        const visible = box && clip(bounds, box);
+        if (!visible) continue;
+        drawShapeSmoothText(ctx, shape, dx, dy, scale);
+        blitAbove(i, visible);
+        continue;
+      }
+      for (const e of shapeEmojis(shape)) {
+        drawNativeEmoji(ctx, e.cluster, dx(e.x), dy(e.y), e.size * scale, e.size * scale);
+        blitAbove(i, { x0: e.x, y0: e.y, x1: e.x + e.size, y1: e.y + e.size });
+      }
+    }
+    return await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(
+        (blob) => (blob ? resolve(blob) : reject(new Error("PNG encode failed"))),
+        "image/png",
+      );
     });
-    if (!above.length) return;
-    const ab = unionBounds(above);
-    const region = ab && clip(box, ab);
-    if (!region) return;
-    const patch = createRaster(region.x0, region.y0, region.x1 - region.x0, region.y1 - region.y0);
-    for (const s of above) drawShape(patch, s);
-    blitIndexed(ctx, patch, dx(region.x0), dy(region.y0), scale, transparent);
-  };
-  for (let i = 0; i < shapes.length; i++) {
-    const shape = shapes[i] as Shape;
-    if (!drawsNative(shape)) continue;
-    if (drawsSmoothText(shape)) {
-      const box = shapeBounds(shape);
-      const visible = box && clip(bounds, box);
-      if (!visible) continue;
-      drawShapeSmoothText(ctx, shape, dx, dy, scale);
-      blitAbove(i, visible);
-      continue;
-    }
-    for (const e of shapeEmojis(shape)) {
-      drawNativeEmoji(ctx, e.cluster, dx(e.x), dy(e.y), e.size * scale, e.size * scale);
-      blitAbove(i, { x0: e.x, y0: e.y, x1: e.x + e.size, y1: e.y + e.size });
-    }
+  } finally {
+    for (const bitmap of bitmaps.values()) bitmap.close();
   }
-  return new Promise((resolve, reject) => {
-    canvas.toBlob(
-      (blob) => (blob ? resolve(blob) : reject(new Error("PNG encode failed"))),
-      "image/png",
-    );
-  });
 }
 
 /**
@@ -225,10 +270,10 @@ async function readArchiveFile(file: File): Promise<NewShape[] | undefined> {
 // Keep a reference until the picker settles so Safari does not collect it mid-dialog.
 let activePicker: HTMLInputElement | undefined;
 
-function pickArchive(onFile: (file: File) => void): void {
+function pickFile(accept: string, onFile: (file: File) => void): void {
   const input = document.createElement("input");
   input.type = "file";
-  input.accept = ARCHIVE_ACCEPT;
+  input.accept = accept;
   activePicker = input;
   const clear = () => {
     if (activePicker === input) activePicker = undefined;
@@ -242,12 +287,139 @@ function pickArchive(onFile: (file: File) => void): void {
   input.click();
 }
 
+const pickArchive = (onFile: (file: File) => void) => pickFile(ARCHIVE_ACCEPT, onFile);
+const pickImage = (onFile: (file: File) => void) => pickFile(IMAGE_ACCEPT, onFile);
+
 function viewportCenter(view: CommandView): Point {
   const [w, h] = view.getSize();
   return screenToWorld(view.getCamera(), w / 2, h / 2);
 }
 
-/** Lets users drop a `.paint.svg` or `.paint.json` archive onto `target` to import it there. */
+/**
+ * Compresses `blob` off the main thread and inserts it as one undoable `image` shape centered at
+ * `center` (default: viewport center), enforcing the public lobby ban and relay room cap.
+ */
+export async function insertImageBlob(
+  blob: Blob,
+  view: CommandView,
+  center?: Point,
+): Promise<string | undefined> {
+  const room = currentRoom();
+  if (isLobby(room.id)) {
+    showMessage("Pictures are disabled in the Public Canvas");
+    return undefined;
+  }
+  try {
+    const encoded = await encodeImageBlob(blob);
+    if (currentRoom() !== room) return undefined;
+    const docBytes = Y.encodeStateAsUpdate(room.doc.ydoc).byteLength;
+    const projected = docBytes + encoded.bytes.byteLength;
+    if (projected > MAX_ROOM * IMAGE_ROOM_LIMIT_RATIO) {
+      showMessage("Room is nearly full; delete shapes before adding more pictures");
+      return undefined;
+    }
+    const [cx, cy] = center ?? viewportCenter(view);
+    const id = room.doc.add({
+      type: "image",
+      x: Math.round(cx - encoded.w / 2),
+      y: Math.round(cy - encoded.h / 2),
+      w: encoded.w,
+      h: encoded.h,
+      image: encoded.bytes,
+    });
+    if (room.doc.get(id)) {
+      setState({ tool: "select", selection: [id] });
+      showMessage(
+        projected > MAX_ROOM * IMAGE_ROOM_WARN_RATIO
+          ? "Picture inserted (room nearly full)"
+          : "Picture inserted",
+      );
+      return id;
+    }
+    return undefined;
+  } catch {
+    showMessage("Could not insert picture");
+    return undefined;
+  }
+}
+
+/** Attempts to read a raster picture from the OS clipboard and insert it; returns whether one was found. */
+export async function pasteClipboardImage(view: CommandView): Promise<boolean> {
+  if (typeof navigator === "undefined" || !navigator.clipboard?.read) return false;
+  try {
+    const items = await navigator.clipboard.read();
+    for (const item of items) {
+      const mime = item.types.find(
+        (t) => t.toLowerCase().startsWith("image/") && t.toLowerCase() !== "image/svg+xml",
+      );
+      if (!mime) continue;
+      const blob = await item.getType(mime);
+      await insertImageBlob(blob, view);
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function clipboardImageFile(data: DataTransfer | null): File | undefined {
+  if (!data) return undefined;
+  for (const item of Array.from(data.items ?? [])) {
+    if (item.kind !== "file") continue;
+    const file = item.getAsFile();
+    if (file && isRasterImageFile(file)) return file;
+  }
+  for (const file of Array.from(data.files ?? [])) {
+    if (isRasterImageFile(file)) return file;
+  }
+  return undefined;
+}
+
+export type PasteSelectBridge = {
+  hasClipboard(): boolean;
+  prefersShapes(): boolean;
+  clearShapePreference(): void;
+  pasteShapes(): boolean;
+};
+
+/**
+ * Handles native `paste` events on `window` for both clipboard pictures (with no permission prompt)
+ * and in-app copied shapes, leaving editable inputs untouched.
+ */
+export function bindImagePaste(view: CommandView, select: PasteSelectBridge): () => void {
+  const onPaste = (event: ClipboardEvent) => {
+    if (event.defaultPrevented || isEditable(event.target)) return;
+    const image = clipboardImageFile(event.clipboardData);
+    if (image && !select.prefersShapes()) {
+      event.preventDefault();
+      void insertImageBlob(image, view);
+      return;
+    }
+    if (select.hasClipboard()) {
+      event.preventDefault();
+      select.pasteShapes();
+      return;
+    }
+    if (image) {
+      event.preventDefault();
+      void insertImageBlob(image, view);
+    }
+  };
+  const onReturn = () => {
+    if (document.visibilityState === "visible") select.clearShapePreference();
+  };
+  window.addEventListener("paste", onPaste);
+  window.addEventListener("focus", onReturn);
+  document.addEventListener("visibilitychange", onReturn);
+  return () => {
+    window.removeEventListener("paste", onPaste);
+    window.removeEventListener("focus", onReturn);
+    document.removeEventListener("visibilitychange", onReturn);
+  };
+}
+
+/** Lets users drop a picture or `.paint.svg`/`.paint.json` archive onto `target` to insert it there. */
 export function bindArchiveDrop(target: HTMLElement, view: CommandView): () => void {
   let depth = 0;
   const hasFiles = (event: DragEvent) =>
@@ -284,6 +456,10 @@ export function bindArchiveDrop(target: HTMLElement, view: CommandView): () => v
       event.clientX - rect.left,
       event.clientY - rect.top,
     );
+    if (isRasterImageFile(file)) {
+      void insertImageBlob(file, view, dropPoint);
+      return;
+    }
     void readArchiveFile(file).then((shapes) => {
       if (shapes) importArchiveShapes(currentRoom().doc, shapes, dropPoint);
     });
@@ -302,10 +478,10 @@ export function bindArchiveDrop(target: HTMLElement, view: CommandView): () => v
 }
 
 /**
- * File → Open…, Import…, Save as SVG, Save as PNG, Share image, and Edit → Copy image.
+ * File → Open…, Import…, Insert picture…, Save as SVG, Save as PNG, Share image, and Edit → Copy image.
  * Register after the selection commands.
  */
-export function registerExportCommands(view: CommandView): void {
+export function registerExportCommands(view: CommandView, onCopyImage?: () => void): void {
   const hasShapes = () => currentRoom().doc.shapes().length > 0;
 
   registerCommand({
@@ -334,6 +510,19 @@ export function registerExportCommands(view: CommandView): void {
         void readArchiveFile(file).then((shapes) => {
           if (shapes) importArchiveShapes(currentRoom().doc, shapes, viewportCenter(view));
         });
+      });
+    },
+  });
+
+  registerCommand({
+    id: "file.insert-image",
+    label: "Insert picture…",
+    hint: "Inserts a picture from your device into this room.",
+    menu: "File",
+    enabled: () => !isLobby(currentRoom().id),
+    run: () => {
+      pickImage((file) => {
+        void insertImageBlob(file, view);
       });
     },
   });
@@ -397,9 +586,10 @@ export function registerExportCommands(view: CommandView): void {
         const png = renderPng();
         if (!png) return;
         // Safari requires the clipboard write inside the gesture, with the data as a promise.
-        navigator.clipboard
-          .write([new ClipboardItem({ "image/png": png })])
-          .then(() => showMessage("Image copied"), failed("copy the image"));
+        navigator.clipboard.write([new ClipboardItem({ "image/png": png })]).then(() => {
+          onCopyImage?.();
+          showMessage("Image copied");
+        }, failed("copy the image"));
       },
     },
     "edit.bring-to-front",

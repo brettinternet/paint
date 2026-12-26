@@ -18,6 +18,8 @@ export type SelectHost = DrawHost & {
   setOverlay(rects: readonly Bounds[]): void;
   /** The world point at the center of the viewport, where pastes land. */
   center(): Point;
+  /** Optional OS clipboard image paste handler; returns whether an image was found and inserted. */
+  pasteImage?: () => Promise<boolean>;
 };
 
 type Gesture = {
@@ -210,6 +212,10 @@ export function selectTool(
   tool: Tool;
   attach(doc: PaintDoc): () => void;
   registerCommands(): void;
+  hasClipboard(): boolean;
+  prefersShapes(): boolean;
+  clearShapePreference(): void;
+  pasteShapes(): boolean;
 } {
   let gesture: Gesture | undefined;
   let lastTap: { id: string; time: number } | undefined;
@@ -396,6 +402,8 @@ export function selectTool(
   let clipboard: Shape[] = [];
   /** Pastes since the last copy, each stepped further from the viewport center. */
   let pastes = 0;
+  /** Whether the most recent copy in this tab was shapes (cleared on leaving/returning to the tab). */
+  let preferShapes = false;
   /** The undo step the last nudge made or joined, and when. */
   let lastNudge: { step: unknown; time: number } | undefined;
 
@@ -413,7 +421,21 @@ export function selectTool(
   const copy = () => {
     clipboard = selectedShapes();
     pastes = 0;
+    preferShapes = true;
     commandsChanged();
+  };
+  const pasteShapes = () => {
+    if (gesture || clipboard.length === 0) return false;
+    const b = unionBounds(clipboard);
+    if (!b) return false;
+    const [cx, cy] = host.center();
+    const step = STEP * pastes++;
+    place(
+      clipboard,
+      Math.round(cx - (b.x0 + b.x1) / 2) + step,
+      Math.round(cy - (b.y0 + b.y1) / 2) + step,
+    );
+    return true;
   };
   const remove = () => {
     const { doc } = host;
@@ -453,6 +475,12 @@ export function selectTool(
 
   return {
     tool,
+    hasClipboard: () => clipboard.length > 0,
+    prefersShapes: () => preferShapes && clipboard.length > 0,
+    clearShapePreference: () => {
+      preferShapes = false;
+    },
+    pasteShapes,
     /**
      * Follows `doc`, the host's document from now on, until the returned function is called.
      * Whatever was selected or in progress belonged to the previous document and is dropped.
@@ -499,20 +527,30 @@ export function selectTool(
       registerCommand({
         id: "edit.paste",
         label: "Paste",
-        hint: "Pastes the clipboard in the middle of the view.",
+        hint: "Pastes copied shapes or a clipboard picture in the middle of the view.",
         menu: "Edit",
         shortcut: "Ctrl+V",
-        enabled: () => !gesture && clipboard.length > 0,
+        enabled: () =>
+          !gesture &&
+          (clipboard.length > 0 ||
+            Boolean(
+              host.pasteImage && typeof navigator !== "undefined" && navigator.clipboard?.read,
+            )),
         run: () => {
-          const b = unionBounds(clipboard);
-          if (!b) return;
-          const [cx, cy] = host.center();
-          const step = STEP * pastes++;
-          place(
-            clipboard,
-            Math.round(cx - (b.x0 + b.x1) / 2) + step,
-            Math.round(cy - (b.y0 + b.y1) / 2) + step,
+          const canReadOs = Boolean(
+            host.pasteImage && typeof navigator !== "undefined" && navigator.clipboard?.read,
           );
+          if (clipboard.length > 0 && (preferShapes || !canReadOs)) {
+            pasteShapes();
+            return;
+          }
+          if (host.pasteImage && canReadOs) {
+            void host.pasteImage().then((pasted) => {
+              if (!pasted) pasteShapes();
+            });
+            return;
+          }
+          pasteShapes();
         },
       });
       registerCommand({

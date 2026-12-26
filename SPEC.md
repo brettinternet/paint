@@ -7,7 +7,7 @@
 3. **Feel like 1998 MS Paint, work like a modern whiteboard.**
 4. **Phone and desktop are equal targets.** Every feature works by touch alone and by mouse and keyboard alone.
 
-Not in scope: accounts, permissions, anti-aliased rendering, image import (deferred, see Whiteboard extras), pressure sensitivity, resizing or rotating shapes.
+Not in scope: accounts, permissions, anti-aliased rendering, pressure sensitivity, resizing or rotating shapes.
 
 ## How it differs from Paint
 
@@ -83,13 +83,13 @@ doc.getMap("meta"); // { v: 1 } schema version
 
 type Shape = {
     id: string;
-    type: "path" | "line" | "rect" | "ellipse" | "text" | "fill" | "sticker";
+    type: "path" | "line" | "rect" | "ellipse" | "text" | "fill" | "sticker" | "image";
     z: number; // stacking order: a new shape takes max + 1, ties sort by id
     x: number;
     y: number; // origin, integer world pixels
     points?: number[]; // flat [x0,y0,x1,y1,…] relative to x,y (path, line); written once at commit
-    w?: number; // rect, ellipse, and fill bounds; wrap width of a note
-    h?: number; // rect, ellipse, and fill bounds
+    w?: number; // rect, ellipse, fill, and image bounds; wrap width of a note
+    h?: number; // rect, ellipse, fill, and image bounds
     stroke?: number; // palette index 0–15: outline, path, or text color
     fill?: number; // palette index: interior of a rect or ellipse, color of a fill shape, or card color of a note
     width?: number; // line width 1–5 (line, rect, ellipse)
@@ -103,6 +103,7 @@ type Shape = {
     spans?: Uint8Array; // fill: run-length rows of the filled region
     arrow?: "end" | "both"; // line: arrowheads
     sticker?: string; // sticker: id of a bundled animation
+    image?: Uint8Array; // image: compressed WebP/JPEG bytes, written once at commit
 };
 ```
 
@@ -208,7 +209,7 @@ Phone portrait:
 - **Targets on coarse pointers:** tools and commands at least 32×44 CSS px, palette cells at least 36×28. Safe-area insets are padded. The app root is `100dvh` with `overscroll-behavior: none`.
 - **Tool registry:** each tool supplies its id, label, 16×16 icon, shortcut, and options panel. The toolbox renders from the registry.
 - **Command registry:** one table of `{id, label, shortcut, enabled, run}` feeds the menus, keyboard shortcuts, toolbar buttons, and tooltips, so they cannot drift apart.
-- **Menus:** File (New room, Open…, Import…, Save as SVG, Save as PNG, Share image), Edit (Undo, Redo, Cut, Copy, Paste, Duplicate, Delete, Select all, Copy image, Bring to front, Send to back), View (Zoom in, Zoom out, 100%, Zoom to fit), Room (Share, Copy link, Show QR code, Set name, people list, Join Public Canvas).
+- **Menus:** File (New room, Open…, Import…, Insert picture…, Save as SVG, Save as PNG, Share image), Edit (Undo, Redo, Cut, Copy, Paste, Duplicate, Delete, Select all, Copy image, Bring to front, Send to back), View (Zoom in, Zoom out, 100%, Zoom to fit), Room (Share, Copy link, Show QR code, Set name, people list, Join Public Canvas).
 - **Palette:** tap or click sets primary, right-click or long-press sets secondary, the swatch swaps them (X). Win 3.x/95 colors: `#000000 #808080 #800000 #808000 #008000 #008080 #000080 #800080 #ffffff #c0c0c0 #ff0000 #ffff00 #00ff00 #00ffff #0000ff #ff00ff`.
 - **Icons** are 16×16 pixel-art SVGs we draw ourselves, scaled by whole numbers with `image-rendering: pixelated`.
 - **Accessibility:** real buttons with names, visible focus, keyboard-operable menus.
@@ -233,8 +234,8 @@ Modern whiteboard features, each shaped so Paint could have shipped it. There is
 - **Stamp tool** (the eleventh tool; the phone strip still fits one row at 360 px) has separate Emoji (native) and Classic (animated pixel sticker) pickers. Stick commits a one-emoji `text` shape, so there is no stamp shape type. React sends the emoji on the `live` action; it floats up and fades on every client and is never stored.
 - **Animated stickers** are the answer to GIFs: a dozen bundled pixel loops, stored as a `sticker` shape holding only an id. Visible stickers animate on the draft layer on one shared 6 fps clock, so committed tiles are never re-rasterized for animation; the cost is that stickers always draw above other shapes. Reduced-motion and export use the first frame.
 - **Laser pointer** (a pencil option) and **cursor chat** (`/`) are ephemeral: drawn on the overlay in the sender's presence color, sent on `live`, rendered as text only, gone seconds later.
-- **Real GIFs and linked media are out.** Image data would dominate the document and the relay's room cap, and hotlinking leaks every viewer's IP address to a third party.
-- **Pasted images** are deferred: downscaled to 512 px, dithered to the 16 colors, and baked into an `image` shape like a fill. Waiting on whether 16-color screenshots are useful in practice.
+- **Real GIFs and linked media are out.** Unbounded media would dominate the document and the relay's room cap, and hotlinking leaks every viewer's IP address to a third party.
+- **Pasted and dropped pictures** land as full-color inline `image` shapes (Paste, canvas drag-and-drop, and File → Insert picture…). At insert, a worker downscales the bitmap to at most 1024 px on its long side (world box ≤ 512 world px) and encodes WebP (JPEG fallback) to at most 192 KB; original bytes and metadata never leave the device. Rendered in exact stacking order with higher-z shapes composited above, refused when a room is near the relay cap, and deleted on arrival in the public lobby.
 
 ## Public lobby (M5)
 

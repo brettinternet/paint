@@ -224,6 +224,8 @@ export type RelayOptions = {
   store?: RoomStore | undefined;
   /** Called when `up` may have changed. */
   changed?: () => void;
+  /** Called when the relay rejects an update because the room hit its byte cap. */
+  onRoomFull?: (() => void) | undefined;
   connect?: (url: string) => WebSocket;
   recheckMs?: number;
   /** Tail size that triggers compaction. Defaults vary per client so one usually goes first. */
@@ -386,6 +388,8 @@ export async function openRelay(options: RelayOptions): Promise<Relay> {
       if (error instanceof RelayError && error.message === "rate_limited") {
         recheck = true;
         setTimeout(() => void pump(), RATE_LIMITED_RETRY_MS);
+      } else if (error instanceof RelayError && error.message === "room_full") {
+        options.onRoomFull?.();
       }
       // Anything else (room full, socket closed) waits for the next re-check or reconnect.
     } finally {
@@ -604,7 +608,11 @@ export async function openRelay(options: RelayOptions): Promise<Relay> {
 }
 
 /** Connects each room but the lobby to the relay at `baseUrl` once its stored state is applied. */
-export function startRelay(baseUrl: string, changed: () => void): { up(): boolean; kill(): void } {
+export function startRelay(
+  baseUrl: string,
+  changed: () => void,
+  onRoomFull?: () => void,
+): { up(): boolean; kill(): void } {
   const base = baseUrl.replace(/\/+$/, "");
   let room: Room | undefined;
   let relay: Relay | undefined;
@@ -616,7 +624,14 @@ export function startRelay(baseUrl: string, changed: () => void): { up(): boolea
       .then(async ([keys, store]) => {
         if (room !== opened) return;
         const url = `${base}/room/${keys.name}`;
-        const next = await openRelay({ url, keys, doc: opened.doc.ydoc, store, changed });
+        const next = await openRelay({
+          url,
+          keys,
+          doc: opened.doc.ydoc,
+          store,
+          changed,
+          onRoomFull,
+        });
         if (room === opened) relay = next;
         else next.close();
       })

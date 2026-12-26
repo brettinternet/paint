@@ -177,7 +177,13 @@ const FONTS: ReadonlySet<string> = new Set(TEXT_FONTS);
 function draftShape(v: unknown): Shape | undefined {
   if (!v || typeof v !== "object") return undefined;
   const s = v as Record<string, unknown>;
-  if (typeof s.type !== "string" || !TYPES.has(s.type) || !coord(s.x) || !coord(s.y)) {
+  if (
+    typeof s.type !== "string" ||
+    s.type === "image" ||
+    !TYPES.has(s.type) ||
+    !coord(s.x) ||
+    !coord(s.y)
+  ) {
     return undefined;
   }
   const out: Record<string, unknown> = { id: "draft", z: 0, type: s.type };
@@ -205,8 +211,32 @@ export function identityOf(v: unknown): Identity | undefined {
   return trimmed ? { name: trimmed, color } : undefined;
 }
 
-const copy = (shapes: readonly Shape[]): Shape[] =>
-  shapes.map((s) => (s.points ? { ...s, points: s.points.slice() } : { ...s }));
+/**
+ * Strips binary payloads (`image`, `spans`) before streaming drafts over the ephemeral `live`
+ * channel. Pictures travel as lightweight grey wireframe boxes while dragged; only `(x, y)` is
+ * patched in Yjs on drop.
+ */
+export function wireDrafts(shapes: readonly Shape[]): Shape[] {
+  return shapes.map((s) => {
+    if (s.type === "image") {
+      return {
+        id: s.id,
+        z: s.z,
+        type: "rect",
+        x: s.x,
+        y: s.y,
+        w: s.w ?? 0,
+        h: s.h ?? 0,
+        stroke: 1,
+        width: 1,
+      };
+    }
+    const { image: _image, spans: _spans, ...rest } = s;
+    return rest.points ? { ...rest, points: rest.points.slice() } : { ...rest };
+  });
+}
+
+const copy = wireDrafts;
 
 const sameShape = (a: Shape, b: Shape) =>
   JSON.stringify({ ...a, points: 0 }) === JSON.stringify({ ...b, points: 0 });

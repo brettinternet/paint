@@ -39,7 +39,7 @@ export class TileIndex {
   private readonly tiles = new Map<string, Tile>();
   /** Stickers are never rasterized into tiles: the renderer animates them above the tiles. */
   private readonly stickers = new Map<string, Shape>();
-  /** Committed text shapes with native 2D canvas content (smooth fonts or emojis), drawn over tiles. */
+  /** Committed shapes with native 2D canvas content (pictures, smooth fonts, or emojis), drawn over tiles. */
   private readonly native = new Map<string, Shape>();
   private hidden: ReadonlySet<string> = new Set();
 
@@ -128,7 +128,7 @@ export class TileIndex {
     return out.sort(byStackingOrder);
   }
 
-  /** Visible text shapes with native 2D canvas content whose bounds overlap `b`, in stacking order. */
+  /** Visible shapes with native 2D canvas content (pictures, smooth text, emojis) overlapping `b`, in stacking order. */
   visibleNativeShapes(b: Bounds): Shape[] {
     const out: Shape[] = [];
     for (const [id, shape] of this.native) {
@@ -147,7 +147,14 @@ export class TileIndex {
     for (const id of ids) {
       if (this.hidden.has(id)) continue;
       const shape = this.shapes.get(id);
-      if (shape && byStackingOrder(shape, target) > 0 && overlaps(shape, b)) out.push(shape);
+      if (
+        shape &&
+        shape.type !== "image" &&
+        byStackingOrder(shape, target) > 0 &&
+        overlaps(shape, b)
+      ) {
+        out.push(shape);
+      }
     }
     return out.sort(byStackingOrder);
   }

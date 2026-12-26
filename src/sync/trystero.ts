@@ -201,6 +201,7 @@ function stale(session: Session): boolean {
 export function startSync(
   presence: Presence,
   show: (state: ConnectionState) => void,
+  onRoomFull?: () => void,
 ): { killConnections(): void } {
   let room: Room | undefined;
   let session: Session | undefined;
@@ -296,7 +297,7 @@ export function startSync(
   if (RELAY_URL) {
     import("./relay")
       .then(({ startRelay }) => {
-        relay = startRelay(RELAY_URL, refresh);
+        relay = startRelay(RELAY_URL, refresh, onRoomFull);
       })
       .catch(ignore);
   }

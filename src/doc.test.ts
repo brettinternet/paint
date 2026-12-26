@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import * as Y from "yjs";
-import { PaintDoc, type ShapeChange } from "./doc";
+import { PaintDoc, type Shape, type ShapeChange, validateShape } from "./doc";
+import { MAX_IMAGE_BYTES, MAX_IMAGE_WORLD_SIDE } from "./raster/image";
+import { shapeBounds } from "./raster/shape";
+
+const WEBP_SAMPLE = new Uint8Array([
+  0x52, 0x49, 0x46, 0x46, 0x10, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20,
+]);
 
 const order = (doc: PaintDoc) => doc.shapes().map((s) => s.id);
 const sync = (from: PaintDoc, to: PaintDoc) =>
@@ -168,5 +174,48 @@ describe("change events", () => {
     off();
     doc.patch("b", { x: 4 });
     expect(changes).toHaveLength(4);
+  });
+});
+
+describe("image shape validation and bounds", () => {
+  test("accepts valid inline images and rejects malformed or oversized payloads without throwing", () => {
+    const valid = validateShape({
+      type: "image",
+      x: 10,
+      y: 20,
+      w: 120,
+      h: 90,
+      image: WEBP_SAMPLE,
+    });
+    expect(valid).toEqual({ type: "image", x: 10, y: 20, w: 120, h: 90, image: WEBP_SAMPLE });
+
+    const bad: Shape = {
+      id: "bad",
+      type: "image",
+      z: 1,
+      x: 0,
+      y: 0,
+      w: 50,
+      h: 50,
+      image: new Uint8Array([1, 2, 3, 4]),
+    };
+    expect(shapeBounds(bad)).toBeUndefined();
+    expect(validateShape({ ...bad })).toBeUndefined();
+
+    const tooWide = validateShape({
+      type: "image",
+      x: 0,
+      y: 0,
+      w: MAX_IMAGE_WORLD_SIDE + 1,
+      h: 100,
+      image: WEBP_SAMPLE,
+    });
+    expect(tooWide).toBeUndefined();
+
+    const tooBig = new Uint8Array(MAX_IMAGE_BYTES + 1);
+    tooBig.set(WEBP_SAMPLE);
+    expect(
+      validateShape({ type: "image", x: 0, y: 0, w: 50, h: 50, image: tooBig }),
+    ).toBeUndefined();
   });
 });

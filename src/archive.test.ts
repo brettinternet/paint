@@ -14,6 +14,10 @@ import { createRaster, rect } from "./raster/raster";
 import { unionBounds } from "./raster/shape";
 import { MAX_TEXT } from "./raster/text";
 
+const WEBP_SAMPLE = new Uint8Array([
+  0x52, 0x49, 0x46, 0x46, 0x10, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20,
+]);
+
 /** Builds a real RLE fill shape by flooding the interior of a 14×10 box. */
 function sampleFill(): NewShape {
   const r = createRaster(0, 0, 32, 32);
@@ -297,4 +301,38 @@ test("placeArchiveShapes inserts centered on top as one undoable batch with fres
   expect(live.length).toBe(3);
   expect(lobby.shapes().length).toBe(3);
   for (const id of live) expect(lobby.get(id)).toBeDefined();
+});
+
+test("image shapes round-trip losslessly through SVG and JSON archives and reject corrupt payloads", () => {
+  const doc = new PaintDoc();
+  doc.add({ type: "image", x: 12, y: -8, w: 64, h: 48, image: WEBP_SAMPLE });
+  const shapes = doc.shapes();
+
+  const svg = encodeSvg(shapes);
+  expect(svg).toContain(
+    '<image x="12" y="-8" width="64" height="48" href="data:image/webp;base64,',
+  );
+  const fromSvg = parseArchive(svg);
+  expect(fromSvg.ok).toBe(true);
+  if (fromSvg.ok) {
+    expect(fromSvg.shapes).toHaveLength(1);
+    expect(fromSvg.shapes[0]).toEqual({
+      type: "image",
+      x: 12,
+      y: -8,
+      w: 64,
+      h: 48,
+      image: WEBP_SAMPLE,
+    });
+  }
+
+  const fromJson = parseArchive(encodeArchiveJson(shapes));
+  expect(fromJson.ok).toBe(true);
+  if (fromJson.ok) expect(fromJson.shapes[0]?.image).toEqual(WEBP_SAMPLE);
+
+  const badMime = JSON.stringify({
+    v: 1,
+    shapes: [{ type: "image", x: 0, y: 0, w: 10, h: 10, image: btoa("<svg></svg>") }],
+  });
+  expect(parseArchive(badMime).ok).toBe(false);
 });

@@ -1,5 +1,10 @@
 import { registerCoreCommands } from "./commands/core";
-import { bindArchiveDrop, registerExportCommands } from "./commands/export";
+import {
+  bindArchiveDrop,
+  bindImagePaste,
+  pasteClipboardImage,
+  registerExportCommands,
+} from "./commands/export";
 import { runCommand } from "./commands/registry";
 import { bindInput } from "./input/dom";
 import { Input } from "./input/input";
@@ -44,6 +49,7 @@ const tools = registerTools({
     const [w, h] = renderer.getSize();
     return screenToWorld(renderer.getCamera(), w / 2, h / 2);
   },
+  pasteImage: () => pasteClipboardImage(renderer),
   setEditor: (edit) => editor.show(edit),
   react: (emoji, x, y) => presence.react(emoji, x, y),
   laser: (points, start) => presence.laser(points, start),
@@ -72,9 +78,10 @@ onRoomOpen((room) => {
 startPersistence(renderer);
 registerCoreCommands(renderer);
 tools.select.registerCommands();
-registerExportCommands(renderer);
+registerExportCommands(renderer, tools.select.clearShapePreference);
 registerHelpCommands();
 if (viewport) bindArchiveDrop(viewport, renderer);
+bindImagePaste(renderer, tools.select);
 bindShortcuts();
 trackView(canvas, renderer);
 const input = new Input({
@@ -99,7 +106,9 @@ requestAnimationFrame(() => {
   setTimeout(() => {
     import("./sync/trystero")
       .then(({ startSync }) => {
-        const { killConnections } = startSync(presence, showConnection);
+        const { killConnections } = startSync(presence, showConnection, () =>
+          showMessage("Room is full; newer changes stay local"),
+        );
         if (import.meta.env.DEV) Object.assign(Reflect.get(window, "paint"), { killConnections });
       })
       .catch(() => showConnection({ kind: "failed", reason: "relay" }));

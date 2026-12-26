@@ -4,6 +4,10 @@ import { PaintDoc } from "../doc";
 import { LOBBY } from "../room";
 import { floodGuard, joinConfig, LOBBY_MAX_USERS } from "./lobby";
 
+const WEBP_SAMPLE = new Uint8Array([
+  0x52, 0x49, 0x46, 0x46, 0x10, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20,
+]);
+
 const lobbyDoc = (maxShapes = 2000) => new PaintDoc(undefined, { maxShapes });
 const ids = (doc: PaintDoc) => doc.shapes().map((s) => s.id);
 const rect = (id: string) => ({ id, type: "rect" as const, x: 0, y: 0, w: 10, h: 10, stroke: 1 });
@@ -66,6 +70,7 @@ describe("bounds", () => {
       rawShape("points", { points: huge }),
       rawShape("text", { type: "text", text: "x".repeat(2001) }),
       rawShape("fill", { type: "fill", w: 4096, h: 10, spans: new Uint8Array(10) }),
+      rawShape("image", { type: "image", w: 64, h: 48, image: WEBP_SAMPLE }),
       rawShape("wide", { type: "line", points: [0, 0, 1_000_000, 0] }),
       rawShape("ok", { points: [0, 0, 5, 5] }),
     ];
