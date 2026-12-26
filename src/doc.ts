@@ -4,7 +4,7 @@ import * as Y from "yjs";
 
 export const SCHEMA_VERSION = 1;
 
-export const SHAPE_TYPES = ["path", "line", "rect", "ellipse", "text", "fill"] as const;
+export const SHAPE_TYPES = ["path", "line", "rect", "ellipse", "text", "fill", "sticker"] as const;
 export type ShapeType = (typeof SHAPE_TYPES)[number];
 
 export type Shape = {
@@ -28,6 +28,8 @@ export type Shape = {
   text?: string;
   scale?: number;
   spans?: Uint8Array;
+  /** Sticker: id of a bundled animation. */
+  sticker?: string;
 };
 
 /** Fields supplied when adding a shape; `id` defaults to a random UUID and `z` to max + 1. */
@@ -65,6 +67,7 @@ const SHAPE_KEYS = [
   "text",
   "scale",
   "spans",
+  "sticker",
 ] as const;
 const INTEGER_KEYS: ReadonlySet<string> = new Set(["z", "x", "y", "w", "h"]);
 

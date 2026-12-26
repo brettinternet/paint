@@ -10,6 +10,7 @@ import { brushTool } from "./brush";
 import { type DrawHost, MAX_POINTS } from "./draw";
 import { eraserTool } from "./eraser";
 import { fillTool } from "./fill";
+import { hitTest } from "./hit";
 import { lineTool } from "./line";
 import { pencilTool } from "./pencil";
 import {
@@ -1006,6 +1007,37 @@ describe("stamp", () => {
     expect(reactions).toEqual([]);
     doc.undo();
     expect(doc.shapes()).toHaveLength(0);
+  });
+
+  test("a sticker commits only its id, position, and scale; one undo removes it", () => {
+    const { doc, host } = setup();
+    const tool = stampTool({ ...host, react: () => {} });
+    setToolOption("stamp", "emoji", "heart");
+    setToolOption("stamp", "scale", 3);
+    // Stickers stick in React mode too: they are never reactions.
+    setToolOption("stamp", "mode", "react");
+    drag(tool, [
+      [0, 0],
+      [100, 50],
+    ]);
+    // 16 × 16 px at 3× is 48 px square, centered on the release.
+    expect(committed(doc)).toEqual([{ type: "sticker", x: 76, y: 26, sticker: "heart", scale: 3 }]);
+    // The hit area is the frame box: the heart's transparent top corner still hits.
+    const [sticker] = doc.shapes() as [Shape];
+    expect(hitTest([sticker], 77, 27, 0)).toBe(sticker);
+    doc.undo();
+    expect(doc.shapes()).toHaveLength(0);
+  });
+
+  test("an unknown sticker id draws nothing and throws nothing", () => {
+    const doc = new PaintDoc();
+    doc.add({ type: "sticker", x: 0, y: 0, sticker: "from-a-later-build", scale: 2 });
+    const index = new TileIndex();
+    index.attach(doc);
+    const [shape] = doc.shapes() as [Shape];
+    expect(index.rasterize(0, 0).data.every((v) => v === 255)).toBe(true);
+    expect(index.query({ x0: -8, y0: -8, x1: 8, y1: 8 })).toEqual([]);
+    expect(hitTest([shape], 0, 0, 4)).toBeUndefined();
   });
 
   test("react sends the emoji from the release point and stores nothing", () => {

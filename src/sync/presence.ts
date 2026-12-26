@@ -89,7 +89,18 @@ function points(v: unknown, room: number): number[] | undefined {
   return v.map(Math.round);
 }
 
-const NUMBER_KEYS = ["x", "y", "w", "h", "stroke", "fill", "width", "size", "seed"] as const;
+const NUMBER_KEYS = [
+  "x",
+  "y",
+  "w",
+  "h",
+  "stroke",
+  "fill",
+  "width",
+  "size",
+  "seed",
+  "scale",
+] as const;
 const TYPES: ReadonlySet<string> = new Set(SHAPE_TYPES);
 
 /** A peer's draft as the renderer can safely draw it, or undefined. */
@@ -101,7 +112,9 @@ function draftShape(v: unknown): Shape | undefined {
   }
   const out: Record<string, unknown> = { id: "draft", z: 0, type: s.type };
   for (const key of NUMBER_KEYS) if (coord(s[key])) out[key] = Math.round(s[key] as number);
-  for (const key of ["brush", "tip"] as const) if (typeof s[key] === "string") out[key] = s[key];
+  for (const key of ["brush", "tip", "sticker"] as const) {
+    if (typeof s[key] === "string") out[key] = s[key];
+  }
   if ("points" in s) {
     const p = points(s.points, 2 * MAX_POINTS);
     if (!p) return undefined;
