@@ -62,8 +62,11 @@ It is a blind append-only log, not a Yjs peer:
 - Only committed document updates go through it, about one message per stroke. Cursors and in-progress strokes stay peer to peer.
 - Why not server-side Yjs: the free plan allows about 10 ms of CPU per invocation and 2 MB per storage row. Rebuilding and merging a large board on every wake does not fit, and the server would have to read drawings.
 - Limits: 8 MB per room, 32 sockets per room, per-socket rate limit, storage deleted 30 days after the last write. Requests from other origins are refused.
+- What it sees: derived room names, IP addresses, blob sizes, and timing. Never a room id, a key, or a drawing.
+- Free-plan ceilings, shared by every room: 100,000 Durable Object requests a day (a socket open is one; incoming messages may count 20 to 1), 100,000 SQLite rows written a day, 13,000 GB-s of duration a day, 5 GB stored. Past a ceiling the relay errors until 00:00 UTC, and the app falls back to peer to peer.
 - `GET /turn` mints short-lived Cloudflare TURN credentials for the client's `turnConfig`.
-- Enabled by the build variable `VITE_RELAY_URL`. Without it the app is pure P2P, so forks work unchanged. The public lobby never uses the relay.
+- Enabled by the build variable `VITE_RELAY_URL`. Without it the app is pure P2P, so forks work unchanged: leave the repository variables `RELAY_URL` and `CLOUDFLARE_ACCOUNT_ID` unset, and the Relay workflow only runs the tests. The public lobby never uses the relay.
+- `bun scripts/relay-smoke.ts <relay-url>` appends an encrypted entry to a throwaway room and reads it back.
 
 ## Security notes
 
@@ -292,7 +295,8 @@ public/            icons, fonts, Open Graph image, manifest
 
 - The site is published at `https://brett.cloud/paint/`: a GitHub Pages project site under the owner's custom domain, proxied by Cloudflare. `vite.config.ts` sets `base: '/paint/'`.
 - A GitHub Actions workflow builds and publishes `dist/` with `actions/upload-pages-artifact` and `actions/deploy-pages` on every push to `main`.
-- The relay deploys separately with `wrangler deploy` from `relay/` (M6) to a route on the same zone, `brett.cloud/paint-relay/*`: same origin as the site, and reachable from networks that block `workers.dev`. The Pages build reads `VITE_RELAY_URL` from a repository variable.
+- The relay deploys separately: `relay.yml` runs on pushes to `main` that touch `relay/**`, runs the relay tests, then `wrangler deploy` to a route on the same zone, `brett.cloud/paint-relay/*`: same origin as the site, and reachable from networks that block `workers.dev`. It uses the secret `CLOUDFLARE_API_TOKEN`, the variables `CLOUDFLARE_ACCOUNT_ID` and `PAGES_ORIGIN`, and uploads `TURN_KEY_ID` and `TURN_KEY_API_TOKEN` as Worker secrets with `--secrets-file`.
+- The Pages build passes the repository variable `RELAY_URL` (`wss://brett.cloud/paint-relay`) as `VITE_RELAY_URL`.
 - Agents merge to `main` locally and push after `task ci` passes. Every push to `main` deploys.
 
 ## Milestones
