@@ -3,6 +3,7 @@ import { runCommand } from "./commands/registry";
 import { bindInput } from "./input/dom";
 import { Input } from "./input/input";
 import { startPersistence } from "./persist";
+import { screenToWorld } from "./render/camera";
 import { Renderer } from "./render/renderer";
 import { currentRoom, onRoomOpen, startRooms } from "./room";
 import { registerTools } from "./tools";
@@ -28,6 +29,10 @@ const tools = registerTools({
   query: (bounds) => renderer.query(bounds),
   setHidden: (ids) => renderer.setHidden(ids),
   setOverlay: (rects) => renderer.setOverlay(rects),
+  center: () => {
+    const [w, h] = renderer.getSize();
+    return screenToWorld(renderer.getCamera(), w / 2, h / 2);
+  },
 });
 mountShell(document.getElementById("app") as HTMLElement);
 

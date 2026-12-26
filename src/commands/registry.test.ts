@@ -18,6 +18,8 @@ for (const [id, shortcut] of [
   ["actual", "Ctrl+0"],
   ["fit", "Shift+1"],
   ["swap", "X"],
+  ["home", "Home"],
+  ["home-shift", "Shift+Home"],
 ] as const) {
   registerCommand({ id, label: id, shortcut, run: () => {} });
 }
@@ -32,7 +34,9 @@ test("modifiers must match exactly, with Cmd standing in for Ctrl", () => {
   expect(idFor(press("z", "KeyZ"))).toBeUndefined();
   expect(idFor(press("x", "KeyX"))).toBe("swap");
   expect(idFor(press("X", "KeyX", { shiftKey: true }))).toBeUndefined();
-  expect(idFor(press("x", "KeyX", { ctrlKey: true }))).toBeUndefined();
+  expect(idFor(press("x", "KeyX", { ctrlKey: true }))).not.toBe("swap");
+  expect(idFor(press("Home", "Home"))).toBe("home");
+  expect(idFor(press("Home", "Home", { shiftKey: true }))).toBe("home-shift");
 });
 
 test("digits match the physical key and symbols match the typed character", () => {

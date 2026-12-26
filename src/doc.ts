@@ -77,9 +77,18 @@ export class PaintDoc {
     });
   }
 
-  /** Runs `fn` as one transaction and one undo step. Helpers called inside join it. */
-  batch(fn: () => void): void {
-    this.ydoc.transact(fn, this.origin);
+  /**
+   * Runs `fn` as one transaction and one undo step. Helpers called inside join it. With `join`, the
+   * step merges into the previous undo step instead.
+   */
+  batch(fn: () => void, join = false): void {
+    if (!join) return void this.ydoc.transact(fn, this.origin);
+    this.undoManager.captureTimeout = Number.POSITIVE_INFINITY;
+    try {
+      this.ydoc.transact(fn, this.origin);
+    } finally {
+      this.undoManager.captureTimeout = 0;
+    }
   }
 
   add(shape: NewShape): string {

@@ -1,5 +1,4 @@
-import type { PaintDoc } from "../doc";
-import { type Bounds, shapeBounds } from "../raster/shape";
+import { unionBounds } from "../raster/shape";
 import {
   type Camera,
   DEFAULT_ZOOM,
@@ -20,23 +19,6 @@ export type CommandView = {
   getSize(): [width: number, height: number];
   getDpr(): number;
 };
-
-/** Union of every shape's pixels; shapes without drawn bounds count as their anchor pixel. */
-function contentBounds(doc: PaintDoc): Bounds | undefined {
-  let out: Bounds | undefined;
-  for (const shape of doc.shapes()) {
-    const b = shapeBounds(shape) ?? { x0: shape.x, y0: shape.y, x1: shape.x + 1, y1: shape.y + 1 };
-    out = out
-      ? {
-          x0: Math.min(out.x0, b.x0),
-          y0: Math.min(out.y0, b.y0),
-          x1: Math.max(out.x1, b.x1),
-          y1: Math.max(out.y1, b.y1),
-        }
-      : b;
-  }
-  return out;
-}
 
 /**
  * The first command set: rooms, history, view, and colors, acting on the current room. Tools
@@ -116,7 +98,7 @@ export function registerCoreCommands(view: CommandView): void {
     shortcut: "Shift+1",
     enabled: () => doc().shapes().length > 0,
     run: () => {
-      const bounds = contentBounds(doc());
+      const bounds = unionBounds(doc().shapes());
       if (!bounds) return;
       const [w, h] = view.getSize();
       view.setCamera(fitCamera(bounds, w, h, view.getDpr(), DEFAULT_ZOOM));

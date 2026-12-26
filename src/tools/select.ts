@@ -1,6 +1,6 @@
 import { commandsChanged, registerCommand } from "../commands/registry";
 import type { PaintDoc, Shape } from "../doc";
-import { type Bounds, shapeBounds } from "../raster/shape";
+import { type Bounds, shapeBounds, unionBounds } from "../raster/shape";
 import { pixelIcon } from "../ui/icon";
 import { getState, setState, subscribe } from "../ui/store";
 import type { DrawHost } from "./draw";
@@ -16,6 +16,8 @@ export type SelectHost = DrawHost & {
   setHidden(ids: ReadonlySet<string>): void;
   /** World rectangles to outline with the dashed marquee. */
   setOverlay(rects: readonly Bounds[]): void;
+  /** The world point at the center of the viewport, where pastes land. */
+  center(): Point;
 };
 
 type Gesture = {
@@ -41,6 +43,107 @@ const deleteIcon = pixelIcon(
     return row.join("");
   }),
 );
+
+const copyIcon = pixelIcon([
+  blank,
+  ".kkkkkkkk.......",
+  ".kwwwwwwk.......",
+  ".kwkkkkwk.......",
+  ".kwwwwwwk.......",
+  ".kwkkkkkkkkk....",
+  ".kwwwkwwwwwk....",
+  ".kwkkkwkkkwk....",
+  ".kwwwkwwwwwk....",
+  ".kwwwkwkkkwk....",
+  ".kkkkkwwwwwk....",
+  ".....kwkkkwk....",
+  ".....kwwwwwk....",
+  ".....kkkkkkk....",
+  blank,
+  blank,
+]);
+
+const cutIcon = pixelIcon([
+  blank,
+  "....k.....k.....",
+  "....k.....k.....",
+  ".....k...k......",
+  ".....k...k......",
+  "......k.k.......",
+  "......k.k.......",
+  ".......k........",
+  "......k.k.......",
+  "...kkkk.kkkk....",
+  "..k...k.k...k...",
+  "..k...k.k...k...",
+  "..k...k.k...k...",
+  "...kkk...kkk....",
+  blank,
+  blank,
+]);
+
+const pasteIcon = pixelIcon([
+  blank,
+  "......kkkk......",
+  "..kkkkk..kkkkk..",
+  "..kookkkkkkook..",
+  "..kooooooooook..",
+  "..koowwwwwwook..",
+  "..koowkkkkwook..",
+  "..koowwwwwwook..",
+  "..koowkkkkwook..",
+  "..koowwwwwwook..",
+  "..koowkkkwwook..",
+  "..koowwwwwwook..",
+  "..kooooooooook..",
+  "..kkkkkkkkkkkk..",
+  blank,
+  blank,
+]);
+
+const duplicateIcon = pixelIcon([
+  blank,
+  ".kkkkkkk........",
+  ".kgggggk........",
+  ".kgggggk........",
+  ".kggkkkkkkk.....",
+  ".kggkgggggk.....",
+  ".kggkgggggk.....",
+  ".kkkkgggggk.....",
+  "....kgggggk.....",
+  "....kgggggk.....",
+  "....kkkkkkk.....",
+  blank,
+  blank,
+  blank,
+  blank,
+  blank,
+]);
+
+const frontIcon = pixelIcon([
+  blank,
+  ...Array<string>(4).fill(".kkkkkkkkkk....."),
+  ".kkkkkkkkkkkkkk.",
+  ...Array<string>(5).fill(".kkkkkkkkkkwwwk."),
+  ...Array<string>(3).fill(".....kwwwwwwwwk."),
+  ".....kkkkkkkkkk.",
+  blank,
+]);
+
+const backIcon = pixelIcon([
+  blank,
+  ".kkkkkkkkkk.....",
+  ...Array<string>(3).fill(".kwwwwwwwwk....."),
+  ...Array<string>(5).fill(".kwwwwwwwwkkkkk."),
+  ".kkkkkkkkkkkkkk.",
+  ...Array<string>(4).fill(".....kkkkkkkkkk."),
+  blank,
+]);
+
+/** Pixels a duplicate, a repeated paste, or a Shift+arrow nudge moves. */
+const STEP = 8;
+/** Nudges closer together than this are one undo step. */
+const NUDGE_BURST_MS = 500;
 
 const offset = (b: Bounds, dx: number, dy: number): Bounds => ({
   x0: b.x0 + dx,
@@ -139,7 +242,15 @@ export function selectTool(host: SelectHost): {
     label: "Select",
     shortcut: "V",
     options: [],
-    actions: [{ command: "edit.delete", icon: deleteIcon }],
+    actions: [
+      { command: "edit.cut", icon: cutIcon },
+      { command: "edit.copy", icon: copyIcon },
+      { command: "edit.paste", icon: pasteIcon },
+      { command: "edit.duplicate", icon: duplicateIcon },
+      { command: "edit.bring-to-front", icon: frontIcon },
+      { command: "edit.send-to-back", icon: backIcon },
+      { command: "edit.delete", icon: deleteIcon },
+    ],
     icon: pixelIcon([
       blank,
       blank,
@@ -223,6 +334,69 @@ export function selectTool(host: SelectHost): {
     else paintOverlay();
   });
   const selected = () => !gesture && getState().selection.length > 0;
+  const selectedShapes = () => {
+    const ids = new Set(getState().selection);
+    return host.doc.shapes().filter((s) => ids.has(s.id));
+  };
+
+  /** Copied shapes in stacking order; kept across rooms for the life of the tab. */
+  let clipboard: Shape[] = [];
+  /** Pastes since the last copy, each stepped further from the viewport center. */
+  let pastes = 0;
+  /** The undo step the last nudge made or joined, and when. */
+  let lastNudge: { step: unknown; time: number } | undefined;
+
+  /** Adds copies of `shapes` moved by (dx, dy) with new ids on top, as one step, and selects them. */
+  const place = (shapes: readonly Shape[], dx: number, dy: number) => {
+    const { doc } = host;
+    const ids: string[] = [];
+    doc.batch(() => {
+      for (const { id, z, ...fields } of shapes) {
+        ids.push(doc.add({ ...fields, x: fields.x + dx, y: fields.y + dy }));
+      }
+    });
+    setState({ tool: tool.id, selection: ids });
+  };
+  const copy = () => {
+    clipboard = selectedShapes();
+    pastes = 0;
+    commandsChanged();
+  };
+  const remove = () => {
+    const { doc } = host;
+    doc.batch(() => {
+      for (const id of getState().selection) doc.remove(id);
+    });
+  };
+  const nudge = (dx: number, dy: number) => {
+    const { doc } = host;
+    const now = Date.now();
+    const join =
+      lastNudge !== undefined &&
+      lastNudge.step === doc.undoManager.undoStack.at(-1) &&
+      now - lastNudge.time < NUDGE_BURST_MS;
+    doc.batch(() => {
+      for (const s of selectedShapes()) doc.patch(s.id, { x: s.x + dx, y: s.y + dy });
+    }, join);
+    lastNudge = { step: doc.undoManager.undoStack.at(-1), time: now };
+  };
+  /** Rewrites the selection's `z` above (or below) every other shape, keeping its own order. */
+  const restack = (front: boolean) => {
+    const { doc } = host;
+    const ids = new Set(getState().selection);
+    const all = doc.shapes();
+    const moving = all.filter((s) => ids.has(s.id));
+    const rest = all.filter((s) => !ids.has(s.id));
+    if (!rest.length) return;
+    const base = front
+      ? rest.reduce((max, s) => Math.max(max, s.z), Number.NEGATIVE_INFINITY) + 1
+      : rest.reduce((min, s) => Math.min(min, s.z), Number.POSITIVE_INFINITY) - moving.length;
+    doc.batch(() => {
+      moving.forEach((s, i) => {
+        doc.patch(s.id, { z: base + i });
+      });
+    });
+  };
 
   return {
     tool,
@@ -243,10 +417,59 @@ export function selectTool(host: SelectHost): {
         commandsChanged();
       });
     },
-    /** Registers Delete, Select all, and Deselect; call after the history commands for menu order. */
+    /** Registers the selection's edit commands; call after the history commands for menu order. */
     registerCommands() {
       // Enabled state follows the selection.
       subscribe(commandsChanged);
+      registerCommand({
+        id: "edit.cut",
+        label: "Cut",
+        hint: "Moves the selection to the clipboard.",
+        menu: "Edit",
+        shortcut: "Ctrl+X",
+        enabled: selected,
+        run: () => {
+          copy();
+          remove();
+        },
+      });
+      registerCommand({
+        id: "edit.copy",
+        label: "Copy",
+        hint: "Copies the selection to the clipboard.",
+        menu: "Edit",
+        shortcut: "Ctrl+C",
+        enabled: selected,
+        run: copy,
+      });
+      registerCommand({
+        id: "edit.paste",
+        label: "Paste",
+        hint: "Pastes the clipboard in the middle of the view.",
+        menu: "Edit",
+        shortcut: "Ctrl+V",
+        enabled: () => !gesture && clipboard.length > 0,
+        run: () => {
+          const b = unionBounds(clipboard);
+          if (!b) return;
+          const [cx, cy] = host.center();
+          const step = STEP * pastes++;
+          place(
+            clipboard,
+            Math.round(cx - (b.x0 + b.x1) / 2) + step,
+            Math.round(cy - (b.y0 + b.y1) / 2) + step,
+          );
+        },
+      });
+      registerCommand({
+        id: "edit.duplicate",
+        label: "Duplicate",
+        hint: "Copies the selection in place, slightly offset.",
+        menu: "Edit",
+        shortcut: "Ctrl+D",
+        enabled: selected,
+        run: () => place(selectedShapes(), STEP, STEP),
+      });
       registerCommand({
         id: "edit.delete",
         label: "Delete",
@@ -254,13 +477,7 @@ export function selectTool(host: SelectHost): {
         menu: "Edit",
         shortcut: ["Delete", "Backspace"],
         enabled: selected,
-        run: () => {
-          const ids = getState().selection;
-          const { doc } = host;
-          doc.batch(() => {
-            for (const id of ids) doc.remove(id);
-          });
-        },
+        run: remove,
       });
       registerCommand({
         id: "edit.select-all",
@@ -271,6 +488,40 @@ export function selectTool(host: SelectHost): {
         enabled: () => !gesture && host.doc.shapes().length > 0,
         run: () => setState({ tool: tool.id, selection: host.doc.shapes().map((s) => s.id) }),
       });
+      registerCommand({
+        id: "edit.bring-to-front",
+        label: "Bring to front",
+        hint: "Stacks the selection above everything else.",
+        menu: "Edit",
+        enabled: selected,
+        run: () => restack(true),
+      });
+      registerCommand({
+        id: "edit.send-to-back",
+        label: "Send to back",
+        hint: "Stacks the selection below everything else.",
+        menu: "Edit",
+        enabled: selected,
+        run: () => restack(false),
+      });
+      for (const [name, key, dx, dy] of [
+        ["left", "ArrowLeft", -1, 0],
+        ["right", "ArrowRight", 1, 0],
+        ["up", "ArrowUp", 0, -1],
+        ["down", "ArrowDown", 0, 1],
+      ] as const) {
+        for (const far of [false, true]) {
+          const step = far ? STEP : 1;
+          registerCommand({
+            id: `edit.nudge-${name}${far ? "-far" : ""}`,
+            label: `Nudge ${name} ${step}px`,
+            hint: `Moves the selection ${step}px ${name}.`,
+            shortcut: far ? `Shift+${key}` : key,
+            enabled: selected,
+            run: () => nudge(dx * step, dy * step),
+          });
+        }
+      }
       registerCommand({
         id: "edit.deselect",
         label: "Deselect",
