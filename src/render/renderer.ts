@@ -1,5 +1,6 @@
 import type { PaintDoc, Shape } from "../doc";
-import { onEmojiLoad } from "../raster/emoji";
+import { PALETTE } from "../palette";
+import { EMOJI_SIZE, emojiPixels, onEmojiLoad } from "../raster/emoji";
 import { rgbaTable } from "../raster/palette";
 import { EMPTY, type Raster } from "../raster/raster";
 import { type Bounds, drawShape, drawsEmoji, shapeBounds } from "../raster/shape";
@@ -47,6 +48,14 @@ const ARROW = [
   "......kk....",
 ];
 
+/** A reaction on the overlay: an emoji at a world point, from `start` (performance.now() ms). */
+type ShownReaction = { emoji: string; x: number; y: number; start: number };
+
+/** How long a reaction shows (ms), how far it rises, and its pixel size (CSS px). */
+const REACTION_MS = 2000;
+const REACTION_RISE = 64;
+const REACTION_SCALE = 3;
+
 /** Palette colors light enough to need black text. */
 const LIGHT = new Set(["#ffff00", "#00ff00", "#00ffff"]);
 
@@ -92,6 +101,8 @@ export class Renderer {
   private readonly drafts = new Map<string, readonly Shape[]>();
   private cursors: readonly RemoteCursor[] = [];
   private overlay: readonly Bounds[] = [];
+  private reactions: ShownReaction[] = [];
+  private readonly reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   private camera: Camera = { x: 0, y: 0, zoom: DEFAULT_ZOOM };
   private dpr = 1;
   /** Canvas size in device pixels. */
@@ -189,6 +200,12 @@ export class Renderer {
   setCursors(cursors: readonly RemoteCursor[]): void {
     if (!cursors.length && !this.cursors.length) return;
     this.cursors = cursors;
+    this.invalidate();
+  }
+
+  /** Floats `emoji` up from world point (x, y) on the overlay, fading out over REACTION_MS. */
+  addReaction(emoji: string, x: number, y: number): void {
+    this.reactions.push({ emoji, x, y, start: performance.now() });
     this.invalidate();
   }
 
@@ -408,6 +425,7 @@ export class Renderer {
     }
     this.drawOverlay(dx, dy);
     this.drawCursors(dx, dy);
+    this.drawReactions(dx, dy);
     this.stats.draws++;
   }
 
@@ -463,6 +481,37 @@ export class Renderer {
       ctx.fillStyle = LIGHT.has(cursor.color) ? "#000000" : "#ffffff";
       ctx.fillText(cursor.name, tx + 3 * s, ty + h / 2);
     }
+  }
+
+  /**
+   * Each reaction's emoji centered on its point, rising and fading; with reduced motion it only
+   * fades. Keeps drawing frames while any is showing.
+   */
+  private drawReactions(dx: (wx: number) => number, dy: (wy: number) => number): void {
+    const now = performance.now();
+    this.reactions = this.reactions.filter((r) => now - r.start < REACTION_MS);
+    if (!this.reactions.length) return;
+    const { ctx } = this;
+    const s = Math.max(1, Math.round(this.dpr)) * REACTION_SCALE;
+    const half = (EMOJI_SIZE * s) / 2;
+    const still = this.reducedMotion.matches;
+    for (const r of this.reactions) {
+      const pixels = emojiPixels(r.emoji);
+      if (!pixels) continue;
+      const t = (now - r.start) / REACTION_MS;
+      const rise = still ? 0 : Math.round(t * REACTION_RISE * this.dpr);
+      const left = dx(r.x + 0.5) - half;
+      const top = dy(r.y + 0.5) - half - rise;
+      ctx.globalAlpha = 1 - t;
+      for (let i = 0; i < pixels.length; i++) {
+        const hex = PALETTE[pixels[i] as number]?.hex;
+        if (!hex) continue;
+        ctx.fillStyle = hex;
+        ctx.fillRect(left + (i % EMOJI_SIZE) * s, top + Math.floor(i / EMOJI_SIZE) * s, s, s);
+      }
+    }
+    ctx.globalAlpha = 1;
+    this.invalidate();
   }
 
   /** Rasterizes the drafts' visible part into the top-left of the draft canvas. */
