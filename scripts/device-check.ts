@@ -24,9 +24,9 @@
 // Developer → "Allow remote automation".
 
 import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
-import { createServer } from "node:net";
+import { createConnection, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -524,8 +524,16 @@ function bootedIphone(): string {
   return device.udid;
 }
 
+/** One Mobile Safari automation session in the iOS Simulator. */
+type SimulatorSession = {
+  navigate(url: string): Promise<void>;
+  client(name: string): Client;
+  touch(points: { x: number; y: number }[]): Promise<void>;
+  stop(): Promise<void>;
+};
+
 /** A minimal W3C WebDriver client for one safaridriver session. */
-class SafariSession {
+class SafariSession implements SimulatorSession {
   private readonly base: string;
   private readonly driver: ChildProcess;
 
@@ -578,6 +586,10 @@ class SafariSession {
     return json.value;
   }
 
+  async navigate(url: string): Promise<void> {
+    await this.command("POST", "/url", { url });
+  }
+
   client(name: string): Client {
     return {
       name,
@@ -621,21 +633,355 @@ class SafariSession {
   }
 }
 
+type PlistValue = string | number | boolean | Buffer | { [key: string]: PlistValue };
+
+function escapeXml(value: string): string {
+  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
+
+function toPlistXml(value: PlistValue): string {
+  if (typeof value === "string") return `<string>${escapeXml(value)}</string>`;
+  if (typeof value === "number") return `<integer>${Math.trunc(value)}</integer>`;
+  if (typeof value === "boolean") return value ? "<true/>" : "<false/>";
+  if (Buffer.isBuffer(value)) return `<data>${value.toString("base64")}</data>`;
+  const entries = Object.entries(value)
+    .map(([k, v]) => `<key>${escapeXml(k)}</key>${toPlistXml(v)}`)
+    .join("");
+  return `<dict>${entries}</dict>`;
+}
+
+function encodeBplist(dict: { [key: string]: PlistValue }): Buffer {
+  const xml = `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0">${toPlistXml(dict)}</plist>`;
+  const bin = execFileSync("plutil", ["-convert", "binary1", "-o", "-", "--", "-"], {
+    input: xml,
+  });
+  const frame = Buffer.allocUnsafe(4 + bin.length);
+  frame.writeUInt32BE(bin.length, 0);
+  bin.copy(frame, 4);
+  return frame;
+}
+
+function decodeBplistXml(payload: Buffer): string {
+  return execFileSync("plutil", ["-convert", "xml1", "-o", "-", "--", "-"], {
+    input: payload,
+    encoding: "utf8",
+  });
+}
+
+function plistString(xml: string, key: string): string | undefined {
+  const match = xml.match(new RegExp(`<key>${key}</key>\\s*<string>([^<]*)</string>`));
+  return match?.[1];
+}
+
+function plistData(xml: string, key: string): string | undefined {
+  const match = xml.match(new RegExp(`<key>${key}</key>\\s*<data>([\\s\\S]*?)</data>`));
+  return match?.[1]
+    ? Buffer.from(match[1].replace(/\s+/g, ""), "base64").toString("utf8")
+    : undefined;
+}
+
+/**
+ * Direct WebKit Remote Web Inspector Automation client over the Simulator's `RWI_LISTEN_SOCKET`.
+ * Speaks the exact same `Automation.*` JSON-RPC protocol that `safaridriver` sends to Mobile
+ * Safari, used when `safaridriver` cannot match a cryptex-mounted Simulator runtime.
+ */
+class RwiSafariSession implements SimulatorSession {
+  private readonly socket: Socket;
+  private readonly connId: string;
+  private readonly sessionId: string;
+  private readonly safariId: string;
+  private readonly autoPageId: number;
+  private readonly handle: string;
+  private seq = 0;
+  private readonly pending = new Map<
+    number,
+    { resolve: (value: unknown) => void; reject: (error: Error) => void }
+  >();
+
+  private constructor(
+    socket: Socket,
+    connId: string,
+    sessionId: string,
+    safariId: string,
+    autoPageId: number,
+    handle: string,
+  ) {
+    this.socket = socket;
+    this.connId = connId;
+    this.sessionId = sessionId;
+    this.safariId = safariId;
+    this.autoPageId = autoPageId;
+    this.handle = handle;
+  }
+
+  static async start(udid: string): Promise<RwiSafariSession> {
+    // Ensure Mobile Safari exposes its Automation target inside this Simulator.
+    spawnSync(
+      "xcrun",
+      [
+        "simctl",
+        "spawn",
+        udid,
+        "defaults",
+        "write",
+        "com.apple.webinspectord",
+        "RemoteAutomationEnabled",
+        "-bool",
+        "true",
+      ],
+      { stdio: "ignore" },
+    );
+    spawnSync("xcrun", ["simctl", "launch", udid, "com.apple.mobilesafari"], { stdio: "ignore" });
+    const socketPath = execFileSync("xcrun", ["simctl", "getenv", udid, "RWI_LISTEN_SOCKET"], {
+      encoding: "utf8",
+    }).trim();
+    assert(socketPath, "booted Simulator did not expose RWI_LISTEN_SOCKET");
+
+    const socket = createConnection(socketPath);
+    await new Promise<void>((resolve, reject) => {
+      socket.once("connect", () => resolve());
+      socket.once("error", reject);
+    });
+
+    const connId = randomUUID().toUpperCase();
+    const sessionId = randomUUID().toUpperCase();
+    const send = (selector: string, arg: { [key: string]: PlistValue }) => {
+      socket.write(encodeBplist({ __selector: selector, __argument: arg }));
+    };
+
+    let buf = Buffer.alloc(0);
+    const listeners: ((xml: string) => void)[] = [];
+    socket.on("data", (chunk: Buffer) => {
+      buf = Buffer.concat([buf, chunk]);
+      while (buf.length >= 4) {
+        const len = buf.readUInt32BE(0);
+        if (buf.length < 4 + len) break;
+        const body = buf.subarray(4, 4 + len);
+        buf = buf.subarray(4 + len);
+        const xml = decodeBplistXml(body);
+        for (const fn of [...listeners]) fn(xml);
+      }
+    });
+
+    const { safariId, autoPageId } = await new Promise<{ safariId: string; autoPageId: number }>(
+      (resolve, reject) => {
+        let foundSafari: string | undefined;
+        let requested = false;
+        const timer = setTimeout(
+          () =>
+            reject(new Check("timed out waiting for Simulator Mobile Safari automation target")),
+          15_000,
+        );
+        const onMsg = (xml: string) => {
+          const sel = plistString(xml, "__selector");
+          if (sel === "_rpc_applicationUpdated:" && xml.includes("com.apple.mobilesafari")) {
+            foundSafari = plistString(xml, "WIRApplicationIdentifierKey") ?? foundSafari;
+            const readyFlag =
+              xml.includes("<key>WIRIsApplicationReadyKey</key>\n\t\t<true/>") ||
+              /<key>WIRIsApplicationReadyKey<\/key>\s*<true\/>/.test(xml);
+            if (foundSafari && readyFlag && !requested) {
+              requested = true;
+              send("_rpc_forwardAutomationSessionRequest:", {
+                WIRConnectionIdentifierKey: connId,
+                WIRApplicationIdentifierKey: foundSafari,
+                WIRSessionIdentifierKey: sessionId,
+                WIRSessionCapabilitiesKey: {
+                  "org.webkit.webdriver.accept-insecure-certificates": true,
+                },
+              });
+            }
+          } else if (sel === "_rpc_applicationSentListing:" && xml.includes("WIRTypeAutomation")) {
+            const appId = plistString(xml, "WIRApplicationIdentifierKey") ?? foundSafari;
+            const autoDict = xml.match(
+              /<dict>(?:(?!<\/dict>)[\s\S])*?<string>WIRTypeAutomation<\/string>(?:(?!<\/dict>)[\s\S])*?<\/dict>/,
+            )?.[0];
+            const pageStr = autoDict?.match(
+              /<key>WIRPageIdentifierKey<\/key>\s*<integer>(\d+)<\/integer>/,
+            )?.[1];
+            if (appId && pageStr) {
+              clearTimeout(timer);
+              listeners.splice(listeners.indexOf(onMsg), 1);
+              resolve({ safariId: appId, autoPageId: Number(pageStr) });
+            }
+          }
+        };
+        listeners.push(onMsg);
+        send("_rpc_reportIdentifier:", { WIRConnectionIdentifierKey: connId });
+      },
+    );
+
+    send("_rpc_forwardSocketSetup:", {
+      WIRConnectionIdentifierKey: connId,
+      WIRApplicationIdentifierKey: safariId,
+      WIRPageIdentifierKey: autoPageId,
+      WIRSenderKey: sessionId,
+      WIRAutomaticallyPause: false,
+    });
+
+    const session = new RwiSafariSession(socket, connId, sessionId, safariId, autoPageId, "");
+    listeners.push((xml) => {
+      if (plistString(xml, "__selector") !== "_rpc_applicationSentData:") return;
+      const raw = plistData(xml, "WIRMessageDataKey");
+      if (!raw) return;
+      const msg = JSON.parse(raw) as {
+        id?: number;
+        result?: unknown;
+        error?: { message?: string };
+      };
+      if (typeof msg.id !== "number") return;
+      const entry = session.pending.get(msg.id);
+      if (!entry) return;
+      session.pending.delete(msg.id);
+      if (msg.error) entry.reject(new Check(`WebKit Automation: ${msg.error.message ?? raw}`));
+      else entry.resolve(msg.result);
+    });
+
+    const created = (await session.rpc("Automation.createBrowsingContext")) as { handle: string };
+    assert(created.handle, "Mobile Safari did not return a browsing context handle");
+    (session as unknown as { handle: string }).handle = created.handle;
+    return session;
+  }
+
+  private rpc(method: string, params: Record<string, unknown> = {}): Promise<unknown> {
+    const id = ++this.seq;
+    const payload = Buffer.from(JSON.stringify({ id, method, params }), "utf8");
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Check(`WebKit Automation ${method} timed out`));
+      }, 20_000);
+      this.pending.set(id, {
+        resolve: (value) => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        reject: (error) => {
+          clearTimeout(timer);
+          reject(error);
+        },
+      });
+      this.socket.write(
+        encodeBplist({
+          __selector: "_rpc_forwardSocketData:",
+          __argument: {
+            WIRConnectionIdentifierKey: this.connId,
+            WIRApplicationIdentifierKey: this.safariId,
+            WIRPageIdentifierKey: this.autoPageId,
+            WIRSenderKey: this.sessionId,
+            WIRSocketDataKey: payload,
+          },
+        }),
+      );
+    });
+  }
+
+  async navigate(url: string): Promise<void> {
+    await this.rpc("Automation.navigateBrowsingContext", { handle: this.handle, url });
+  }
+
+  client(name: string): Client {
+    return {
+      name,
+      eval: async <T>(expression: string): Promise<T> => {
+        const res = (await this.rpc("Automation.evaluateJavaScriptFunction", {
+          browsingContextHandle: this.handle,
+          frameHandle: "",
+          function: `function(){ return (${expression}); }`,
+          arguments: [],
+        })) as { result?: string };
+        return (res.result ? JSON.parse(res.result) : undefined) as T;
+      },
+    };
+  }
+
+  /** One finger along `points` in viewport CSS px via WebKit's native touch generator. */
+  async touch(points: { x: number; y: number }[]): Promise<void> {
+    const [start, ...rest] = points;
+    if (!start) return;
+    const at = (p: { x: number; y: number }) => ({ x: Math.round(p.x), y: Math.round(p.y) });
+    const s = at(start);
+    const steps: { states: Record<string, unknown>[] }[] = [
+      {
+        states: [
+          {
+            sourceId: "finger",
+            origin: "Viewport",
+            location: s,
+            mouseInteraction: "Move",
+            duration: 0,
+          },
+        ],
+      },
+      { states: [{ sourceId: "finger", pressedButton: "Left", mouseInteraction: "Down" }] },
+      // A 1 px initial nudge lets UITouch flush pointerdown/touchstart before dragging.
+      {
+        states: [
+          {
+            sourceId: "finger",
+            origin: "Viewport",
+            location: { x: s.x + 1, y: s.y },
+            pressedButton: "Left",
+            mouseInteraction: "Move",
+            duration: 60,
+          },
+        ],
+      },
+      ...rest.map((p) => ({
+        states: [
+          {
+            sourceId: "finger",
+            origin: "Viewport",
+            location: at(p),
+            pressedButton: "Left",
+            mouseInteraction: "Move",
+            duration: 30,
+          },
+        ],
+      })),
+      { states: [{ sourceId: "finger", mouseInteraction: "Up" }] },
+    ];
+    await this.rpc("Automation.performInteractionSequence", {
+      handle: this.handle,
+      frameHandle: "",
+      inputSources: [{ sourceId: "finger", sourceType: "Touch" }],
+      steps,
+    });
+  }
+
+  async stop(): Promise<void> {
+    await this.rpc("Automation.closeBrowsingContext", { handle: this.handle }).catch(() => {});
+    this.socket.destroy();
+  }
+}
+
+async function startSimulatorSession(udid: string): Promise<SimulatorSession> {
+  if (safaridriverEnabled()) {
+    try {
+      return await SafariSession.start(udid);
+    } catch {
+      // Fall back to the Simulator's native RWI Automation socket when safaridriver cannot match
+      // a cryptex-mounted runtime.
+    }
+  }
+  return RwiSafariSession.start(udid);
+}
+
 async function simulatorLeg(browser: Browser, origin: string): Promise<void> {
-  if (!safaridriverEnabled()) {
-    const step =
-      'run `safaridriver --enable` (asks for an admin\'s macOS password), or Safari → Settings → Developer → "Allow remote automation"; then rerun `task device:check`';
+  const udid = bootedIphone();
+  let session: SimulatorSession;
+  try {
+    session = await startSimulatorSession(udid);
+  } catch (error) {
+    const step = `run \`safaridriver --enable\` (asks for an admin's macOS password), or Safari → Settings → Developer → "Allow remote automation"; then rerun \`task device:check\` (${error instanceof Error ? error.message : String(error)})`;
     report("simulator", "blocked", step);
     report("cross-engine join", "blocked", step);
     return;
   }
-  const udid = bootedIphone();
-  const session = await SafariSession.start(udid);
   const { url } = roomUrl(origin);
   const safari = session.client("mobile safari");
   try {
     try {
-      await session.command("POST", "/url", { url: url() });
+      await session.navigate(url());
       await ready(safari);
       // Let the toolbar settle after load, the way a person would wait before drawing.
       await sleep(1000);
