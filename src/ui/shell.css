@@ -241,6 +241,20 @@ button[aria-disabled="true"] .icon {
   display: none;
 }
 
+/* The status bar says it on the wide layout; phones without one show it here. */
+.connection {
+  display: none;
+  min-height: 20px;
+  padding: 0 4px;
+  background: none;
+  box-shadow: none;
+  white-space: nowrap;
+}
+
+.connection:active:not(:disabled) {
+  box-shadow: none;
+}
+
 .menubar {
   grid-area: menu;
   display: flex;
@@ -605,6 +619,10 @@ button[aria-disabled="true"] .icon {
     display: none;
   }
 
+  .connection:not([hidden]) {
+    display: block;
+  }
+
   :root[data-message] .titlebar .message {
     display: block;
     flex: 1;
@@ -630,6 +648,10 @@ button[aria-disabled="true"] .icon {
   .statusbar,
   :root[data-message] .title {
     display: none;
+  }
+
+  .connection:not([hidden]) {
+    display: block;
   }
 
   :root[data-message] .titlebar .message {

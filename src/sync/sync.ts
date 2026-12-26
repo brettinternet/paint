@@ -21,6 +21,11 @@ function frame(tag: number, body: Uint8Array): Uint8Array {
   return out;
 }
 
+/** Asks a peer for whatever `ydoc` lacks; sent on join, every `RESYNC_MS`, and on resume. */
+export function stateVectorMessage(ydoc: Y.Doc): Uint8Array {
+  return frame(STATE_VECTOR, Y.encodeStateVector(ydoc));
+}
+
 /**
  * Keeps `ydoc` in step with the transport's peers until the returned function is called.
  * Remote updates are applied with this sync as their origin, so they never enter the local
@@ -29,8 +34,7 @@ function frame(tag: number, body: Uint8Array): Uint8Array {
 export function syncDoc(ydoc: Y.Doc, transport: Transport, resyncMs = RESYNC_MS): () => void {
   const origin = {};
   let stopped = false;
-  const sendStateVector = (peer?: string) =>
-    transport.send(frame(STATE_VECTOR, Y.encodeStateVector(ydoc)), peer);
+  const sendStateVector = (peer?: string) => transport.send(stateVectorMessage(ydoc), peer);
 
   const onUpdate = (update: Uint8Array, from: unknown) => {
     if (from !== origin) transport.send(frame(UPDATE, update));

@@ -9,6 +9,7 @@ import { Renderer } from "./render/renderer";
 import { currentRoom, onRoomClose, onRoomOpen, startRooms } from "./room";
 import { registerTools } from "./tools";
 import { getActiveTool, getTools } from "./tools/registry";
+import { bindConnection } from "./ui/connection";
 import { bindPresence } from "./ui/people";
 import { registerShareCommands } from "./ui/share";
 import { mountShell } from "./ui/shell";
@@ -51,6 +52,7 @@ const renderer = new Renderer(canvas);
 const presence = bindPresence(canvas, renderer);
 const editor = createTextEditor(canvas, renderer, tools.text);
 onRoomClose(() => tools.text.commit());
+const showConnection = bindConnection();
 let detachSelect = () => {};
 onRoomOpen((room) => {
   renderer.setDoc(room.doc);
@@ -75,7 +77,12 @@ bindInput(canvas, input);
 // Networking never blocks drawing: load it after first paint and stay local if it fails.
 requestAnimationFrame(() => {
   setTimeout(() => {
-    import("./sync/trystero").then(({ startSync }) => startSync(presence)).catch(() => {});
+    import("./sync/trystero")
+      .then(({ startSync }) => {
+        const { killConnections } = startSync(presence, showConnection);
+        if (import.meta.env.DEV) Object.assign(Reflect.get(window, "paint"), { killConnections });
+      })
+      .catch(() => showConnection({ kind: "failed", reason: "relay" }));
   });
 });
 
