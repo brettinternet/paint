@@ -1,18 +1,31 @@
-import { type JsonValue, joinRoom } from "trystero";
+import { getRelaySockets, type JsonValue, joinRoom, type Room as PeerRoom } from "trystero";
 import { roomLoaded } from "../persist";
 import { onRoomClose, onRoomOpen, type Room } from "../room";
+import { type ConnectionState, connectionState } from "./connection";
 import type { Identity, Presence } from "./presence";
-import { syncDoc } from "./sync";
+import { stateVectorMessage, syncDoc } from "./sync";
 
 // Loaded with a dynamic import after first paint. Any failure here leaves the app local-only.
 
 const APP_ID = "brett.cloud/paint";
+/** How often the connection state is re-derived; relay sockets have no events of their own. */
+const POLL_MS = 1000;
+/** How long a `peer-connect-failed` shows; Trystero keeps redialing, and the peer may be gone. */
+const UNREACHABLE_MS = 60_000;
 const ignore = () => {};
 
-function join(room: Room, presence: Presence): () => void {
+type Session = {
+  peer: PeerRoom;
+  relayFailed: boolean;
+  /** Peer id to when it could not be reached. */
+  unreachable: Map<string, number>;
+  resync(): void;
+  leave(): void;
+};
+
+function join(room: Room, presence: Presence, changed: () => void): Session {
   const peer = joinRoom({ appId: APP_ID }, room.id);
   peer.ready.catch(ignore);
-  peer.onError(ignore);
   const action = peer.makeAction<Uint8Array>("sync");
   const stop = syncDoc(room.doc.ydoc, {
     send: (data, target) => {
@@ -47,36 +60,136 @@ function join(room: Room, presence: Presence): () => void {
   publish(presence.identity);
   const offIdentity = presence.onIdentity(publish);
 
-  return () => {
-    offIdentity();
-    shared.stop();
-    stop();
-    peer.leave().catch(ignore);
+  const session: Session = {
+    peer,
+    relayFailed: false,
+    unreachable: new Map(),
+    resync: () => action.send(stateVectorMessage(room.doc.ydoc)).catch(ignore),
+    leave: () => {
+      offIdentity();
+      shared.stop();
+      stop();
+      peer.leave().catch(ignore);
+    },
   };
+  peer.onError((error) => {
+    if (error.code === "relay-failed") session.relayFailed = true;
+    else if (error.code === "peer-connect-failed")
+      session.unreachable.set(error.peerId, Date.now());
+    else return;
+    changed();
+  });
+  peer.onPeerJoin(({ peerId }) => {
+    session.unreachable.delete(peerId);
+    changed();
+  });
+  peer.onPeerLeave(changed);
+  return session;
 }
 
-export function startSync(presence: Presence): void {
-  const leaves = new Map<Room, () => void>();
-  onRoomOpen((room) => {
+const relaySockets = () => Object.values(getRelaySockets());
+const peerConnections = (session: Session) =>
+  Object.values(session.peer.getPeers()).map((p) => p.connection);
+const closed = (pc: RTCPeerConnection | null) =>
+  pc?.connectionState === "closed" || pc?.connectionState === "failed";
+
+function derive(session: Session | undefined): ConnectionState {
+  const relays = relaySockets().filter((s) => s.readyState === WebSocket.OPEN).length;
+  if (session && relays > 0) session.relayFailed = false;
+  const now = Date.now();
+  return connectionState({
+    online: navigator.onLine,
+    relays,
+    peers: session ? peerConnections(session).filter((pc) => !closed(pc)).length : 0,
+    relayFailed: session?.relayFailed ?? false,
+    unreachable: session
+      ? [...session.unreachable.values()].some((at) => now - at < UNREACHABLE_MS)
+      : false,
+  });
+}
+
+/** A session that cannot recover on its own: no relay socket alive, or a peer connection gone. */
+function stale(session: Session): boolean {
+  const sockets = relaySockets();
+  return (
+    sockets.every((s) => s.readyState >= WebSocket.CLOSING) ||
+    peerConnections(session).some((pc) => closed(pc) || pc?.connectionState === "disconnected")
+  );
+}
+
+/**
+ * Joins each room once its stored state is applied and reports the connection state to `show`.
+ * Returns a dev hook that kills the relay sockets and peer connections, as a suspended phone would.
+ */
+export function startSync(
+  presence: Presence,
+  show: (state: ConnectionState) => void,
+): { killConnections(): void } {
+  let room: Room | undefined;
+  let session: Session | undefined;
+  const refresh = () => show(derive(session));
+  const connect = () => {
+    if (!room) return;
+    try {
+      session = join(room, presence, refresh);
+    } catch {
+      // No WebRTC or WebCrypto: stay local.
+    }
+  };
+  const disconnect = () => {
+    session?.leave();
+    session = undefined;
+  };
+
+  onRoomOpen((opened) => {
+    room = opened;
     // Join once stored state is applied, so the first state vector offers what this device holds.
-    leaves.set(room, ignore);
-    roomLoaded(room).then(() => {
-      if (!leaves.has(room)) return;
-      try {
-        leaves.set(room, join(room, presence));
-      } catch {
-        // No WebRTC or WebCrypto: stay local.
-      }
+    roomLoaded(opened).then(() => {
+      if (room === opened && !session) connect();
+      refresh();
     });
   });
-  onRoomClose((room) => {
-    leaves.get(room)?.();
-    leaves.delete(room);
+  onRoomClose(() => {
+    disconnect();
+    room = undefined;
   });
+
+  // Coming back: rejoin what died, and exchange state vectors with every peer right away. A new
+  // network invalidates every path, so `online` always rejoins. Going hidden tears nothing down.
+  const resume = (rejoin: boolean) => {
+    // Offline there is nothing to rejoin; `online` will.
+    if (!session || !navigator.onLine) return refresh();
+    if (rejoin || stale(session)) {
+      disconnect();
+      connect();
+    } else {
+      session.resync();
+    }
+    refresh();
+  };
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") resume(false);
+  });
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) resume(false);
+  });
+  window.addEventListener("online", () => resume(true));
+  window.addEventListener("offline", refresh);
+  setInterval(refresh, POLL_MS);
+  refresh();
+
   // Peers notice a closed tab at once instead of when its connections time out.
   window.addEventListener("pagehide", (event) => {
     if (event.persisted) return;
-    for (const leave of leaves.values()) leave();
-    leaves.clear();
+    disconnect();
+    room = undefined;
   });
+
+  return {
+    killConnections: () => {
+      for (const socket of relaySockets()) socket.close();
+      if (session) for (const pc of peerConnections(session)) pc?.close();
+      refresh();
+    },
+  };
 }
