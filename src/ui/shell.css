@@ -125,8 +125,7 @@ button[aria-disabled="true"] .icon {
 }
 
 .slot-count,
-.slot-connection,
-.slot-share {
+.slot-connection {
   display: flex;
   align-items: center;
 }
@@ -138,6 +137,107 @@ button[aria-disabled="true"] .icon {
 }
 
 .people[hidden] {
+  display: none;
+}
+
+.share {
+  min-height: 16px;
+  padding: 0 6px;
+  color: #000;
+}
+
+.dialog {
+  box-sizing: border-box;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 16px);
+  padding: 3px;
+  border: 0;
+  background: var(--face);
+  box-shadow:
+    var(--raised),
+    2px 2px 0 #000;
+  color: #000;
+}
+
+.dialog::backdrop {
+  background: transparent;
+}
+
+.dialog-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 18px;
+  padding: 0 2px 0 3px;
+  background: linear-gradient(90deg, #000080, #1084d0);
+  color: #fff;
+  font-weight: 700;
+}
+
+.dialog-close {
+  width: 16px;
+  height: 14px;
+  font-size: 10px;
+  line-height: 1;
+  color: #000;
+}
+
+.dialog-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 8px 8px;
+}
+
+.qr {
+  display: block;
+  image-rendering: pixelated;
+}
+
+.qr[hidden] {
+  display: none;
+}
+
+.share-link {
+  align-self: stretch;
+  display: flex;
+  gap: 6px;
+}
+
+.field {
+  box-sizing: border-box;
+  flex: 1;
+  min-width: 0;
+  min-height: 23px;
+  padding: 3px 4px;
+  border: 0;
+  border-radius: 0;
+  background: #fff;
+  box-shadow: var(--sunken);
+  font: inherit;
+  color: #000;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.field:focus {
+  outline: none;
+}
+
+.dialog-button {
+  min-width: 75px;
+  min-height: 23px;
+  padding: 0 8px;
+}
+
+.dialog-note {
+  max-width: 100%;
+  margin: 0;
+}
+
+.dialog-note:empty {
   display: none;
 }
 
@@ -432,6 +532,22 @@ button[aria-disabled="true"] .icon {
   }
 
   .menu-item {
+    min-height: 44px;
+  }
+
+  .share {
+    min-height: 32px;
+    padding: 0 12px;
+  }
+
+  .dialog-close {
+    width: 44px;
+    height: 44px;
+    font-size: 16px;
+  }
+
+  .field,
+  .dialog-button {
     min-height: 44px;
   }
 

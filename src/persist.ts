@@ -1,5 +1,7 @@
 import { IndexeddbPersistence } from "y-indexeddb";
-import type { Camera } from "./render/camera";
+import type * as Y from "yjs";
+import { unionBounds } from "./raster/shape";
+import { type Camera, fitCamera } from "./render/camera";
 import { deriveName, onRoomClose, onRoomOpen, type Room } from "./room";
 
 // A local replica of every visited room (SPEC "Networking"), named from the derived storage name
@@ -8,6 +10,8 @@ import { deriveName, onRoomClose, onRoomOpen, type Room } from "./room";
 const INDEX_KEY = "paint:rooms";
 const CAMERA_PREFIX = "paint:camera:";
 const CAMERA_SAVE_MS = 500;
+/** The closest a first visit zooms in to fit a room's content. */
+const ARRIVAL_MAX_ZOOM = 2;
 export const ROOM_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 
 /** Storage name → when the room was last opened (ms since epoch). */
@@ -17,6 +21,9 @@ type View = {
   getCamera(): Camera;
   setCamera(camera: Camera, rest?: boolean): void;
   onCamera(fn: (camera: Camera) => void): () => void;
+  /** CSS px. */
+  getSize(): [width: number, height: number];
+  getDpr(): number;
 };
 
 const loaded = new WeakMap<Room, Promise<void>>();
@@ -76,6 +83,30 @@ function requestPersist(): void {
   navigator.storage?.persist?.().catch(() => {});
 }
 
+/**
+ * A first visit fits the camera to the content once the first sync completes, unless the visitor
+ * has started drawing; with nothing to show it stays put. Returns a function that stops waiting.
+ */
+function arrive(room: Room, view: View, db: IndexeddbPersistence): () => void {
+  const ydoc = room.doc.ydoc;
+  const stop = () => {
+    ydoc.off("afterTransaction", onTransaction);
+    room.doc.undoManager.off("stack-item-added", stop);
+  };
+  // Any remote transaction but the stored state loading is sync.
+  const onTransaction = (transaction: Y.Transaction) => {
+    if (transaction.local || transaction.origin === db) return;
+    stop();
+    const bounds = unionBounds(room.doc.shapes());
+    if (!bounds) return;
+    const [width, height] = view.getSize();
+    view.setCamera(fitCamera(bounds, width, height, view.getDpr(), ARRIVAL_MAX_ZOOM));
+  };
+  ydoc.on("afterTransaction", onTransaction);
+  room.doc.undoManager.on("stack-item-added", stop);
+  return stop;
+}
+
 /** Keeps each open room's document and camera in local storage until the room closes. */
 export function startPersistence(view: View): void {
   const closers = new Map<Room, () => void>();
@@ -120,6 +151,7 @@ export function startPersistence(view: View): void {
         const saved = readCamera(name);
         // Saved at rest already; unsettled so a canvas not yet sized cannot round the zoom.
         if (saved) view.setCamera(saved, false);
+        const stopArrival = saved ? () => {} : arrive(room, view, db);
         let timer = 0;
         const save = () => {
           clearTimeout(timer);
@@ -136,6 +168,7 @@ export function startPersistence(view: View): void {
         addEventListener("pagehide", flush);
 
         cleanup = () => {
+          stopArrival();
           flush();
           offCamera();
           removeEventListener("pagehide", flush);

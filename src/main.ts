@@ -9,6 +9,7 @@ import { currentRoom, onRoomOpen, startRooms } from "./room";
 import { registerTools } from "./tools";
 import { getActiveTool, getTools } from "./tools/registry";
 import { bindPresence } from "./ui/people";
+import { registerShareCommands } from "./ui/share";
 import { mountShell } from "./ui/shell";
 import { bindShortcuts } from "./ui/shortcuts";
 import { showMessage, trackView } from "./ui/status";
@@ -52,6 +53,7 @@ onRoomOpen((room) => {
 });
 startPersistence(renderer);
 registerCoreCommands(renderer);
+registerShareCommands();
 tools.registerCommands();
 bindShortcuts();
 trackView(canvas, renderer);

@@ -3,6 +3,7 @@ import { commandButton } from "./button";
 import { iconImage, mirror, pixelIcon } from "./icon";
 import { createMenus } from "./menus";
 import { createPalette } from "./palette";
+import { shareButton } from "./share";
 import { createStatus } from "./status";
 import { createToolbox } from "./toolbox";
 import { installTooltips } from "./tooltip";
@@ -52,7 +53,7 @@ export function mountShell(root: HTMLElement): void {
     titleMessage,
     slot("count"),
     slot("connection"),
-    slot("share"),
+    shareButton(),
   );
 
   const menubar = element(
