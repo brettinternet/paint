@@ -252,6 +252,24 @@ Measured on a seeded 5,000-shape board at 390×844, DPR 3, 4× CPU throttle:
 - No main-thread task over 200 ms while a late joiner syncs.
 - Tile cache within its byte budget; heap stable while panning.
 
+Baseline (PAINT-26): headless Chromium under CDP 4× CPU throttle, the dev server's mixed `?seed=5000` board (every shape kind in equal shares), Playwright touch and mouse input, and Performance traces. Servers and peers are local; the load row uses the production build.
+
+| Measure                                        | Result                                                              |
+| ---------------------------------------------- | ------------------------------------------------------------------- |
+| Two-finger pan at default zoom                 | 60 fps, worst frame 16.8 ms                                         |
+| Pinch out to minimum zoom (whole board) and in | 60 fps, worst frame 16.8 ms, 121 tiles rasterized in slices         |
+| Pan at minimum zoom                            | 60 fps, worst frame 16.8 ms                                         |
+| Longest task during pan and pinch              | 5.7 ms                                                              |
+| Stroke: pointer event to drawn frame           | p50 12.6 ms, p95 16.3 ms, max 29.4 ms; every move in the next frame |
+| Longest task while drawing                     | 5.1 ms                                                              |
+| Navigation to drawable canvas (production)     | 118 ms median of 5 cold loads                                       |
+| Late joiner: drawable, own stroke committed    | 146 ms, 356 ms (before sync)                                        |
+| Late joiner: synced (5,000 shapes, WebRTC)     | 1.1 s after navigation                                              |
+| Late joiner: longest task during sync          | 146 ms (Yjs apply plus tile index; was 171 ms before PAINT-26)      |
+| Tile cache over 2 min of panning at 0.35× zoom | held at the 64 MB budget (256 tiles) with eviction                  |
+| JS heap over the same 2 min, after GC          | 13.3–13.6 MB, flat                                                  |
+| Document size                                  | about 1.4 MB (`Y.encodeStateAsUpdate`)                              |
+
 ## Project layout (planned)
 
 ```
