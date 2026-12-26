@@ -82,8 +82,8 @@ export function getTools(): readonly Tool[] {
   return tools;
 }
 
-/** The active-tool slot: the tool selected in the store. */
-export function getActiveTool(): Tool | undefined {
-  const id = getState().tool;
+/** The tool a gesture uses: the eraser for a pen's eraser end, else the one selected in the store. */
+export function getActiveTool(button?: ToolEvent["button"]): Tool | undefined {
+  const id = button === "eraser" ? "eraser" : getState().tool;
   return tools.find((t) => t.id === id);
 }

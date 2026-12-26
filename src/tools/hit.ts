@@ -2,7 +2,7 @@
 import type { Shape } from "../doc";
 import { EMPTY, type Raster } from "../raster/raster";
 import { type Bounds, drawShape, shapeBounds } from "../raster/shape";
-import type { ToolEvent } from "./registry";
+import type { Point, ToolEvent } from "./registry";
 
 /** Hit tolerance in CSS px, independent of zoom (SPEC "Input"). */
 export const HIT_TOLERANCE: Record<ToolEvent["pointer"], number> = { mouse: 4, pen: 4, touch: 12 };
@@ -25,6 +25,91 @@ function rasterize(shape: Shape, b: Bounds): Raster | undefined {
   return r;
 }
 
+/** World pixels within `radius` of segment `a`–`b`, rounded out to whole pixels. */
+export function reach(a: Point, b: Point, radius: number): Bounds {
+  return {
+    x0: Math.floor(Math.min(a[0], b[0]) - radius),
+    y0: Math.floor(Math.min(a[1], b[1]) - radius),
+    x1: Math.floor(Math.max(a[0], b[0]) + radius) + 1,
+    y1: Math.floor(Math.max(a[1], b[1]) + radius) + 1,
+  };
+}
+
+/** Squared distance from point (x, y) to segment `a`–`b`. */
+function pointToSegment2(x: number, y: number, a: Point, b: Point): number {
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const len2 = dx * dx + dy * dy;
+  const t = len2 ? Math.min(Math.max(((x - a[0]) * dx + (y - a[1]) * dy) / len2, 0), 1) : 0;
+  const ex = a[0] + t * dx - x;
+  const ey = a[1] + t * dy - y;
+  return ex * ex + ey * ey;
+}
+
+/** Squared distance from point (x, y) to the unit pixel square at (px, py). */
+function pointToPixel2(x: number, y: number, px: number, py: number): number {
+  const ddx = Math.max(px - x, 0, x - px - 1);
+  const ddy = Math.max(py - y, 0, y - py - 1);
+  return ddx * ddx + ddy * ddy;
+}
+
+/** Whether segment `a`–`b` crosses the unit pixel square at (px, py) (Liang–Barsky clip). */
+function crossesPixel(a: Point, b: Point, px: number, py: number): boolean {
+  let t0 = 0;
+  let t1 = 1;
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  for (const [p, q] of [
+    [-dx, a[0] - px],
+    [dx, px + 1 - a[0]],
+    [-dy, a[1] - py],
+    [dy, py + 1 - a[1]],
+  ] as const) {
+    if (p === 0) {
+      if (q < 0) return false;
+    } else if (p < 0) {
+      t0 = Math.max(t0, q / p);
+    } else {
+      t1 = Math.min(t1, q / p);
+    }
+  }
+  return t0 <= t1;
+}
+
+/**
+ * Squared distance from segment `a`–`b` to the unit pixel square at (px, py). Two disjoint convex
+ * shapes are closest at a vertex of one of them.
+ */
+function segmentToPixel2(a: Point, b: Point, px: number, py: number): number {
+  if (crossesPixel(a, b, px, py)) return 0;
+  return Math.min(
+    pointToPixel2(a[0], a[1], px, py),
+    pointToPixel2(b[0], b[1], px, py),
+    pointToSegment2(px, py, a, b),
+    pointToSegment2(px + 1, py, a, b),
+    pointToSegment2(px, py + 1, a, b),
+    pointToSegment2(px + 1, py + 1, a, b),
+  );
+}
+
+/** Whether `shape` draws a pixel within `radius` world px of world segment `a`–`b`. */
+export function touches(shape: Shape, a: Point, b: Point, radius: number): boolean {
+  const r = rasterize(shape, reach(a, b, radius));
+  if (!r) return false;
+  const r2 = radius * radius;
+  const point = a[0] === b[0] && a[1] === b[1];
+  for (let row = 0; row < r.height; row++) {
+    const py = r.y + row;
+    for (let col = 0; col < r.width; col++) {
+      if (r.data[row * r.width + col] === EMPTY) continue;
+      const px = r.x + col;
+      const d2 = point ? pointToPixel2(a[0], a[1], px, py) : segmentToPixel2(a, b, px, py);
+      if (d2 <= r2) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * The topmost of `candidates` (in stacking order) with a drawn pixel within `radius` world px of
  * world point (x, y).
@@ -35,29 +120,8 @@ export function hitTest(
   y: number,
   radius: number,
 ): Shape | undefined {
-  const window: Bounds = {
-    x0: Math.floor(x - radius),
-    y0: Math.floor(y - radius),
-    x1: Math.floor(x + radius) + 1,
-    y1: Math.floor(y + radius) + 1,
-  };
-  for (let i = candidates.length - 1; i >= 0; i--) {
-    const shape = candidates[i] as Shape;
-    const r = rasterize(shape, window);
-    if (!r) continue;
-    for (let row = 0; row < r.height; row++) {
-      // Distance from the point to the nearest edge of each pixel.
-      const py = r.y + row;
-      const ddy = Math.max(py - y, 0, y - py - 1);
-      for (let col = 0; col < r.width; col++) {
-        if (r.data[row * r.width + col] === EMPTY) continue;
-        const px = r.x + col;
-        const ddx = Math.max(px - x, 0, x - px - 1);
-        if (ddx * ddx + ddy * ddy <= radius * radius) return shape;
-      }
-    }
-  }
-  return undefined;
+  const p: Point = [x, y];
+  return candidates.findLast((shape) => touches(shape, p, p, radius));
 }
 
 /** Whether `shape` draws any pixel inside `b`. */
