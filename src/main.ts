@@ -1,4 +1,5 @@
 import { registerCoreCommands } from "./commands/core";
+import { registerExportCommands } from "./commands/export";
 import { runCommand } from "./commands/registry";
 import { bindInput } from "./input/dom";
 import { Input } from "./input/input";
@@ -59,6 +60,7 @@ startPersistence(renderer);
 registerCoreCommands(renderer);
 registerShareCommands();
 tools.select.registerCommands();
+registerExportCommands();
 bindShortcuts();
 trackView(canvas, renderer);
 const input = new Input({
