@@ -5,6 +5,7 @@ import { emojiPixels, loadEmoji, onEmojiLoad } from "./emoji";
 import { decodeSpans, floodFill } from "./fill";
 import { createRaster, EMPTY, ellipse, line, type Raster, rect, spray, type Tip } from "./raster";
 import { drawShape, shapeBounds } from "./shape";
+import { caretOf, indexAt, layoutLines, wrapLines } from "./text";
 
 /** One line per row: `.` for empty, otherwise the palette index in hex. */
 const ascii = (r: Raster) =>
@@ -610,6 +611,149 @@ describe("text", () => {
     for (const { emoji } of STAMPS) {
       expect([emoji, emojiPixels(emoji)]).toEqual([emoji, expect.any(Uint8Array)]);
     }
+  });
+});
+
+describe("notes", () => {
+  const note = (text: string, scale: number, w: number): Shape => ({
+    id: "n",
+    type: "text",
+    z: 1,
+    x: 0,
+    y: 0,
+    text,
+    scale,
+    stroke: 0,
+    fill: 11,
+    w,
+  });
+  /** The note drawn with a margin of 3 px all round, so pixels outside its bounds show. */
+  const drawNote = (s: Shape) => {
+    const b = shapeBounds(s);
+    if (!b) throw new Error("no bounds");
+    return draw(b.x1 + 6, b.y1 + 6, (r) => drawShape(r, s), -3, -3);
+  };
+
+  test("card, 4 px padding, and a 2 px Gray shadow at scale 1", () => {
+    expect(drawNote(note("hi i", 1, 20))).toEqual([
+      "............................",
+      "............................",
+      "............................",
+      "...bbbbbbbbbbbbbbbbbbbb.....",
+      "...bbbbbbbbbbbbbbbbbbbb.....",
+      "...bbbbbbbbbbbbbbbbbbbb11...",
+      "...bbbbbbbbbbbbbbbbbbbb11...",
+      "...bbbbbbbbbbbbbbbbbbbb11...",
+      "...bbbb0bbbbbbb0bbbbbbb11...",
+      "...bbbb0bbbbbbbbbbbbbbb11...",
+      "...bbbb0000bbb00bbbbbbb11...",
+      "...bbbb0bbb0bbb0bbbbbbb11...",
+      "...bbbb0bbb0bbb0bbbbbbb11...",
+      "...bbbb0bbb0bbb0bbbbbbb11...",
+      "...bbbb0bbb0bbb0bbbbbbb11...",
+      "...bbbb0bbb0bbb00bbbbbb11...",
+      "...bbbbbbbbbbbbbbbbbbbb11...",
+      "...bbbbbbbbbbbbbbbbbbbb11...",
+      "...bbbbbbbbbbbbbbbbbbbb11...",
+      "...bbbbbbbbbbbbbbbbbbbb11...",
+      "...bbbbbb0bbbbbbbbbbbbb11...",
+      "...bbbbbbbbbbbbbbbbbbbb11...",
+      "...bbbbb00bbbbbbbbbbbbb11...",
+      "...bbbbbb0bbbbbbbbbbbbb11...",
+      "...bbbbbb0bbbbbbbbbbbbb11...",
+      "...bbbbbb0bbbbbbbbbbbbb11...",
+      "...bbbbbb0bbbbbbbbbbbbb11...",
+      "...bbbbbb00bbbbbbbbbbbb11...",
+      "...bbbbbbbbbbbbbbbbbbbb11...",
+      "...bbbbbbbbbbbbbbbbbbbb11...",
+      "...bbbbbbbbbbbbbbbbbbbb11...",
+      "...bbbbbbbbbbbbbbbbbbbb11...",
+      "...bbbbbbbbbbbbbbbbbbbb11...",
+      "...bbbbbbbbbbbbbbbbbbbb11...",
+      "...bbbbbbbbbbbbbbbbbbbb11...",
+      ".....11111111111111111111...",
+      ".....11111111111111111111...",
+      "............................",
+      "............................",
+      "............................",
+    ]);
+  });
+
+  // The S width: 14 columns at scale 1, 6 at scale 2.
+  const cases: [string, string, string[], string[]][] = [
+    ["short", "Buy milk and eggs", ["Buy milk and", "eggs"], ["Buy", "milk", "and", "eggs"]],
+    [
+      "overlong word",
+      "a Supercalifragilistic",
+      ["a", "Supercalifragi", "listic"],
+      ["a", "Superc", "alifra", "gilist", "ic"],
+    ],
+    [
+      "explicit newlines",
+      "to do:\n\n  one  two",
+      ["to do:", "", "  one  two"],
+      ["to do:", "", "  one", "two"],
+    ],
+  ];
+  for (const [name, text, scale1, scale2] of cases) {
+    test(`${name} at S width wraps the same as plain text broken by hand, inside the card`, () => {
+      for (const [scale, lines] of [
+        [1, scale1],
+        [2, scale2],
+      ] as const) {
+        const s = note(text, scale, 96);
+        const pad = 4 * scale;
+        const height = lines.length * 12 * scale + 2 * pad;
+        expect(shapeBounds(s)).toEqual({ x0: 0, y0: 0, x1: 96 + 2, y1: height + 2 });
+        const expected = createRaster(-3, -3, 96 + 8, height + 8);
+        rect(expected, 2, 2, 96, height, 1);
+        rect(expected, 0, 0, 96, height, 11);
+        drawShape(expected, { ...note(lines.join("\n"), scale, 0), x: pad, y: pad });
+        expect(drawNote(s)).toEqual(ascii(expected));
+      }
+    });
+  }
+
+  test("an emoji is one unbreakable two-column word; a ZWJ sequence is never split", () => {
+    const wrap = (text: string, columns: number) =>
+      wrapLines(text, columns).map((line) => line.join(""));
+    const family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}";
+    expect(wrap(`abcde${family}`, 6)).toEqual(["abcde", family]);
+    expect(wrap("ok\u{1F44D}\u{1F3FD}go", 4)).toEqual(["ok\u{1F44D}\u{1F3FD}", "go"]);
+    expect(wrap(`${family}${family}${family}`, 5)).toEqual([`${family}${family}`, family]);
+    expect(wrap("\u2764\uFE0F \u2764\uFE0F", 2)).toEqual(["\u2764\uFE0F", "\u2764\uFE0F"]);
+  });
+
+  test("the editor's caret and taps follow the drawn lines, not a browser's breaks", () => {
+    // A browser breaks after the hyphen; the rasterizer breaks at the space.
+    const lines = layoutLines("aaaa aaaaaa-bbbbbb", 14);
+    expect(lines.map((l) => l.clusters.join(""))).toEqual(["aaaa", "aaaaaa-bbbbbb"]);
+    expect(caretOf(lines, 4)).toEqual({ line: 0, column: 4 });
+    expect(caretOf(lines, 5)).toEqual({ line: 1, column: 0 });
+    expect(caretOf(lines, 12)).toEqual({ line: 1, column: 7 });
+    expect(indexAt(lines, 1, 7.2)).toBe(12);
+    expect(indexAt(lines, 0, 20)).toBe(4);
+    // A word split mid-way: the caret at the split starts the next line.
+    const split = layoutLines("aaaaaaaaaa-bbbbbb", 14);
+    expect(caretOf(split, 14)).toEqual({ line: 1, column: 0 });
+    expect(caretOf(split, 17)).toEqual({ line: 1, column: 3 });
+    // Overflowing spaces, an empty line, and an emoji's two columns.
+    const mixed = layoutLines("aaaaaaaaaaaaaa   b\n\n\u{1F44D}c", 14);
+    expect(caretOf(mixed, 16)).toEqual({ line: 0, column: 14 });
+    expect(caretOf(mixed, 17)).toEqual({ line: 1, column: 0 });
+    expect(caretOf(mixed, 19)).toEqual({ line: 2, column: 0 });
+    expect(caretOf(mixed, 22)).toEqual({ line: 3, column: 2 });
+    expect(indexAt(mixed, 2, 5)).toBe(19);
+    expect(indexAt(mixed, 3, 0.9)).toBe(20);
+    expect(indexAt(mixed, 3, 1.1)).toBe(22);
+  });
+
+  test("without a card color or width a note is plain text", () => {
+    const plain: Shape = { ...note("hi", 1, 96) };
+    delete plain.fill;
+    expect(shapeBounds(plain)).toEqual({ x0: 0, y0: 0, x1: 12, y1: 12 });
+    expect(shapeBounds({ ...note("hi", 1, 96), fill: 99 })).toEqual(shapeBounds(plain));
+    expect(shapeBounds({ ...note("hi", 1, 0) })).toEqual(shapeBounds(plain));
   });
 });
 

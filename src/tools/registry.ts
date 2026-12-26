@@ -9,8 +9,16 @@ export type ToolOption = {
   toggle?: boolean;
   /** Choices are colored pictures, shown as a grid of square cells. */
   cells?: boolean;
-  /** `emoji` shows that emoji's pixel cell in place of `icon`. */
-  choices: readonly { value: OptionValue; label: string; icon?: string; emoji?: string }[];
+  /** Shown only while this holds for the tool's option values. */
+  shown?: (values: Readonly<Record<string, OptionValue>>) => boolean;
+  /** `emoji` shows that emoji's pixel cell, and `color` a swatch of that palette index, in place of `icon`. */
+  choices: readonly {
+    value: OptionValue;
+    label: string;
+    icon?: string;
+    emoji?: string;
+    color?: number;
+  }[];
 };
 
 /** One integer world pixel. */

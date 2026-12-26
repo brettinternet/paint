@@ -316,6 +316,7 @@ button[aria-disabled="true"] .icon {
 }
 
 .menu[hidden],
+.option[hidden],
 .tooltip[hidden],
 .command[hidden] {
   display: none;
@@ -433,6 +434,7 @@ button[aria-disabled="true"] .icon {
   aspect-ratio: 1;
 }
 
+.choice.color[aria-pressed="true"] .icon,
 .choice.cell[aria-pressed="true"] .icon {
   filter: none;
 }
@@ -471,14 +473,39 @@ button[aria-disabled="true"] .icon {
   resize: none;
   background: transparent;
   color: transparent;
-  caret-color: #000;
+  caret-color: transparent;
   font-family: monospace;
   white-space: pre;
   transform-origin: 0 0;
-  touch-action: manipulation;
+  touch-action: none;
+  -webkit-touch-callout: none;
 }
 
 .text-editor::selection {
+  background: transparent;
+}
+
+.text-marks {
+  position: absolute;
+  pointer-events: none;
+}
+
+.text-marks > * {
+  position: absolute;
+}
+
+.text-caret {
+  background: #000;
+  animation: text-caret 1s steps(1) infinite;
+}
+
+@keyframes text-caret {
+  50% {
+    visibility: hidden;
+  }
+}
+
+.text-selection {
   background: rgb(0 0 128 / 30%);
 }
 

@@ -35,8 +35,15 @@ export type Shape = {
 /** Fields supplied when adding a shape; `id` defaults to a random UUID and `z` to max + 1. */
 export type NewShape = Omit<Shape, "id" | "z"> & { id?: string };
 
-/** Fields a patch may change. `points` and `spans` are written once at commit. */
-export type ShapePatch = Partial<Omit<Shape, "id" | "type" | "points" | "spans">>;
+/**
+ * Fields a patch may change; one set to `undefined` is removed, as a note's `fill` and `w` are when
+ * it becomes plain text. `points` and `spans` are written once at commit.
+ */
+export type ShapePatch = Partial<Pick<Shape, "z" | "x" | "y">> & {
+  [K in Exclude<keyof Shape, "id" | "type" | "z" | "x" | "y" | "points" | "spans">]?:
+    | Shape[K]
+    | undefined;
+};
 
 export type ShapeChange = {
   added: string[];
@@ -127,7 +134,8 @@ export class PaintDoc {
       for (const key of SHAPE_KEYS) {
         if (!(key in fields)) continue;
         const value = fields[key as keyof ShapePatch];
-        if (value !== undefined && map.get(key) !== value) map.set(key, normalize(key, value));
+        if (value === undefined) map.delete(key);
+        else if (map.get(key) !== value) map.set(key, normalize(key, value));
       }
     });
   }

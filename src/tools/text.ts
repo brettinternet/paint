@@ -1,5 +1,5 @@
 import type { Shape } from "../doc";
-import { shapeBounds } from "../raster/shape";
+import { noteOf, shapeBounds } from "../raster/shape";
 import { clampScale, MAX_SCALE, MAX_TEXT, MIN_SCALE } from "../raster/text";
 import { pixelIcon } from "../ui/icon";
 import { getState, setState, setToolOption, subscribe } from "../ui/store";
@@ -16,6 +16,9 @@ export type TextEdit = {
   text: string;
   scale: number;
   stroke: number;
+  /** A sticky note's card color and wrap width; plain text has neither. */
+  fill?: number;
+  w?: number;
 };
 
 export type TextHost = Pick<SelectHost, "doc" | "zoom" | "query" | "setHidden" | "setDrafts"> & {
@@ -35,6 +38,48 @@ export const textScale: ToolOption = {
   })),
 };
 
+/** The Card option's value for plain text. */
+const PLAIN = -1;
+
+/** Plain, then the light palette colors as note cards, yellow first. */
+export const textCard: ToolOption = {
+  key: "card",
+  label: "Card",
+  default: PLAIN,
+  choices: [
+    { value: PLAIN, label: "Plain" },
+    ...(
+      [
+        [11, "Yellow"],
+        [13, "Cyan"],
+        [12, "Lime"],
+        [15, "Magenta"],
+        [8, "White"],
+        [9, "Silver"],
+      ] as const
+    ).map(([color, label]) => ({ value: color, label, color })),
+  ],
+};
+
+/** A note's wrap width in world px. */
+export const textWidth: ToolOption = {
+  key: "w",
+  label: "Note width",
+  default: 160,
+  shown: (values) => values[textCard.key] !== undefined && values[textCard.key] !== PLAIN,
+  choices: [
+    { value: 96, label: "S" },
+    { value: 160, label: "M" },
+    { value: 240, label: "L" },
+  ],
+};
+
+/** The card and width the options give: none for Plain. */
+function cardOption(): Pick<TextEdit, "fill" | "w"> {
+  const fill = option<number>("text", textCard);
+  return fill === PLAIN ? {} : { fill, w: option<number>("text", textWidth) };
+}
+
 const shapeOf = (e: TextEdit) => ({
   type: "text" as const,
   x: e.x,
@@ -42,6 +87,7 @@ const shapeOf = (e: TextEdit) => ({
   text: e.text,
   scale: e.scale,
   stroke: e.stroke,
+  ...(e.fill !== undefined && e.w !== undefined ? { fill: e.fill, w: e.w } : {}),
 });
 
 /**
@@ -61,8 +107,17 @@ export function textTool(host: TextHost) {
 
   const show = () => {
     const e = edit;
-    host.setDrafts(e?.text ? [draft(shapeOf(e))] : []);
+    // An empty note still shows its card.
+    host.setDrafts(e && (e.text || e.fill !== undefined) ? [draft(shapeOf(e))] : []);
     host.setEditor(e && { ...e });
+  };
+
+  /** Puts the text being edited on a card, or takes it off, as the options say. */
+  const setCard = (e: TextEdit) => {
+    const card = cardOption();
+    delete e.fill;
+    delete e.w;
+    Object.assign(e, card);
   };
 
   const close = () => {
@@ -73,13 +128,19 @@ export function textTool(host: TextHost) {
   };
 
   const open = (next: TextEdit, shape?: Shape) => {
+    // The options show the text's own size and card; set while no edit is open to follow them.
+    if (option<number>("text", textScale) !== next.scale) {
+      setToolOption("text", textScale.key, next.scale);
+    }
+    const card = next.fill ?? PLAIN;
+    if (option<number>("text", textCard) !== card) setToolOption("text", textCard.key, card);
+    if (next.w !== undefined && option<number>("text", textWidth) !== next.w) {
+      setToolOption("text", textWidth.key, next.w);
+    }
     edit = next;
     original = shape;
     primary = getState().primary;
     if (shape) host.setHidden(new Set([shape.id]));
-    if (option<number>("text", textScale) !== next.scale) {
-      setToolOption("text", textScale.key, next.scale);
-    }
     show();
   };
 
@@ -90,9 +151,12 @@ export function textTool(host: TextHost) {
     const empty = !e.text.trim();
     if (original) {
       const o = original;
+      const n = noteOf(o);
+      // Fields are left alone unless the card changed: Plain removes both.
+      const card = n?.fill !== e.fill || n?.w !== e.w ? { fill: e.fill, w: e.w } : {};
       if (empty) doc.remove(o.id);
-      else if (o.text !== e.text || o.scale !== e.scale || o.stroke !== e.stroke) {
-        doc.patch(o.id, { text: e.text, scale: e.scale, stroke: e.stroke });
+      else if (o.text !== e.text || o.scale !== e.scale || o.stroke !== e.stroke || "w" in card) {
+        doc.patch(o.id, { text: e.text, scale: e.scale, stroke: e.stroke, ...card });
       }
     } else if (!empty) {
       doc.add(shapeOf(e));
@@ -112,6 +176,7 @@ export function textTool(host: TextHost) {
         text: shape.text ?? "",
         scale: clampScale(shape.scale),
         stroke: shape.stroke ?? 0,
+        ...noteOf(shape),
       },
       shape,
     );
@@ -133,7 +198,7 @@ export function textTool(host: TextHost) {
         );
       });
 
-  // Leaving the tool commits; size and color changes apply to the text being edited.
+  // Leaving the tool commits; size, color, and card changes apply to the text being edited.
   subscribe(() => {
     const e = edit;
     if (!e) return;
@@ -143,9 +208,13 @@ export function textTool(host: TextHost) {
       return;
     }
     const scale = option<number>("text", textScale);
-    if (scale === e.scale && state.primary === primary) return;
+    const card = cardOption();
+    if (scale === e.scale && state.primary === primary && card.fill === e.fill && card.w === e.w) {
+      return;
+    }
     if (state.primary !== primary) e.stroke = primary = state.primary;
     e.scale = scale;
+    setCard(e);
     show();
   });
 
@@ -153,7 +222,7 @@ export function textTool(host: TextHost) {
     id: "text",
     label: "Text",
     shortcut: "T",
-    options: [textScale],
+    options: [textScale, textCard, textWidth],
     icon: pixelIcon([
       blank,
       blank,
@@ -196,6 +265,7 @@ export function textTool(host: TextHost) {
         text: "",
         scale: option<number>("text", textScale),
         stroke: colors(event).act,
+        ...cardOption(),
       });
     },
     cancel() {

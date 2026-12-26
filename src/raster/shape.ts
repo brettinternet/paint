@@ -14,7 +14,7 @@ import {
   triangle,
 } from "./raster";
 import { getSticker, stickerScale } from "./stickers";
-import { clampScale, text, textSize } from "./text";
+import { clampScale, NOTE_SHADOW, note, noteLayout, text, textSize } from "./text";
 
 /** World-pixel bounds [x0, x1) × [y0, y1). */
 export type Bounds = { x0: number; y0: number; x1: number; y1: number };
@@ -109,6 +109,24 @@ function arrowHeads(
   return { heads, from, to };
 }
 
+/**
+ * The card color and wrap width of a sticky note: a `text` shape with both. Undefined for plain
+ * text.
+ */
+export function noteOf(shape: Shape): { fill: number; w: number } | undefined {
+  const fill = color(shape.fill);
+  const w = shape.w;
+  if (
+    shape.type !== "text" ||
+    fill === undefined ||
+    typeof w !== "number" ||
+    !(w > 0 && Number.isFinite(w))
+  ) {
+    return undefined;
+  }
+  return { fill, w };
+}
+
 /** Pixels a shape can touch, or undefined when it draws nothing this renderer understands. */
 export function shapeBounds(shape: Shape): Bounds | undefined {
   switch (shape.type) {
@@ -164,6 +182,16 @@ export function shapeBounds(shape: Shape): Bounds | undefined {
     }
     case "text": {
       if (typeof shape.text !== "string") return undefined;
+      const n = noteOf(shape);
+      if (n) {
+        const card = noteLayout(shape.text, n.w, clampScale(shape.scale));
+        return {
+          x0: shape.x,
+          y0: shape.y,
+          x1: shape.x + card.width + NOTE_SHADOW,
+          y1: shape.y + card.height + NOTE_SHADOW,
+        };
+      }
       const { width, height } = textSize(shape.text, clampScale(shape.scale));
       if (width <= 0) return undefined;
       return { x0: shape.x, y0: shape.y, x1: shape.x + width, y1: shape.y + height };
@@ -258,7 +286,9 @@ export function drawShape(r: Raster, shape: Shape, tick = 0): void {
     case "text": {
       const c = color(shape.stroke);
       if (c === undefined || typeof shape.text !== "string") return;
-      text(r, shape.x, shape.y, shape.text, clampScale(shape.scale), c);
+      const n = noteOf(shape);
+      if (n) note(r, shape.x, shape.y, shape.text, clampScale(shape.scale), c, n.fill, n.w);
+      else text(r, shape.x, shape.y, shape.text, clampScale(shape.scale), c);
       return;
     }
     case "fill": {
