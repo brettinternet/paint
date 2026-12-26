@@ -29,6 +29,34 @@ export function fillRect(r: Raster, x: number, y: number, w: number, h: number, 
   for (let row = y0; row < y1; row++) hspan(r, x, x + w - 1, row, color);
 }
 
+/**
+ * Draws `pixels`, palette indices row by row `width` wide, with the top-left at (x, y) and each
+ * pixel `scale` × `scale`. EMPTY pixels are transparent.
+ */
+export function blit(
+  r: Raster,
+  x: number,
+  y: number,
+  pixels: Uint8Array,
+  width: number,
+  scale: number,
+): void {
+  const height = pixels.length / width;
+  if (x >= r.x + r.width || x + width * scale <= r.x) return;
+  for (let row = 0; row < height; row++) {
+    const top = y + row * scale;
+    if (top >= r.y + r.height || top + scale <= r.y) continue;
+    // Each run of one color is one rectangle.
+    for (let c = 0; c < width; ) {
+      const color = pixels[row * width + c] as number;
+      let end = c + 1;
+      while (end < width && pixels[row * width + end] === color) end++;
+      if (color !== EMPTY) fillRect(r, x + c * scale, top, (end - c) * scale, scale, color);
+      c = end;
+    }
+  }
+}
+
 /** Offset from a point to the first row and column of a square tip `size` pixels wide. */
 export function tipOffset(size: number): number {
   return -((size - 1) >> 1);

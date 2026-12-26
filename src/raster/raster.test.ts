@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Shape } from "../doc";
+import { loadEmoji, onEmojiLoad } from "./emoji";
 import { decodeSpans, floodFill } from "./fill";
 import { createRaster, EMPTY, ellipse, line, type Raster, rect, spray, type Tip } from "./raster";
 import { drawShape, shapeBounds } from "./shape";
@@ -163,10 +164,71 @@ describe("text", () => {
     expect(shapeBounds({ ...shape("ab\nc\u{1F600}d", 3), x: 5, y: -4 })).toEqual({
       x0: 5,
       y0: -4,
-      x1: 5 + 3 * 6 * 3,
+      // The emoji spans two glyph columns.
+      x1: 5 + 4 * 6 * 3,
       y1: -4 + 2 * 12 * 3,
     });
     expect(shapeBounds(shape("", 1))).toBeUndefined();
+  });
+
+  /** `rows` with every pixel `scale` × `scale`. */
+  const upscale = (rows: string[], scale: number) =>
+    rows.flatMap((row) => Array<string>(scale).fill([...row].map((c) => c.repeat(scale)).join("")));
+
+  const wideBox = (scale: number) =>
+    upscale(
+      ["", "11111", ...Array<string>(8).fill("1...1"), "11111", ""].map(
+        (row) => `...${row.padEnd(5, ".")}....`,
+      ),
+      scale,
+    );
+
+  test("an emoji draws a box until the table loads, then its own pixels", async () => {
+    let loaded = 0;
+    const off = onEmojiLoad(() => loaded++);
+    expect(drawText("\u{1F600}", 1)).toEqual(wideBox(1));
+    await loadEmoji();
+    off();
+    expect(loaded).toBe(1);
+    expect(drawText("\u{1F600}", 1)).not.toEqual(wideBox(1));
+  });
+
+  test("Latin with emoji: one 12 × 12 cell in its own colors, scaled whole", async () => {
+    await loadEmoji();
+    const scale1 = [
+      "........................",
+      ".........bbbbbb.........",
+      "........bbbbbbbb........",
+      "11111..bbbbbbbbb3..111..",
+      "....1..bb33bb23bb.....1.",
+      "...1..3bb33bb3bbb..1111.",
+      "..1...3bbbbbbbbbb.1...1.",
+      ".1.....b31999913b.1...1.",
+      "11111..bb322223b3..1111.",
+      "........bb3993b3........",
+      ".........3bbb33.........",
+      "........................",
+    ];
+    expect(drawText("z\u{1F600}a", 1)).toEqual(scale1);
+    expect(drawText("z\u{1F600}a", 2)).toEqual(upscale(scale1, 2));
+    // Emoji ignore the text color.
+    const s = { ...shape("\u{1F600}", 1), stroke: 4 };
+    expect(draw(12, 12, (r) => drawShape(r, s))).toEqual(drawText("\u{1F600}", 1));
+  });
+
+  test("sequences: ZWJ draws one cell, unknown skin tone or ZWJ falls back, the rest is a box", async () => {
+    await loadEmoji();
+    for (const scale of [1, 2]) {
+      const family = drawText("\u{1F468}\u200D\u{1F469}\u200D\u{1F467}", scale);
+      expect(family[0]?.length).toBe(12 * scale);
+      expect(family).not.toEqual(drawText("\u{1F468}", scale));
+      expect(drawText("\u{1F44D}\u{1F3FD}", scale)).toEqual(drawText("\u{1F44D}", scale));
+      // Ballet dancer with a ZWJ: not in Unicode, so the person alone.
+      expect(drawText("\u{1F9D1}\u200D\u{1FA70}", scale)).toEqual(drawText("\u{1F9D1}", scale));
+      // Newer than the table, and a flag: neither falls back.
+      expect(drawText("\u{1FAE9}", scale)).toEqual(wideBox(scale));
+      expect(drawText("\u{1F1FA}\u{1F1F8}", scale)).toEqual(wideBox(scale));
+    }
   });
 });
 

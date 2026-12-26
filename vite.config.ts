@@ -5,6 +5,11 @@ import { defineConfig, type Plugin } from "vite";
 
 /** Files the service worker leaves to the network: the preview card is never needed offline. */
 const SKIP_PRECACHE = new Set(["sw.js", "og.png"]);
+/**
+ * The lazy emoji table: a board without emoji never fetches it, so neither does install. The
+ * worker's hashed-asset handler caches it on first use.
+ */
+const LAZY = /^assets\/table-[^/]+\.js$/;
 
 /** Writes dist/sw.js from src/sw.js with this build's version and shell file list. */
 function serviceWorker(): Plugin {
@@ -21,7 +26,7 @@ function serviceWorker(): Plugin {
       const files = readdirSync(outDir, { recursive: true, withFileTypes: true })
         .filter((entry) => entry.isFile())
         .map((entry) => relative(outDir, join(entry.parentPath, entry.name)).split(sep).join("/"))
-        .filter((file) => !SKIP_PRECACHE.has(file))
+        .filter((file) => !SKIP_PRECACHE.has(file) && !LAZY.test(file))
         .sort();
       const worker = readFileSync("src/sw.js", "utf8");
       const hash = createHash("sha256").update(worker);
@@ -38,4 +43,6 @@ function serviceWorker(): Plugin {
 export default defineConfig({
   base: "/paint/",
   plugins: [serviceWorker()],
+  // Module workers, so the fill worker loads the emoji table as a lazy chunk too.
+  worker: { format: "es" },
 });
