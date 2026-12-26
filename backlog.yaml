@@ -1,0 +1,74 @@
+---
+version: 1
+project:
+  name: paint
+sources:
+  - id: tasks
+    type: native
+    path: backlog
+    prefix: PAINT
+statuses:
+  - key: draft
+    name: Draft
+    category: backlog
+  - key: todo
+    name: To Do
+    category: todo
+  - key: in-progress
+    name: In Progress
+    category: active
+  - key: done
+    name: Done
+    category: done
+workflow:
+  start: in-progress
+  done: done
+milestones:
+  - key: m-1
+    name: M1 - Solo canvas
+    description: Vite + TS scaffold, camera pan/zoom, pencil/line/rect/ellipse, select/move/delete, local undo, and GitHub Pages deploy.
+  - key: m-2
+    name: M2 - Multiplayer
+    description: Hash rooms, Trystero + Yjs provider, live strokes, awareness cursors, per-user undo, IndexedDB persistence, and Join Public Canvas.
+  - key: m-3
+    name: M3 - Paint look
+    description: Win98 chrome, 16-color palette with left/right swatches, pixel-art SVG icons, retro rasterizer, and status bar.
+  - key: m-4
+    name: M4 - Full toolbox
+    description: Brush sizes/shapes, spray can, fill bucket, vector eraser, text tool, and PNG/SVG export.
+  - key: m-5
+    name: M5 - Hardening
+    description: Trystero strategy fallback, reconnect handling, public room size caps, and basic rate limiting of incoming updates.
+labels:
+  - scaffold
+  - render
+  - tools
+  - sync
+  - ui
+  - export
+  - deploy
+  - hardening
+  - tooling
+  - docs
+  - blocked
+  - deferred
+  - needs-human
+ready:
+  statuses:
+    - todo
+  satisfiedBy:
+    - done
+    - canceled
+  excludeLabels:
+    - blocked
+    - deferred
+    - needs-human
+  skipContainers: true
+defaults:
+  source: tasks
+  dod:
+    - task ci passes on the final commit
+    - Every checked acceptance criterion has recorded verification evidence
+    - No test was deleted, skipped, or weakened
+coordination:
+  worklease: {}
