@@ -105,20 +105,29 @@ export class PaintDoc {
       trackedOrigins: new Set([this.origin]),
       captureTimeout: 0,
     });
-    if (limits) this.shapesMap.observeDeep(this.enforce);
+    if (limits) {
+      this.shapesMap.observeDeep((events) => {
+        const ids = new Set<string>();
+        for (const event of events) {
+          if (event.target !== this.shapesMap) ids.add(event.path[0] as string);
+          else for (const id of event.changes.keys.keys()) ids.add(id);
+        }
+        this.enforce(ids);
+      });
+      this.enforce(this.shapesMap.keys());
+    }
   }
 
-  /** Deletes what breaks the limits, outside the undo stack so no one can undo it back. */
-  private readonly enforce = (events: Y.YEvent<Y.AbstractType<unknown>>[]) => {
+  /**
+   * Deletes what breaks the limits, outside the undo stack so no one can undo it back: any entry
+   * readers would skip, unknown types included, so no entry escapes the cap.
+   */
+  private enforce(ids: Iterable<string>): void {
     const { maxShapes } = this.limits as Limits;
     const doomed = new Set<string>();
-    for (const event of events) {
-      const ids =
-        event.target === this.shapesMap ? event.changes.keys.keys() : [event.path[0] as string];
-      for (const id of ids) {
-        const map = this.shapesMap.get(id);
-        if (map && isKnown(map) && !this.readable(map)) doomed.add(id);
-      }
+    for (const id of ids) {
+      const map = this.shapesMap.get(id);
+      if (map !== undefined && !this.readable(map)) doomed.add(id);
     }
     if (this.shapesMap.size - doomed.size > maxShapes) {
       const shapes = this.shapes();
@@ -130,7 +139,7 @@ export class PaintDoc {
         for (const id of doomed) this.shapesMap.delete(id);
       }, this.limitsOrigin);
     }
-  };
+  }
 
   /**
    * Runs `fn` as one transaction and one undo step. Helpers called inside join it. With `join`, the
@@ -264,7 +273,7 @@ export class PaintDoc {
   private maxZ(exclude?: string): number {
     let max = Number.NEGATIVE_INFINITY;
     for (const [id, map] of this.shapesMap) {
-      const z = map.get("z");
+      const z = map instanceof Y.Map ? map.get("z") : undefined;
       if (id !== exclude && typeof z === "number" && z > max) max = z;
     }
     return max === Number.NEGATIVE_INFINITY ? 0 : max;
@@ -279,6 +288,7 @@ function normalize(key: string, value: unknown): unknown {
 
 /** Whether readers understand the shape: a known type and numeric `z`, `x`, and `y`. */
 function isKnown(map: ShapeMap): boolean {
+  if (!(map instanceof Y.Map)) return false;
   const type = map.get("type");
   return (
     typeof type === "string" &&
@@ -289,18 +299,46 @@ function isKnown(map: ShapeMap): boolean {
   );
 }
 
+/** Fields a shape may carry: the known ones, and room for a few from newer clients. */
+const MAX_FIELDS = 2 * SHAPE_KEYS.length;
+
 /** Within the data-model bounds, checking sizes before reading anything that could be large. */
 function withinBounds(map: ShapeMap): boolean {
-  const points = map.get("points");
-  if (points !== undefined && (!Array.isArray(points) || points.length > 2 * MAX_POINTS)) {
-    return false;
+  if (map.size > MAX_FIELDS) return false;
+  const type = map.get("type");
+  for (const [key, value] of map) if (!fieldFits(key, value, type)) return false;
+  if (type === "fill") {
+    const w = map.get("w");
+    const h = map.get("h");
+    const spans = map.get("spans");
+    if (!fillSide(w) || !fillSide(h) || !(spans instanceof Uint8Array)) return false;
+    // Per row: a count, then a gap and a length per run; one byte each below 128, two above.
+    if (spans.length > h * (2 + 2 * w + Math.ceil(w / 128))) return false;
   }
-  const text = map.get("text");
-  if (text !== undefined && (typeof text !== "string" || text.length > MAX_TEXT)) return false;
-  const fits = (n: unknown) => typeof n === "number" && n <= FILL_WINDOW;
-  if (map.get("type") === "fill" && !(fits(map.get("w")) && fits(map.get("h")))) return false;
   const bounds = shapeBounds(readShape("", map));
   return !bounds || (bounds.x1 - bounds.x0 <= MAX_EXTENT && bounds.y1 - bounds.y0 <= MAX_EXTENT);
+}
+
+const fillSide = (n: unknown): n is number =>
+  typeof n === "number" && Number.isInteger(n) && n > 0 && n <= FILL_WINDOW;
+
+/** Finite numbers, short strings, and arrays only where a known field holds one. */
+function fieldFits(key: string, value: unknown, type: unknown): boolean {
+  switch (typeof value) {
+    case "number":
+      return Number.isFinite(value);
+    case "boolean":
+      return true;
+    case "string":
+      return value.length <= MAX_TEXT;
+    default:
+      if (key === "points") {
+        return (
+          Array.isArray(value) && value.length <= 2 * MAX_POINTS && value.every(Number.isFinite)
+        );
+      }
+      return key === "spans" && type === "fill" && value instanceof Uint8Array;
+  }
 }
 
 function readShape(id: string, map: ShapeMap): Shape {

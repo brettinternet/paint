@@ -84,6 +84,30 @@ describe("bounds", () => {
     Y.applyUpdate(open.ydoc, updates[1] as Uint8Array);
     expect(ids(open)).toEqual(["text"]);
   });
+
+  test("entries readers skip are deleted in the lobby and count toward the cap", () => {
+    const million = Array.from({ length: 1_000_000 }, (_, i) => i % 100);
+    const updates = [
+      rawShape("hologram", { type: "hologram", points: million }),
+      rawShape("z", { z: "top", points: million }),
+      rawShape("nan", { z: Number.NaN, points: [0, 0, 1, 1] }),
+      rawShape("negative", { type: "fill", w: -5, h: -5, spans: new Uint8Array(4 << 20) }),
+      rawShape("bloated", { type: "fill", w: 10, h: 10, spans: new Uint8Array(4 << 20) }),
+      rawShape("junk", { points: [0, 0, 1, 1], junk: ["x".repeat(1000)] }),
+    ];
+    const doc = lobbyDoc(3);
+    for (const update of updates) Y.applyUpdate(doc.ydoc, update);
+    expect([...doc.ydoc.getMap("shapes").keys()]).toEqual([]);
+
+    for (const id of ["a", "b", "c"]) doc.add(rect(id));
+    Y.applyUpdate(doc.ydoc, rawShape("later", { type: "hologram", z: 99 }));
+    expect([...doc.ydoc.getMap("shapes").keys()].sort()).toEqual(["a", "b", "c"]);
+
+    // A private room keeps what a newer client wrote.
+    const open = new PaintDoc();
+    Y.applyUpdate(open.ydoc, rawShape("hologram", { type: "hologram", glow: 3 }));
+    expect([...open.ydoc.getMap("shapes").keys()]).toEqual(["hologram"]);
+  });
 });
 
 describe("network", () => {
@@ -99,7 +123,7 @@ describe("network", () => {
   test("a flooding peer is cut off for good while others keep going", () => {
     let t = 0;
     const flooded: string[] = [];
-    const admit = floodGuard(
+    const { admit } = floodGuard(
       { windowMs: 1000, maxMessages: 10, maxBytes: 100 },
       (peer) => {
         flooded.push(peer);
@@ -113,6 +137,22 @@ describe("network", () => {
     t = 5000;
     expect(admit("flood", 1)).toBe(false);
     for (let i = 0; i < 10; i++) expect(admit("calm", 1)).toBe(true);
-    expect(flooded).toEqual(["flood", "bulky"]);
+    expect(flooded).toEqual(["flood", "bulky", "flood"]);
+  });
+
+  test("a banned peer that Trystero redials is refused again", () => {
+    const disconnected: string[] = [];
+    const guard = floodGuard({ windowMs: 1000, maxMessages: 1, maxBytes: 100 }, (peer) => {
+      disconnected.push(peer);
+    });
+    expect(guard.welcome("flood")).toBe(true);
+    guard.admit("flood", 1);
+    expect(guard.admit("flood", 1)).toBe(false);
+    expect(disconnected).toEqual(["flood"]);
+    expect(guard.welcome("flood")).toBe(false);
+    expect(disconnected).toEqual(["flood", "flood"]);
+    expect(guard.banned("flood")).toBe(true);
+    expect(guard.welcome("calm")).toBe(true);
+    expect(disconnected).toEqual(["flood", "flood"]);
   });
 });

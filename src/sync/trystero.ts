@@ -8,7 +8,7 @@ import {
 import { roomLoaded } from "../persist";
 import { LOBBY, onRoomClose, onRoomOpen, type Room } from "../room";
 import { type ConnectionState, connectionState } from "./connection";
-import { APP_ID, floodGuard, joinConfig, LOBBY_FLOOD } from "./lobby";
+import { APP_ID, type FloodGuard, floodGuard, joinConfig, LOBBY_FLOOD, OPEN_DOOR } from "./lobby";
 import type { Identity, Presence } from "./presence";
 import { stateVectorMessage, syncDoc } from "./sync";
 
@@ -24,6 +24,7 @@ const P2P = !(import.meta.env.DEV && new URLSearchParams(location.search).get("p
 
 type Session = {
   peer: PeerRoom;
+  guard: FloodGuard;
   relayFailed: boolean;
   /** Peer id to when it could not be reached. */
   unreachable: Map<string, number>;
@@ -36,10 +37,15 @@ function join(room: Room, presence: Presence, changed: () => void): Session {
   const peer: PeerRoom = joinRoom(joinConfig(room.id), room.id);
   peer.ready.catch(ignore);
   // In the lobby, a peer over budget is disconnected and ignored for the rest of this session.
-  const admit =
+  const guard =
     room.id === LOBBY
       ? floodGuard(LOBBY_FLOOD, (peerId) => peer.getPeers()[peerId]?.connection?.close())
-      : () => true;
+      : OPEN_DOOR;
+  // Trystero redials a closed peer: a banned one never counts as joined.
+  const onPeerJoin = (fn: (peerId: string, userId: string) => void) =>
+    peer.onPeerJoin(({ peerId, userId }) => {
+      if (guard.welcome(peerId)) fn(peerId, userId);
+    });
   const action = peer.makeAction<Uint8Array>("sync");
   const stop = syncDoc(room.doc.ydoc, {
     send: (data, target) => {
@@ -47,9 +53,9 @@ function join(room: Room, presence: Presence, changed: () => void): Session {
     },
     onMessage: (fn) =>
       action.onMessage((data, { peerId }) => {
-        if (data instanceof Uint8Array && admit(peerId, data.length)) fn(data, peerId);
+        if (data instanceof Uint8Array && guard.admit(peerId, data.length)) fn(data, peerId);
       }),
-    onPeerJoin: (fn) => peer.onPeerJoin(({ peerId }) => fn(peerId)),
+    onPeerJoin: (fn) => onPeerJoin((peerId) => fn(peerId)),
   });
 
   const live = peer.makeAction<JsonValue>("live");
@@ -60,13 +66,16 @@ function join(room: Room, presence: Presence, changed: () => void): Session {
     },
     onMessage: (fn) =>
       live.onMessage((message, { peerId, userId }) => {
-        if (admit(peerId, 0)) fn(message, peerId, userId);
+        if (guard.admit(peerId, 0)) fn(message, peerId, userId);
       }),
-    onPeerJoin: (fn) => peer.onPeerJoin(({ peerId, userId }) => fn(peerId, userId)),
+    onPeerJoin,
     onPeerLeave: (fn) => peer.onPeerLeave(({ peerId }) => fn(peerId)),
   });
   who.onChange(
-    (value, { userId, removed }) => shared.identify(userId, removed ? undefined : value),
+    (value, { peerId, userId, removed, self }) => {
+      if (removed) shared.identify(userId, undefined);
+      else if (self || guard.admit(peerId, 0)) shared.identify(userId, value);
+    },
     {
       replay: true,
     },
@@ -79,6 +88,7 @@ function join(room: Room, presence: Presence, changed: () => void): Session {
 
   const session: Session = {
     peer,
+    guard,
     relayFailed: false,
     unreachable: new Map(),
     resync: () => action.send(stateVectorMessage(room.doc.ydoc)).catch(ignore),
@@ -91,12 +101,13 @@ function join(room: Room, presence: Presence, changed: () => void): Session {
   };
   peer.onError((error) => {
     if (error.code === "relay-failed") session.relayFailed = true;
-    else if (error.code === "peer-connect-failed")
+    // A banned peer that fails to redial is not someone the user can't reach.
+    else if (error.code === "peer-connect-failed" && !guard.banned(error.peerId))
       session.unreachable.set(error.peerId, Date.now());
     else return;
     changed();
   });
-  peer.onPeerJoin(({ peerId }) => {
+  onPeerJoin((peerId) => {
     session.unreachable.delete(peerId);
     changed();
   });
@@ -106,7 +117,9 @@ function join(room: Room, presence: Presence, changed: () => void): Session {
 
 const relaySockets = () => Object.values(getRelaySockets());
 const peerConnections = (session: Session) =>
-  Object.values(session.peer.getPeers()).map((p) => p.connection);
+  Object.entries(session.peer.getPeers())
+    .filter(([id]) => !session.guard.banned(id))
+    .map(([, p]) => p.connection);
 const closed = (pc: RTCPeerConnection | null) =>
   pc?.connectionState === "closed" || pc?.connectionState === "failed";
 

@@ -36,31 +36,54 @@ export function joinConfig(id: string): JoinRoomConfig {
   };
 }
 
+export type FloodGuard = {
+  /** Whether to accept a message of `bytes` from `peer`. */
+  admit(peer: string, bytes: number): boolean;
+  /** Whether `peer`, joining or redialed, may stay. */
+  welcome(peer: string): boolean;
+  banned(peer: string): boolean;
+};
+
+/** Lets every peer in: private rooms have no flood guard. */
+export const OPEN_DOOR: FloodGuard = {
+  admit: () => true,
+  welcome: () => true,
+  banned: () => false,
+};
+
 /**
- * Meters each peer's messages and bytes over fixed windows. Returns whether to accept a message; a
- * peer over either budget is reported to `onFlood` once and refused from then on.
+ * Meters each peer's messages and bytes over fixed windows. A peer over either budget is banned
+ * for the rest of the session: `disconnect` runs at once and again whenever it rejoins or sends,
+ * since Trystero redials a closed peer.
  */
 export function floodGuard(
   limits: FloodLimits,
-  onFlood: (peer: string) => void,
+  disconnect: (peer: string) => void,
   now: () => number = Date.now,
-): (peer: string, bytes: number) => boolean {
+): FloodGuard {
   const meters = new Map<string, { start: number; messages: number; bytes: number }>();
-  const flooded = new Set<string>();
-  return (peer, bytes) => {
-    if (flooded.has(peer)) return false;
-    const t = now();
-    let meter = meters.get(peer);
-    if (!meter || t - meter.start >= limits.windowMs) {
-      meter = { start: t, messages: 0, bytes: 0 };
-      meters.set(peer, meter);
-    }
-    meter.messages++;
-    meter.bytes += bytes;
-    if (meter.messages <= limits.maxMessages && meter.bytes <= limits.maxBytes) return true;
-    flooded.add(peer);
-    meters.delete(peer);
-    onFlood(peer);
+  const banned = new Set<string>();
+  const refuse = (peer: string) => {
+    disconnect(peer);
     return false;
+  };
+  return {
+    admit: (peer, bytes) => {
+      if (banned.has(peer)) return refuse(peer);
+      const t = now();
+      let meter = meters.get(peer);
+      if (!meter || t - meter.start >= limits.windowMs) {
+        meter = { start: t, messages: 0, bytes: 0 };
+        meters.set(peer, meter);
+      }
+      meter.messages++;
+      meter.bytes += bytes;
+      if (meter.messages <= limits.maxMessages && meter.bytes <= limits.maxBytes) return true;
+      banned.add(peer);
+      meters.delete(peer);
+      return refuse(peer);
+    },
+    welcome: (peer) => !banned.has(peer) || refuse(peer),
+    banned: (peer) => banned.has(peer),
   };
 }
