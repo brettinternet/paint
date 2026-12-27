@@ -11,10 +11,29 @@ export type Identity = { name: string; color: number; agent?: true };
 export const PERSON_COLORS: readonly number[] = [2, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14, 15];
 export const MAX_NAME = 32;
 
+/** Remote cursor sprites a peer may advertise on `live`. */
+export const CURSOR_KINDS = [
+  "arrow",
+  "pencil",
+  "laser",
+  "brush",
+  "spray",
+  "fill",
+  "eraser",
+  "text",
+  "stamp",
+] as const;
+
+export type CursorKind = (typeof CURSOR_KINDS)[number];
+
+const CURSOR_KIND_SET: ReadonlySet<string> = new Set(CURSOR_KINDS);
+
 /** One `live` message. An absent field is unchanged. */
 export type Live = {
   /** Cursor in world px, or null when hidden. */
   c?: [number, number] | null;
+  /** Tool cursor sprite to show at `c`. */
+  u?: CursorKind;
   /** Viewport center in world px. */
   v?: [number, number];
   /** Replaces the drafts. */
@@ -53,6 +72,7 @@ export type Person = {
   readonly color: number;
   readonly agent?: true | undefined;
   readonly cursor?: readonly [number, number] | undefined;
+  readonly cursorKind?: CursorKind | undefined;
   readonly view?: readonly [number, number] | undefined;
   /** Where the cursor last was, kept after it hides: a touch's last contact. */
   readonly last?: readonly [number, number] | undefined;
@@ -63,6 +83,7 @@ export type Person = {
 type Remote = {
   user: string;
   cursor?: [number, number] | undefined;
+  cursorKind?: CursorKind | undefined;
   view?: [number, number] | undefined;
   last?: [number, number] | undefined;
   laser: LaserStroke[];
@@ -273,6 +294,7 @@ const fallback: Identity = { name: "Guest", color: 6 };
  */
 export class Presence {
   private cursor: [number, number] | null = null;
+  private cursorKind: CursorKind = "arrow";
   private view: [number, number] | undefined;
   private drafts: readonly Shape[] = [];
   /** This tab's laser as shown here. */
@@ -315,6 +337,13 @@ export class Presence {
   /** The local cursor in world px, or null when it is hidden. */
   setCursor(cursor: [number, number] | null): void {
     this.cursor = cursor;
+    this.changedLocal();
+  }
+
+  /** The local tool cursor shown to peers. */
+  setCursorKind(kind: CursorKind): void {
+    if (kind === this.cursorKind) return;
+    this.cursorKind = kind;
     this.changedLocal();
   }
 
@@ -421,6 +450,7 @@ export class Presence {
           color,
           agent,
           cursor: r.cursor,
+          cursorKind: r.cursorKind,
           view: r.view,
           last: r.last,
           chat: r.chat,
@@ -461,6 +491,7 @@ export class Presence {
 
     // What peers last heard from this tab.
     let sentCursor: [number, number] | null = null;
+    let sentCursorKind = this.cursorKind;
     let sentView: [number, number] | undefined;
     let sentDrafts: Shape[] = [];
     // A stroke drawn before this connection is not news to it.
@@ -486,6 +517,7 @@ export class Presence {
       const message: Live = {};
       const c = this.cursor;
       if (c?.[0] !== sentCursor?.[0] || c?.[1] !== sentCursor?.[1]) message.c = c;
+      if (this.cursorKind !== sentCursorKind) message.u = this.cursorKind;
       const v = this.view;
       if (v && (v[0] !== sentView?.[0] || v[1] !== sentView?.[1])) message.v = v;
       const drafts = this.drafts;
@@ -509,6 +541,7 @@ export class Presence {
       if (this.chat !== sentChat || this.chatVersion !== sentChatVersion) message.t = this.chat;
       if (Object.keys(message).length === 0) return;
       sentCursor = c && [c[0], c[1]];
+      sentCursorKind = this.cursorKind;
       sentView = v && [v[0], v[1]];
       sentDrafts = copy(drafts);
       sentLaserId = this.laserId;
@@ -564,6 +597,7 @@ export class Presence {
       if (stopped) return;
       remote(peer, user);
       const hello: Live = { c: this.cursor };
+      if (this.cursorKind !== "arrow") hello.u = this.cursorKind;
       if (this.view) hello.v = this.view;
       if (this.drafts.length) hello.d = copy(this.drafts);
       if (this.chat) hello.t = this.chat;
@@ -585,6 +619,7 @@ export class Presence {
       if (m.c === null) r.cursor = undefined;
       else if (m.c !== undefined) r.cursor = point(m.c) ?? r.cursor;
       if (r.cursor) r.last = r.cursor;
+      if (typeof m.u === "string" && CURSOR_KIND_SET.has(m.u)) r.cursorKind = m.u as CursorKind;
       if (m.v !== undefined) r.view = point(m.v) ?? r.view;
       if (Array.isArray(m.d)) {
         r.drafts = m.d

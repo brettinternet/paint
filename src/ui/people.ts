@@ -11,8 +11,10 @@ import {
   type Person,
   Presence,
 } from "../sync/presence";
+import { remoteCursorKind } from "./cursors";
 import { createDialog } from "./dialog";
 import { BOT_ART, iconImage, pixelIcon } from "./icon";
+import { subscribe } from "./store";
 
 const KEY = "paint.identity";
 
@@ -152,6 +154,10 @@ export function bindPresence(
   };
   view.onCamera(sendView);
   sendView(view.getCamera());
+
+  const syncCursorKind = () => presence.setCursorKind(remoteCursorKind());
+  syncCursorKind();
+  subscribe(syncCursorKind);
 
   let nameDialog: HTMLDialogElement | undefined;
   let nameField: HTMLInputElement;
@@ -518,7 +524,7 @@ export function bindPresence(
     const people = presence.people();
     view.setDrafts(presence.remoteDrafts(), "remote");
     view.setCursors(
-      people.flatMap(({ cursor, last, view: peerView, name, color, chat, agent }) => {
+      people.flatMap(({ cursor, cursorKind, last, view: peerView, name, color, chat, agent }) => {
         const at = cursor ?? (chat ? (last ?? peerView) : undefined);
         return at
           ? [
@@ -529,6 +535,7 @@ export function bindPresence(
                 color: hex(color),
                 chat,
                 arrow: cursor !== undefined,
+                kind: cursorKind,
                 agent,
               },
             ]

@@ -349,3 +349,40 @@ test("a relay person is in people() until gone; its status shows once and expire
   expect(presence.people()).toEqual([]);
   expect(bridge.count()).toBe(0);
 });
+
+test("cursor kind streams only on change, travels on peer join, and rejects unknown kinds", async () => {
+  const { a, b } = pair();
+  a.presence.setCursor([5, 6]);
+  a.presence.setCursorKind("spray");
+  await tick();
+  expect(b.presence.people()[0]?.cursorKind).toBe("spray");
+  const before = a.link.sent.length;
+  a.presence.setCursorKind("spray");
+  await tick();
+  expect(a.link.sent.length).toBe(before);
+
+  // Unknown kinds from an untrusted peer are ignored rather than corrupting state.
+  b.link.deliver({ c: [7, 8], u: "__proto__" });
+  expect(b.presence.people()[0]?.cursorKind).toBe("spray");
+
+  a.presence.setCursorKind("arrow");
+  await tick();
+  expect(b.presence.people()[0]?.cursorKind).toBe("arrow");
+
+  // A peer joining while a non-arrow tool is selected receives it in the hello message.
+  const c = new Presence({ name: "c", color: 3 });
+  c.setCursorKind("fill");
+  const hellos: Live[] = [];
+  let join: (peer: string, user: string) => void = () => {};
+  const { stop } = c.connect(new PaintDoc(), {
+    send: (m) => hellos.push(m),
+    onMessage: () => {},
+    onPeerJoin: (fn) => {
+      join = fn;
+    },
+    onPeerLeave: () => {},
+  });
+  cleanup.push(stop);
+  join("p2", "u2");
+  expect(hellos).toEqual([{ c: null, u: "fill" }]);
+});

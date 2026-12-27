@@ -15,7 +15,8 @@ import {
   unionBounds,
 } from "../raster/shape";
 import { getSticker, STICKER_FPS } from "../raster/stickers";
-import { LASER_MS, type LaserStroke } from "../sync/presence";
+import { type CursorKind, LASER_MS, type LaserStroke } from "../sync/presence";
+import { CURSOR_COLORS, REMOTE_CURSORS } from "../ui/cursors";
 import { BOT_ART, PIXEL_COLORS } from "../ui/icon";
 import { type Camera, clampZoom, DEFAULT_ZOOM, settle } from "./camera";
 import { TILE, TileIndex, tileKey } from "./tiles";
@@ -39,7 +40,7 @@ type TileRange = { tx0: number; ty0: number; tx1: number; ty1: number };
 
 /**
  * Another person's pointer (or floating chat anchor): world position, name, CSS color, optional
- * one-line chat text, and whether to draw the arrow (default true).
+ * one-line chat text, whether to draw the cursor sprite (default true), and which tool sprite.
  */
 export type RemoteCursor = {
   x: number;
@@ -48,33 +49,14 @@ export type RemoteCursor = {
   color: string;
   chat?: string | undefined;
   arrow?: boolean | undefined;
+  /** Tool sprite to draw when `arrow` is not false; defaults to `"arrow"`. */
+  kind?: CursorKind | undefined;
   /** Draws the bot icon before the name. */
   agent?: boolean | undefined;
 };
 
 /** A person's laser strokes in their CSS color; each point fades out over LASER_MS. */
 export type Laser = { color: string; strokes: readonly Readonly<LaserStroke>[] };
-
-/** Windows' arrow, 12 × 17: outline `k`, fill `c` in the person's color. */
-const ARROW = [
-  "k...........",
-  "kk..........",
-  "kck.........",
-  "kcck........",
-  "kccck.......",
-  "kcccck......",
-  "kccccck.....",
-  "kcccccck....",
-  "kccccccck...",
-  "kcccccccck..",
-  "kccccckkkkk.",
-  "kcckcck.....",
-  "kck.kcck....",
-  "kk..kcck....",
-  "k....kcck...",
-  ".....kcck...",
-  "......kk....",
-];
 
 /** A reaction on the overlay: an emoji at a world point, from `start` (performance.now() ms). */
 type ShownReaction = { emoji: string; x: number; y: number; start: number };
@@ -660,8 +642,9 @@ export class Renderer {
   }
 
   /**
-   * Each cursor as an optional arrow (tip on the point) with its name tag below it, expanding into
-   * a Win95 mini-window (colored titlebar + tooltip body) while chatting. Text only, never markup.
+   * Each cursor as an optional tool sprite (hotspot on the point) with its name tag below it,
+   * expanding into a Win95 mini-window (colored titlebar + tooltip body) while chatting. Text
+   * only, never markup.
    */
   private drawCursors(dx: (wx: number) => number, dy: (wy: number) => number): void {
     if (!this.cursors.length) return;
@@ -670,18 +653,28 @@ export class Renderer {
     for (const cursor of this.cursors) {
       const x = dx(cursor.x);
       const y = dy(cursor.y);
-      const showArrow = cursor.arrow !== false;
-      if (showArrow) {
-        ARROW.forEach((row, j) => {
-          for (let i = 0; i < row.length; i++) {
-            const c = row[i];
-            if (c === ".") continue;
-            ctx.fillStyle = c === "k" ? "#000000" : cursor.color;
-            ctx.fillRect(x + i * s, y + j * s, s, s);
+      const showSprite = cursor.arrow !== false;
+      const sprite = REMOTE_CURSORS[cursor.kind ?? "arrow"];
+      if (showSprite) {
+        const sx = x - sprite.hotX * s;
+        const sy = y - sprite.hotY * s;
+        sprite.rows.forEach((row, j) => {
+          for (let i = 0; i < row.length; ) {
+            const c = row[i] as string;
+            let end = i + 1;
+            while (row[end] === c) end++;
+            if (c !== ".") {
+              const fill = c === sprite.accent ? cursor.color : CURSOR_COLORS[c];
+              if (fill) {
+                ctx.fillStyle = fill;
+                ctx.fillRect(sx + i * s, sy + j * s, (end - i) * s, s);
+              }
+            }
+            i = end;
           }
         });
       }
-      const anchorY = showArrow ? y + 18 * s : y;
+      const anchorY = showSprite ? y + (sprite.rows.length - sprite.hotY + 1) * s : y;
       this.drawCursorTag(cursor, x, anchorY, s);
     }
   }
