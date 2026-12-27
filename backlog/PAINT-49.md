@@ -1,11 +1,11 @@
 ---
 id: PAINT-49
 title: Stop the relay client re-compacting large rooms forever
-status: todo
+status: done
 priority: high
 labels: [relay, sync, perf]
 created: 2026-12-26T23:02:46Z
-updated: 2026-12-26T23:02:46Z
+updated: 2026-12-27T00:33:11Z
 ---
 
 A relay client that compacts a large room never stops: it uploads a full snapshot again and again with no edits in between. Any open tab can be that client.
@@ -44,11 +44,16 @@ Count `snapshot` frames in `FakeRelay`. With a document of several parts and a t
 
 ## Acceptance criteria
 
-- [ ] After a compaction, the client that wrote it does not count the snapshot parts or the marker toward the next one: a multi-part document crossing the threshold produces exactly one snapshot, none in the following second, and a log holding only that snapshot. Verify: mise exec -- bun test src/sync/relay.test.ts
-- [ ] Entries from other clients that arrive during or after a compaction still count toward the next one, a client that connects afterwards receives the whole document, and two clients compacting at once still lose nothing. Verify: mise exec -- bun test src/sync/relay.test.ts
+- [x] After a compaction, the client that wrote it does not count the snapshot parts or the marker toward the next one: a multi-part document crossing the threshold produces exactly one snapshot, none in the following second, and a log holding only that snapshot. Verify: mise exec -- bun test src/sync/relay.test.ts
+  Evidence: ran 52e10655b8e6: mise exec -- bun test src/sync/relay.test.ts
+- [x] Entries from other clients that arrive during or after a compaction still count toward the next one, a client that connects afterwards receives the whole document, and two clients compacting at once still lose nothing. Verify: mise exec -- bun test src/sync/relay.test.ts
+  Evidence: ran 52e10655b8e6: mise exec -- bun test src/sync/relay.test.ts
 
 ## Definition of done
 
-- [ ] task ci passes on the final commit
-- [ ] Every checked acceptance criterion has recorded verification evidence
-- [ ] No test was deleted, skipped, or weakened
+- [x] task ci passes on the final commit
+  Evidence: ran 52e10655b8e6: mise exec -- task ci
+- [x] Every checked acceptance criterion has recorded verification evidence
+  Evidence: ran 52e10655b8e6: sh -c 'bl proof PAINT-49 --json | jq -e "[.data.entries[] | select(.list==\"criteria\")] | length > 0 and all(.checked and .proof.kind==\"ran\" and .proof.state==\"current\")"'
+- [x] No test was deleted, skipped, or weakened
+  Evidence: claimed 52e10655b8e6: Verify: PASS @ 1f813f7; rebased unchanged to 52e1065 (one test renamed+strengthened, one added; no deletions or skips)
