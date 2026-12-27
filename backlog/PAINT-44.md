@@ -1,12 +1,12 @@
 ---
 id: PAINT-44
 title: Headless agent CLI and MCP server over encrypted relay
-status: todo
+status: done
 labels: [relay, sync, tools, deploy]
 milestone: m-8
 blocked_by: [PAINT-42, PAINT-49]
 created: 2026-12-26T22:19:56Z
-updated: 2026-12-26T23:02:46Z
+updated: 2026-12-27T01:34:14Z
 ---
 
 Let an agent join a private room as an independent actor (PAINT-42 "Actor modes") with no browser and no WebRTC: a CLI and an MCP stdio server that speak to the existing end-to-end encrypted relay (`wss://brett.cloud/paint-relay`). The relay stays blind: it sees the HKDF-derived room name and AES-256-GCM ciphertext, never the room id.
@@ -87,18 +87,30 @@ Publishing to npm (PAINT-50, PAINT-51). Presence: the agent is invisible in the 
 
 ## Acceptance criteria
 
-- [ ] The relay accepts a /room/<name> WebSocket upgrade with no Origin header, still answers 403 to a foreign or null Origin, keeps /turn restricted to allowed origins, and keeps the socket, blob, room, and rate limits. Verify: mise exec -- task relay:test
-- [ ] src/sync/relay.ts imports no DOM or IndexedDB code (startRelay lives in src/sync/relay-room.ts and the browser still syncs through it); ready resolves only once the client is up, including after an expired-log synced; flush resolves only after the relay acknowledged the edits the document held when it was called, rejects on room_full and on timeout, and survives a reconnect. Verify: mise exec -- bun test src/sync && sh -c '! rg -n "^import \{.*from \"\.\./persist\"|document\.|window\." src/sync/relay.ts'
-- [ ] A readOnly relay client sends no append or snapshot on a populated log, an empty log, an expired log, and a log holding two concurrent meta.v writes; after enableWrites it appends what the log lacks. Verify: mise exec -- bun test src/sync/relay.test.ts
-- [ ] The paint CLI (new, inspect, apply, render, import, export, watch) works across separate processes against the locally run relay Worker with no Origin header and takes a link, a bare id, or PAINT_ROOM; inspect, render, export, and watch leave the relay log head unchanged on an existing room and on one that does not exist; a small apply to an existing room adds exactly one entry. Verify: mise exec -- task agent:test
-- [ ] The CLI refuses the public room, an empty id, and an id over 128 characters with a clear message, and never prints a room id or a rejected room argument to stderr. Verify: mise exec -- task agent:test
-- [ ] paint mcp serves the seven canonical tools plus create_room and wait_for_change over stdio: reads before the first write append nothing; render_board returns an image content block; failures return isError; a read-only result over 256 KB is refused with guidance and a mutating result never is; wait_for_change resolves on another session's shape edit and on a background-only change; PAINT_ROOM supplies the default room; a room_full write is reported as not stored and the next get_board shows the relay's state. Verify: mise exec -- task agent:test
-- [ ] task agent:build produces packages/agent/dist/paint.js with yjs and the MCP SDK left as external imports; it runs under Node and Bun, and the packed tarball holds only dist, package.json, README, and license files. Verify: sh -c 'mise exec -- task agent:build && rg -q "from \"yjs\"" packages/agent/dist/paint.js && mise exec node -- node packages/agent/dist/paint.js --help && mise exec bun -- bun packages/agent/dist/paint.js --help && cd packages/agent && npm pack --dry-run'
-- [ ] Shapes applied by the CLI appear in a Chromium tab on the same room through the local relay, and a stroke drawn in the tab appears in paint inspect. Verify: mise exec -- task device:check -- headless
-- [ ] SPEC.md and README.md document headless access and the relay Origin rule, and task ci typechecks, tests, and builds the package. Verify: mise exec -- task ci
+- [x] The relay accepts a /room/<name> WebSocket upgrade with no Origin header, still answers 403 to a foreign or null Origin, keeps /turn restricted to allowed origins, and keeps the socket, blob, room, and rate limits. Verify: mise exec -- task relay:test
+  Evidence: ran ecb19399272a: mise exec -- task relay:test
+- [x] src/sync/relay.ts imports no DOM or IndexedDB code (startRelay lives in src/sync/relay-room.ts and the browser still syncs through it); ready resolves only once the client is up, including after an expired-log synced; flush resolves only after the relay acknowledged the edits the document held when it was called, rejects on room_full and on timeout, and survives a reconnect. Verify: mise exec -- bun test src/sync && sh -c '! rg -n "^import \{.*from \"\.\./persist\"|document\.|window\." src/sync/relay.ts'
+  Evidence: ran ecb19399272a: sh -c 'mise exec -- bun test src/sync && ! rg -n "^import \{.*from \"\.\./persist\"|document\.|window\." src/sync/relay.ts'
+- [x] A readOnly relay client sends no append or snapshot on a populated log, an empty log, an expired log, and a log holding two concurrent meta.v writes; after enableWrites it appends what the log lacks. Verify: mise exec -- bun test src/sync/relay.test.ts
+  Evidence: ran ecb19399272a: mise exec -- bun test src/sync/relay.test.ts
+- [x] The paint CLI (new, inspect, apply, render, import, export, watch) works across separate processes against the locally run relay Worker with no Origin header and takes a link, a bare id, or PAINT_ROOM; inspect, render, export, and watch leave the relay log head unchanged on an existing room and on one that does not exist; a small apply to an existing room adds exactly one entry. Verify: mise exec -- task agent:test
+  Evidence: ran ecb19399272a: mise exec -- task agent:test
+- [x] The CLI refuses the public room, an empty id, and an id over 128 characters with a clear message, and never prints a room id or a rejected room argument to stderr. Verify: mise exec -- task agent:test
+  Evidence: ran ecb19399272a: mise exec -- task agent:test
+- [x] paint mcp serves the seven canonical tools plus create_room and wait_for_change over stdio: reads before the first write append nothing; render_board returns an image content block; failures return isError; a read-only result over 256 KB is refused with guidance and a mutating result never is; wait_for_change resolves on another session's shape edit and on a background-only change; PAINT_ROOM supplies the default room; a room_full write is reported as not stored and the next get_board shows the relay's state. Verify: mise exec -- task agent:test
+  Evidence: ran ecb19399272a: mise exec -- task agent:test
+- [x] task agent:build produces packages/agent/dist/paint.js with yjs and the MCP SDK left as external imports; it runs under Node and Bun, and the packed tarball holds only dist, package.json, README, and license files. Verify: sh -c 'mise exec -- task agent:build && rg -q "from \"yjs\"" packages/agent/dist/paint.js && mise exec node -- node packages/agent/dist/paint.js --help && mise exec bun -- bun packages/agent/dist/paint.js --help && cd packages/agent && npm pack --dry-run'
+  Evidence: ran ecb19399272a: sh -c 'mise exec -- task agent:build && rg -q "from \"yjs\"" packages/agent/dist/paint.js && mise exec node -- node packages/agent/dist/paint.js --help && mise exec bun -- bun packages/agent/dist/paint.js --help && cd packages/agent && npm pack --dry-run'
+- [x] Shapes applied by the CLI appear in a Chromium tab on the same room through the local relay, and a stroke drawn in the tab appears in paint inspect. Verify: mise exec -- task device:check -- headless
+  Evidence: ran ecb19399272a: mise exec -- task device:check -- headless
+- [x] SPEC.md and README.md document headless access and the relay Origin rule, and task ci typechecks, tests, and builds the package. Verify: mise exec -- task ci
+  Evidence: ran ecb19399272a: mise exec -- task ci
 
 ## Definition of done
 
-- [ ] task ci passes on the final commit
-- [ ] Every checked acceptance criterion has recorded verification evidence
-- [ ] No test was deleted, skipped, or weakened
+- [x] task ci passes on the final commit
+  Evidence: ran ecb19399272a: mise exec -- task ci
+- [x] Every checked acceptance criterion has recorded verification evidence
+  Evidence: ran ecb19399272a: sh -c 'mise exec backlog -- bl proof PAINT-44 --json | jq -e "[.data.entries[] | select(.list == \"criteria\")] | length == 9 and all(.checked and .proof.kind == \"ran\" and .proof.state == \"current\")"'
+- [x] No test was deleted, skipped, or weakened
+  Evidence: claimed ecb19399272a: Verify: PASS @ ecb1939 (no deleted, skipped, or weakened tests; only changed assertion reverses absent-Origin 403 -> 101 as specified)
