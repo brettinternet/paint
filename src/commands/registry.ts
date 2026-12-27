@@ -16,6 +16,8 @@ export type Command = {
   separator?: boolean;
   /** A CSS color shown beside the label in menus. */
   swatch?: string;
+  /** A pixel icon data URL shown after the swatch in menus. */
+  icon?: string;
   /**
    * The first is displayed; every one triggers it. `Ctrl` means Ctrl or Cmd. Letters ignore case,
    * digits match the physical key (so `Shift+1` works on any layout), symbols such as `+` match

@@ -1,7 +1,7 @@
 // Agent device pass (`task device:check`): one scripted flow against the local dev server in the
 // closest stand-ins for real phones that an agent can drive. Local only, not part of `task ci`.
 //
-//   node scripts/device-check.ts [chromium] [webkit] [simulator] [p2p]
+//   node scripts/device-check.ts [chromium] [webkit] [simulator] [p2p] [api]
 //
 // Legs (all by default):
 //   chromium   phone profile over CDP: core flow plus pinch, two-finger pan, two-finger-tap undo,
@@ -13,6 +13,10 @@
 //              a screenshot, then a cross-engine join with desktop Chromium
 //   p2p        `?ice=fail` on two clients: both say why in words and keep their edits, then
 //              reload without it, reconnect, and converge
+//   api        `window.paint` in the production build (`vite preview`, offline): exactly v, tools,
+//              and call, one undo step per apply_ops, the exact renderer, the lobby's locked
+//              background; then two dev clients: the agent marker reaches the other's People list
+//              and Room menu, and Set name plus a reload restores no agent flag
 //
 // The core flow: open a room, draw a stroke, undo, redo, open a second client on the same link,
 // and confirm both count two people and hold the same shapes. Runs against the dev server because
@@ -39,7 +43,7 @@ import {
   webkit,
 } from "playwright";
 
-const LEGS = ["chromium", "webkit", "simulator", "p2p"] as const;
+const LEGS = ["chromium", "webkit", "simulator", "p2p", "api"] as const;
 type Leg = (typeof LEGS)[number];
 
 /** Peers find each other over public relays; WebRTC setup and failure take tens of seconds. */
@@ -489,6 +493,212 @@ async function p2pLeg(browser: Browser, origin: string): Promise<string> {
     assert(a && b, "two clients");
     await converge({ ...a.client, name: "unblocked 1" }, { ...b.client, name: "unblocked 2" }, 2);
     return `both said "${CANT_REACH}" and kept their stroke; unblocked, both counted two and merged`;
+  } finally {
+    await Promise.all(contexts.map((context) => context.close()));
+  }
+}
+
+// ---- In-browser agent API ----
+
+/** `window.paint.call(name, args)`'s result, or `{ error }` when it rejects. */
+const agentCall = <T = Record<string, unknown>>(client: Client, name: string, args: unknown = {}) =>
+  client.eval<T>(
+    `window.paint.call(${JSON.stringify(name)}, ${JSON.stringify(args)}).catch((e) => ({ error: e.message }))`,
+  );
+
+const boardTotal = async (client: Client) =>
+  (await agentCall<{ total: number }>(client, "get_board")).total;
+
+/** A labeled box and an ellipse joined by an arrow, with smooth-font text: four shapes. */
+const DIAGRAM = {
+  ops: [
+    { op: "add", ref: "a", shape: { type: "rect", x: 0, y: 0, w: 120, h: 48, fill: "Yellow" } },
+    {
+      op: "add",
+      shape: { type: "text", x: 60, y: 24, text: "Start", anchor: "center", font: "sans" },
+    },
+    { op: "add", ref: "b", shape: { type: "ellipse", x: 220, y: 0, w: 100, h: 48 } },
+    { op: "connect", from: "a", to: "b" },
+  ],
+};
+
+async function startPreview(): Promise<{ origin: string; stop(): void }> {
+  const build = spawnSync("mise", ["exec", "--", "bun", "run", "build"], { encoding: "utf8" });
+  assert(build.status === 0, `build failed: ${build.stderr || build.stdout}`);
+  const port = await freePort();
+  const child = spawn(
+    process.execPath,
+    ["node_modules/vite/bin/vite.js", "preview", "--host", "127.0.0.1", "--port", String(port)],
+    { stdio: "ignore" },
+  );
+  const origin = `http://127.0.0.1:${port}`;
+  await until("the preview server", async () => (await fetch(`${origin}/paint/`)).ok, 30_000);
+  return { origin, stop: () => child.kill() };
+}
+
+/**
+ * The production build, offline: exactly `v`, `tools`, and `call`; one undo step per apply_ops;
+ * the exact renderer; view and selection outside history; the public lobby's locked background.
+ */
+async function apiProductionCheck(browser: Browser): Promise<string> {
+  const preview = await startPreview();
+  const context = await browser.newContext();
+  try {
+    // Nothing leaves the machine, even before the context goes offline: a production build has
+    // no `?app=` isolation.
+    await context.route(
+      (url) => !url.href.startsWith(preview.origin),
+      (route) => route.abort(),
+    );
+    await context.routeWebSocket(/.*/, (ws) => ws.close());
+    const page = await context.newPage();
+    const client = playwrightClient("production", page);
+    const room = randomBytes(24).toString("base64url");
+    await page.goto(`${preview.origin}/paint/#room=${room}`);
+    await until("the service worker to control the page", () =>
+      client.eval<boolean>("Boolean(navigator.serviceWorker.controller)"),
+    );
+    await context.setOffline(true);
+    const problems = watchConsole(page);
+    await page.reload();
+    await until("window.paint.v offline", () => client.eval<boolean>("window.paint?.v === 1"));
+
+    const keys = await client.eval<string[]>("Object.keys(window.paint).sort()");
+    assert(JSON.stringify(keys) === '["call","tools","v"]', `window.paint keys: ${keys}`);
+
+    const applied = await agentCall(client, "apply_ops", DIAGRAM);
+    assert(!applied.error, `apply_ops: ${applied.error}`);
+    assert((await boardTotal(client)) === 4, "get_board does not return the diagram");
+    const message = await client.eval<string>("document.querySelector('.message')?.textContent");
+    assert(message === "Agent changed 4 shapes", `status message: ${message}`);
+
+    const undoAll = async (what: string) => {
+      await page.keyboard.press("Control+z");
+      await until(what, async () => (await boardTotal(client)) === 0);
+      assert((await agentCall(client, "redo")).done === true, "redo did nothing");
+      assert((await boardTotal(client)) === 4, "redo did not restore the diagram");
+    };
+    await undoAll("one Ctrl+Z to remove the whole diagram");
+
+    const before = await agentCall<{ camera: { zoom: number } }>(client, "get_view");
+    const view = await agentCall<{ camera: { x: number; zoom: number } }>(client, "set_view", {
+      center: [1000, 1000],
+      zoom: 4,
+    });
+    const after = await agentCall<{ camera: { x: number; zoom: number } }>(client, "get_view");
+    assert(
+      after.camera.zoom === 4 && after.camera.x === view.camera.x && before.camera.zoom !== 4,
+      `set_view: ${JSON.stringify({ before, after })}`,
+    );
+    const { shapes } = await agentCall<{ shapes: { id: string }[] }>(client, "get_board");
+    const id = shapes[0]?.id;
+    await agentCall(client, "set_selection", { ids: [id] });
+    const selected = await agentCall<{ ids: string[] }>(client, "get_selection");
+    const selectTool = await client.eval<string | null>(
+      "document.querySelector('[data-command=\"tool.select\"]')?.ariaPressed",
+    );
+    assert(
+      selected.ids.length === 1 && selected.ids[0] === id && selectTool === "true",
+      `set_selection: ${JSON.stringify(selected)}, select tool pressed ${selectTool}`,
+    );
+    // Had either written history, this Ctrl+Z would undo it and leave the diagram.
+    await undoAll("Ctrl+Z after set_view and set_selection to remove the diagram");
+
+    const imported = await client.eval<Record<string, unknown>>(`(async () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 16;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#3080ff';
+      ctx.fillRect(0, 0, 16, 16);
+      const image = canvas.toDataURL('image/webp').split(',')[1];
+      const data = JSON.stringify({ v: 1, shapes: [{ type: 'image', x: 0, y: 80, w: 32, h: 32, image }] });
+      return window.paint.call('import_archive', { data }).catch((e) => ({ error: e.message }));
+    })()`);
+    assert(imported.count === 1, `import_archive: ${JSON.stringify(imported)}`);
+    const render = await agentCall<{
+      png: string;
+      width: number;
+      height: number;
+      approximate: string[];
+      error?: string;
+    }>(client, "render_board");
+    assert(!render.error, `render_board: ${render.error}`);
+    const png = Buffer.from(render.png, "base64");
+    assert(
+      png.subarray(1, 4).toString() === "PNG" &&
+        png.readUInt32BE(16) === render.width &&
+        png.readUInt32BE(20) === render.height &&
+        png[25] === 6,
+      "render_board is not the canvas RGBA PNG",
+    );
+    assert(render.approximate.length === 0, `approximate: ${render.approximate}`);
+
+    await page.evaluate(() => {
+      location.hash = "#room=public";
+    });
+    await until("the public lobby", async () => (await boardTotal(client)) === 0);
+    const refused = await agentCall(client, "apply_ops", {
+      ops: [{ op: "set_background", color: "Red" }],
+    });
+    assert(
+      String(refused.error).includes("background is locked"),
+      `lobby set_background: ${JSON.stringify(refused)}`,
+    );
+    assert(problems.length === 0, `console: ${problems.join(" | ")}`);
+    return `keys v/tools/call; 4-shape apply_ops undone by one Ctrl+Z and redone; ${render.width}x${render.height} RGBA render, approximate empty; lobby refused set_background; console clean`;
+  } finally {
+    await context.close();
+    preview.stop();
+  }
+}
+
+/** Two dev clients: the agent marker reaches the other, and no reload brings it back. */
+async function apiIdentityCheck(browser: Browser, origin: string): Promise<string> {
+  const { url } = roomUrl(origin);
+  const contexts = await Promise.all([browser.newContext(), browser.newContext()]);
+  try {
+    const [a, b] = await Promise.all(
+      contexts.map((context, i) => openClient(context, `client ${i + 1}`, url())),
+    );
+    assert(a && b, "two clients");
+    const identity = await agentCall(a.client, "set_identity", { name: "Robo", agent: true });
+    assert(identity.agent === true, `set_identity: ${JSON.stringify(identity)}`);
+    const stored = () => a.client.eval<string | null>("localStorage.getItem('paint.identity')");
+    assert(!String(await stored()).includes("agent"), `stored: ${await stored()}`);
+
+    await until(
+      "both to count two people",
+      async () => (await peopleCount(a.client)) === 2 && (await peopleCount(b.client)) === 2,
+      PEER_MS,
+      () => Promise.all([a, b].map(({ client }) => connection(client))),
+    );
+    await b.page.locator(".titlebar .people").click();
+    const botRow = ".people-menu .menu-item:has(img.icon)";
+    await until("the bot icon in the People list", async () =>
+      (await b.page.locator(botRow).textContent())?.includes("Robo"),
+    );
+    await b.page.keyboard.press("Escape");
+    await b.page.locator(".menu-title", { hasText: "Room" }).click();
+    const roomEntry = b.page.locator('.menu-item[data-command^="room.person."]:has(img.icon)');
+    await until("the bot icon in the Room menu", async () =>
+      (await roomEntry.textContent())?.includes("Robo"),
+    );
+    await b.page.keyboard.press("Escape");
+
+    await a.client.eval("window.paint.runCommand('room.set-name')");
+    await a.page.locator("#paint-name").fill("Ada");
+    await a.page.keyboard.press("Enter");
+    await until("Set name to apply", async () => (await stored())?.includes("Ada"));
+    await a.page.reload();
+    await ready(a.client);
+    const reloaded = await agentCall(a.client, "get_identity");
+    assert(
+      reloaded.name === "Ada" &&
+        reloaded.agent === false &&
+        !String(await stored()).includes("agent"),
+      `after reload: ${JSON.stringify(reloaded)}, stored ${await stored()}`,
+    );
+    return "bot icon in the other's People list and Room menu; Set name plus reload restored no agent flag";
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
   }
@@ -1103,6 +1313,12 @@ try {
       await run(leg, async () => webkitLeg(await launch("webkit"), server.origin));
     if (leg === "p2p")
       await run("blocked P2P", async () => p2pLeg(await launch("chromium"), server.origin));
+    if (leg === "api") {
+      await run("api production", async () => apiProductionCheck(await launch("chromium")));
+      await run("api identity", async () =>
+        apiIdentityCheck(await launch("chromium"), server.origin),
+      );
+    }
     if (leg === "simulator") {
       try {
         await simulatorLeg(await launch("chromium"), server.origin);

@@ -16,6 +16,7 @@ import {
 } from "../raster/shape";
 import { getSticker, STICKER_FPS } from "../raster/stickers";
 import { LASER_MS, type LaserStroke } from "../sync/presence";
+import { BOT_ART, PIXEL_COLORS } from "../ui/icon";
 import { type Camera, clampZoom, DEFAULT_ZOOM, settle } from "./camera";
 import { TILE, TileIndex, tileKey } from "./tiles";
 
@@ -47,6 +48,8 @@ export type RemoteCursor = {
   color: string;
   chat?: string | undefined;
   arrow?: boolean | undefined;
+  /** Draws the bot icon before the name. */
+  agent?: boolean | undefined;
 };
 
 /** A person's laser strokes in their CSS color; each point fades out over LASER_MS. */
@@ -679,7 +682,7 @@ export class Renderer {
         });
       }
       const anchorY = showArrow ? y + 18 * s : y;
-      this.drawCursorTag(cursor.name, cursor.color, cursor.chat, x, anchorY, s);
+      this.drawCursorTag(cursor, x, anchorY, s);
     }
   }
 
@@ -689,9 +692,7 @@ export class Renderer {
    * underneath, flipped left and clamped to the viewport.
    */
   private drawCursorTag(
-    name: string,
-    color: string,
-    chat: string | undefined,
+    { name, color, chat, agent }: RemoteCursor,
     anchorX: number,
     anchorY: number,
     s: number,
@@ -699,11 +700,28 @@ export class Renderer {
     const { ctx } = this;
     const pad = 4 * s;
     const titleH = 15 * s;
+    // The bot art spans columns 1-14 and rows 3-12: 14 px plus a 1 px gap before the name.
+    const iconW = agent ? 15 * s : 0;
     const nameFont = `700 ${11 * s}px ${UI_FONT}`;
     ctx.textBaseline = "middle";
     ctx.font = nameFont;
-    const nameW = Math.ceil(ctx.measureText(name).width) + 2 * pad;
+    const nameW = Math.ceil(ctx.measureText(name).width) + 2 * pad + iconW;
     const titleInk = LIGHT.has(color) ? "#000000" : "#ffffff";
+    const title = (x: number, y: number) => {
+      if (agent) {
+        BOT_ART.forEach((row, j) => {
+          for (let i = 0; i < row.length; i++) {
+            const fill = PIXEL_COLORS[row[i] as string];
+            if (!fill) continue;
+            ctx.fillStyle = fill;
+            ctx.fillRect(x + pad + (i - 1) * s, y + (j - 1) * s, s, s);
+          }
+        });
+      }
+      ctx.font = nameFont;
+      ctx.fillStyle = titleInk;
+      ctx.fillText(name, x + pad + iconW, y + titleH / 2);
+    };
 
     const chatFont = `${11 * s}px ${UI_FONT}`;
     const maxTextW = Math.max(60 * s, Math.min(BUBBLE_MAX_CSS_W * s, this.width - 16 * s));
@@ -718,9 +736,7 @@ export class Renderer {
       ctx.fillRect(x - s, y - s, nameW + 2 * s, titleH + 2 * s);
       ctx.fillStyle = color;
       ctx.fillRect(x, y, nameW, titleH);
-      ctx.font = nameFont;
-      ctx.fillStyle = titleInk;
-      ctx.fillText(name, x + pad, y + titleH / 2);
+      title(x, y);
       return;
     }
 
@@ -742,9 +758,7 @@ export class Renderer {
     // Titlebar: solid user color + bold name.
     ctx.fillStyle = color;
     ctx.fillRect(x, y, w, titleH);
-    ctx.font = nameFont;
-    ctx.fillStyle = titleInk;
-    ctx.fillText(name, x + pad, y + titleH / 2);
+    title(x, y);
 
     // Body: Win95 tooltip yellow + wrapped black message, left-aligned with the name.
     const bodyY = y + titleH + s;

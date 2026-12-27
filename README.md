@@ -45,6 +45,22 @@ The published site syncs through a relay at `wss://brett.cloud/paint-relay`, alo
 - **Running a fork without it.** Leave the repository variables `RELAY_URL` and `CLOUDFLARE_ACCOUNT_ID` unset. The build is then pure peer to peer, and the Relay workflow only runs the tests.
 - **Running your own.** Set the secrets `CLOUDFLARE_API_TOKEN`, `TURN_KEY_ID`, and `TURN_KEY_API_TOKEN`, the variables `CLOUDFLARE_ACCOUNT_ID`, `PAGES_ORIGIN` (your site's origin), and `RELAY_URL`, and the route in `relay/wrangler.toml`. `bun scripts/relay-smoke.ts <relay-url>` checks a deployed relay.
 
+## Agents
+
+An agent attached to a tab (a WebMCP browser agent, Chrome DevTools MCP, Playwright) drives the board through `window.paint`, in every room and offline:
+
+```js
+await window.paint.call("apply_ops", {
+    ops: [
+        { op: "add", ref: "a", shape: { type: "rect", x: 0, y: 0, w: 120, h: 48, fill: "Yellow" } },
+        { op: "add", shape: { type: "text", x: 60, y: 24, text: "Start", anchor: "center" } },
+    ],
+});
+await window.paint.call("undo"); // one apply_ops is one Ctrl+Z
+```
+
+`window.paint.tools` lists every tool with its JSON Schema, including the session tools (`get_view`, `set_view`, `get_selection`, `set_selection`, `get_identity`, `set_identity`). An agent in its own browser can mark itself with `set_identity({ name, agent: true })`; others see a bot icon beside its name. Where Chrome exposes WebMCP (`document.modelContext`), the same tools are registered there. See SPEC.md "Agents".
+
 ## Development
 
 ```sh

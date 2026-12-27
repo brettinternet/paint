@@ -12,7 +12,7 @@ import {
   Presence,
 } from "../sync/presence";
 import { createDialog } from "./dialog";
-import { iconImage, pixelIcon } from "./icon";
+import { BOT_ART, iconImage, pixelIcon } from "./icon";
 
 const KEY = "paint.identity";
 
@@ -54,17 +54,21 @@ const personArt = [
   "................",
 ];
 
+const botIcon = pixelIcon(BOT_ART);
+
+/** The saved name and color; the agent flag is per session and never stored. */
 function read(text: string | null): Identity | undefined {
   try {
-    return identityOf(JSON.parse(text ?? "null"));
+    const identity = identityOf(JSON.parse(text ?? "null"));
+    return identity && { name: identity.name, color: identity.color };
   } catch {
     return undefined;
   }
 }
 
-function save(identity: Identity): void {
+function save({ name, color }: Identity): void {
   try {
-    localStorage.setItem(KEY, JSON.stringify(identity));
+    localStorage.setItem(KEY, JSON.stringify({ name, color }));
   } catch {
     // Private mode: the name lasts for this tab.
   }
@@ -97,10 +101,14 @@ export function bindPresence(
   canvas: HTMLElement,
   view: PresenceView,
 ): { presence: Presence; peopleMenu: PeopleMenu } {
-  const presence = new Presence(loadIdentity());
+  // The person's chosen name and color, apart from any session override (set_identity).
+  let saved = loadIdentity();
+  const presence = new Presence(saved);
   window.addEventListener("storage", (event) => {
     const identity = event.key === KEY ? read(event.newValue) : undefined;
-    if (identity) presence.setIdentity(identity);
+    if (!identity) return;
+    saved = identity;
+    presence.setIdentity(presence.identity.agent ? { ...identity, agent: true } : identity);
   });
 
   // A mouse is shown while over the canvas; touch and pen have no hover, so only in contact.
@@ -186,9 +194,9 @@ export function bindPresence(
         event.preventDefault();
         const name = nameField.value.trim().slice(0, MAX_NAME);
         if (!name) return;
-        const identity = { ...presence.identity, name };
-        save(identity);
-        presence.setIdentity(identity);
+        saved = { ...saved, name };
+        save(saved);
+        presence.setIdentity({ ...presence.identity, name });
         dialog.close();
       });
       body.append(form);
@@ -281,6 +289,7 @@ export function bindPresence(
     enabled: boolean,
     run: () => void,
     tag?: string,
+    agent?: boolean,
   ): HTMLButtonElement => {
     const button = document.createElement("button");
     button.type = "button";
@@ -294,7 +303,9 @@ export function bindPresence(
     const box = document.createElement("span");
     box.className = "menu-swatch";
     box.style.background = swatch;
-    label.append(box, labelText);
+    label.append(box);
+    if (agent) label.append(iconImage(botIcon));
+    label.append(labelText);
 
     const extra = document.createElement("span");
     extra.className = "menu-shortcut";
@@ -318,8 +329,8 @@ export function bindPresence(
     const people = presence.people();
     const self = presence.identity;
     const key = [
-      `${self.color}:${self.name}`,
-      ...people.map((p) => `${p.peer}:${p.color}:${p.name}:${p.view ? 1 : 0}`),
+      `${self.color}:${self.name}:${self.agent ? 1 : 0}`,
+      ...people.map((p) => `${p.peer}:${p.color}:${p.name}:${p.view ? 1 : 0}:${p.agent ? 1 : 0}`),
     ].join("\0");
     if (!force && key === popupKey) return;
     popupKey = key;
@@ -330,16 +341,32 @@ export function bindPresence(
         : undefined;
 
     const nodes: Node[] = [
-      menuItem(self.name, hex(self.color), "room.set-name", true, openNameDialog, "you"),
+      menuItem(
+        self.name,
+        hex(self.color),
+        "room.set-name",
+        true,
+        openNameDialog,
+        "you",
+        self.agent,
+      ),
     ];
     if (people.length > 0) {
       const sep = document.createElement("hr");
       sep.className = "menu-separator";
       sep.role = "separator";
       nodes.push(sep);
-      for (const { peer, name, color, view: peerView } of people) {
+      for (const { peer, name, color, view: peerView, agent } of people) {
         nodes.push(
-          menuItem(name, hex(color), command(peer), Boolean(peerView), () => center(peer)),
+          menuItem(
+            name,
+            hex(color),
+            command(peer),
+            Boolean(peerView),
+            () => center(peer),
+            undefined,
+            agent,
+          ),
         );
       }
     }
@@ -457,12 +484,12 @@ export function bindPresence(
       people.length === listed.length &&
       people.every((p, i) => {
         const q = listed[i] as Person;
-        return p.peer === q.peer && p.name === q.name && p.color === q.color;
+        return p.peer === q.peer && p.name === q.name && p.color === q.color && p.agent === q.agent;
       });
     if (same) return;
     for (const p of listed) unregisterCommand(command(p.peer));
     listed = people;
-    people.forEach(({ peer, name, color }, i) => {
+    people.forEach(({ peer, name, color, agent }, i) => {
       registerCommand(
         {
           id: command(peer),
@@ -471,6 +498,7 @@ export function bindPresence(
           menu: "Room",
           separator: i === 0,
           swatch: PALETTE[color]?.hex ?? "",
+          ...(agent && { icon: botIcon }),
           enabled: () => presence.people().some((p) => p.peer === peer && p.view),
           run: () => center(peer),
         },
@@ -490,10 +518,20 @@ export function bindPresence(
     const people = presence.people();
     view.setDrafts(presence.remoteDrafts(), "remote");
     view.setCursors(
-      people.flatMap(({ cursor, last, view: peerView, name, color, chat }) => {
+      people.flatMap(({ cursor, last, view: peerView, name, color, chat, agent }) => {
         const at = cursor ?? (chat ? (last ?? peerView) : undefined);
         return at
-          ? [{ x: at[0], y: at[1], name, color: hex(color), chat, arrow: cursor !== undefined }]
+          ? [
+              {
+                x: at[0],
+                y: at[1],
+                name,
+                color: hex(color),
+                chat,
+                arrow: cursor !== undefined,
+                agent,
+              },
+            ]
           : [];
       }),
     );

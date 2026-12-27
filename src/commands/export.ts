@@ -1,5 +1,6 @@
 import * as Y from "yjs";
 import { MAX_ROOM } from "../../relay/src/limits";
+import type { PngRenderer } from "../agent/render";
 import { encodeSvg, MAX_ARCHIVE_BYTES, parseArchive, placeArchiveShapes } from "../archive";
 import type { NewShape, PaintDoc, Shape } from "../doc";
 import { decodeImageBytes, encodeImageBlob } from "../images";
@@ -156,6 +157,14 @@ async function renderRgbaPng(
     for (const bitmap of bitmaps.values()) bitmap.close();
   }
 }
+
+/** The agent's `render_board` through Save as PNG's renderers: exact, so nothing is approximate. */
+export const renderPlanPng: PngRenderer = async ({ shapes, bounds, scale, background }) => ({
+  png: shapes.some(drawsNative)
+    ? new Uint8Array(await (await renderRgbaPng(shapes, bounds, scale, background)).arrayBuffer())
+    : await encodePng(rasterizeShapes(shapes, bounds), scale, background),
+  approximate: [],
+});
 
 /**
  * Starts rendering the export as a PNG, or shows a message and returns undefined when it is too

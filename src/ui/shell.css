@@ -60,6 +60,13 @@
   --icon: 16px;
 }
 
+.menu-item .icon {
+  --icon: 16px;
+  display: inline-block;
+  margin-right: 4px;
+  vertical-align: -4px;
+}
+
 button {
   box-sizing: border-box;
   display: grid;

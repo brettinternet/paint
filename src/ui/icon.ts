@@ -1,6 +1,7 @@
 import { PALETTE } from "../palette";
 
-const COLORS: Record<string, string> = {
+/** Pixel art colors by key; `.` is transparent. */
+export const PIXEL_COLORS: Readonly<Record<string, string>> = {
   k: "#000000",
   g: "#808080",
   m: "#800000",
@@ -13,9 +14,29 @@ const COLORS: Record<string, string> = {
   b: "#0000ff",
 };
 
+/** A robot head: marks a person who says they are an agent. */
+export const BOT_ART: readonly string[] = [
+  "................",
+  "................",
+  "................",
+  ".......rr.......",
+  ".......kk.......",
+  "...kkkkkkkkkk...",
+  "...kwwwwwwwwk...",
+  ".kkkwkkwwkkwkkk.",
+  ".kskwkkwwkkwksk.",
+  ".kskwwwwwwwwksk.",
+  ".kkkwwkkkkwwkkk.",
+  "...kwwwwwwwwk...",
+  "...kkkkkkkkkk...",
+  "................",
+  "................",
+  "................",
+];
+
 /**
  * Turns 16 rows of 16 characters into a pixel-art SVG data URL. `.` is transparent; other
- * characters are keys of COLORS.
+ * characters are keys of PIXEL_COLORS.
  */
 export function pixelIcon(rows: readonly string[]): string {
   if (rows.length !== 16 || rows.some((row) => row.length !== 16)) {
@@ -28,7 +49,7 @@ export function pixelIcon(rows: readonly string[]): string {
       let end = x + 1;
       while (row[end] === key) end++;
       if (key !== ".") {
-        const fill = COLORS[key];
+        const fill = PIXEL_COLORS[key];
         if (!fill) throw new Error(`unknown pixel color "${key}"`);
         rects += `<rect x="${x}" y="${y}" width="${end - x}" height="1" fill="${fill}"/>`;
       }
