@@ -33,15 +33,15 @@ type Gesture = {
 
 /**
  * Deletes whole shapes. A drag hides every shape its path touches and removes them all in one
- * transaction on release; a tap removes the topmost shape under the pointer. Cancelling shows them
- * again and writes nothing.
+ * transaction on release; a tap removes the topmost shape under the pointer. Locked shapes are
+ * never touched. Cancelling shows them again and writes nothing.
  */
 export function eraserTool(host: Pick<SelectHost, "doc" | "zoom" | "query" | "setHidden">): Tool {
   let gesture: Gesture | undefined;
 
   /** Hides the shapes within reach of segment a–b; with `topmost`, only the topmost one. */
   const sweep = (g: Gesture, a: Point, b: Point, topmost: boolean) => {
-    const near = host.query(reach(a, b, g.radius)).filter((s) => !g.hidden.has(s.id));
+    const near = host.query(reach(a, b, g.radius)).filter((s) => !s.locked && !g.hidden.has(s.id));
     const hits = topmost
       ? [hitTest(near, a[0], a[1], g.radius)].filter((s) => s !== undefined)
       : near.filter((s) => touches(s, a, b, g.radius));

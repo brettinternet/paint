@@ -61,7 +61,7 @@ function allShapeKinds(): NewShape[] {
     },
     { type: "line", x: 0, y: 0, points: [0, 0, 40, 20], stroke: 6, width: 3 },
     { type: "line", x: 10, y: 10, points: [0, 0, 30, 0], stroke: 2, width: 2, arrow: "both" },
-    { type: "rect", x: -25, y: -20, w: 30, h: 18, stroke: 0, fill: 11, width: 2 },
+    { type: "rect", x: -25, y: -20, w: 30, h: 18, stroke: 0, fill: 11, width: 2, locked: true },
     { type: "ellipse", x: 50, y: 10, w: 24, h: 16, stroke: 4, fill: 12, width: 1 },
     { type: "text", x: -5, y: 40, text: 'Hello <world> & ]]> "paint" \'98', stroke: 0, scale: 2 },
     {

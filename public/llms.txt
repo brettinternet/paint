@@ -19,7 +19,7 @@ npx -y painternet render --out /tmp/board.png # render PNG to visually verify yo
 All commands print JSON to stdout and one-line errors to stderr:
 
 - `npx -y painternet new [--ops FILE|-]` — create a private room, prints `{ "url": "..." }`
-- `npx -y painternet inspect [ROOM] [--bounds x0,y0,x1,y1] [--detail summary|full] [--offset N] [--limit N]`
+- `npx -y painternet inspect [ROOM] [--bounds x0,y0,x1,y1] [--locked|--unlocked] [--detail summary|full] [--offset N] [--limit N]` — `--locked` / `--unlocked` list only locked or unlocked shapes
 - `npx -y painternet apply [ROOM] [--ops FILE|-]` — ops from a file or stdin (array or `{ "ops": [...] }`)
 - `npx -y painternet render [ROOM] --out FILE.png [--bounds x0,y0,x1,y1] [--scale 1..4]`
 - `npx -y painternet import [ROOM] FILE [--at x,y]` — insert `.paint.svg` or `.paint.json`
@@ -32,7 +32,8 @@ All commands print JSON to stdout and one-line errors to stderr:
 1. Run `inspect` first to see existing shapes, their `bounds`, and available `stickers` so new work does not overlap existing drawings.
 2. Group related shapes into one `apply` call (up to 500 ops = one atomic undo step; if any op is invalid, nothing is written and the error names the op index).
 3. Use `"ref"` on earlier `add` ops so later `connect`, `patch`, or `remove` ops in the same batch can reference them.
-4. Run `render --out /tmp/board.png` (pass `--bounds` from `affectedBounds` if the board is large) and view the image to check layout, spacing, and text fit.
+4. For template scaffolding (columns, frames, headers, diagram containers), add `"locked": true` so people cannot drag, marquee-select, or erase it by accident while they work on top. Prefer outline-only rects (omit `fill`) when the interior would match the canvas background.
+5. Run `render --out /tmp/board.png` (pass `--bounds` from `affectedBounds` if the board is large) and view the image to check layout, spacing, and text fit.
 
 ## Coordinates, colors, and text
 
@@ -49,8 +50,9 @@ All commands print JSON to stdout and one-line errors to stderr:
   - `path`: `points: [x0, y0, ...]`, `stroke`?, `brush`?: `"pencil" | "brush" | "spray"`, `tip`?: `"square" | "round" | "slash" | "backslash"`, `size`?: `1..3`, `seed`?
   - `text`: `text`, `stroke`?, `scale`?: `1..4`, `font`?: `"classic" | "sans" | "serif" | "mono"`, `anchor`?: `"center"` (centers box on `(x, y)`). Add `fill` + `w` (wrap width) for a sticky note.
   - `sticker`: `sticker` (an id returned by `inspect`), `scale`?: `1..4`
-- **`connect`**: `{ "op": "connect", "from": "ref-or-id", "to": "ref-or-id", "arrow"?: "end", "stroke"?, "width"?, "ref"? }` — static line between shape boundaries (if you later move a shape, remove and reconnect).
-- **`patch`**: `{ "op": "patch", "target": "ref-or-id", "set"?: { ...fields }, "order"?: "front" | "back" }` — `null` clears an optional field (`type` and `points` are immutable).
+  - Every type also takes `locked`?: `true` — protects the shape from canvas drags, the marquee, and the eraser (people unlock with Edit → Unlock). `inspect` reports `"locked": true`; `apply` ops are never blocked by it.
+- **`connect`**: `{ "op": "connect", "from": "ref-or-id", "to": "ref-or-id", "arrow"?: "end", "stroke"?, "width"?, "locked"?, "ref"? }` — static line between shape boundaries (if you later move a shape, remove and reconnect).
+- **`patch`**: `{ "op": "patch", "target": "ref-or-id", "set"?: { ...fields }, "order"?: "front" | "back" }` — `null` clears an optional field (`type` and `points` are immutable). `"locked": true` locks a shape; `false` or `null` unlocks it.
 - **`remove`**: `{ "op": "remove", "targets": ["ref-or-id", ...] }`
 - **`set_background`**: `{ "op": "set_background", "color": "White" }`
 

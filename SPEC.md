@@ -107,6 +107,7 @@ type Shape = {
     sticker?: string; // sticker: id of a bundled animation
     image?: Uint8Array; // image: compressed WebP/JPEG bytes, written once at commit
     by?: { name: string; agent?: true }; // who added it, written once at commit; never in a bounded document
+    locked?: true; // immune to canvas drags, the marquee, and the eraser; stored only when true
 };
 ```
 
@@ -116,6 +117,7 @@ type Shape = {
 - **Forward compatibility:** unknown shape types and unknown fields are preserved and skipped. A tab on an older build must not destroy a newer tab's shapes.
 - **Bounds:** a path holds at most 4,096 points (a longer stroke continues as a new shape). Text holds at most 2,000 characters.
 - **Authors:** `by` is optional, self-declared attribution, not authentication. Readers trim `name` and clamp it to 32 characters, drop a blank one, and keep `agent` only when it is literally `true`; a malformed `by` is dropped, never the shape. A tab stamps the person's name once they set one (never a generated Guest name), `apply_ops` and `import_archive` stamp the calling agent (`agent: true` from the headless CLI/MCP and WebMCP) on shapes that have none, and archives and `get_board` carry it. Bounded documents (the public lobby) neither write nor read it. Selecting shapes shows `Rect 120x48 · by Ada` (or `3 shapes · by Claude (agent)` when all share one author) in the status bar hint.
+- **Locking:** `locked` is soft, peer-editable protection for template scaffolding (columns, frames, headers, diagram containers). Writers store literal `true` and delete the key to unlock; readers and archive import accept only `true` and drop any other value, never the shape. Archives and `get_board` carry it. In Select, a drag that starts on a locked shape (topmost under the pointer) draws a marquee instead of moving it; the marquee, Select all, and the Eraser skip locked shapes; a tap selects one in a muted dashed outline that move, nudge, cut, delete, duplicate, and text editing ignore, and the status bar says how to unlock. Edit → Lock / Unlock (Ctrl+Shift+L, also a Select action button) toggles the selection; Edit → Unlock all unlocks every shape. Each is one undo step. Agents lock, unlock, and filter with `locked` in `apply_ops` and `get_board`; locking never limits `apply_ops`.
 - `src/doc.ts` is the only module that reads or writes shapes.
 
 ## Rendering
@@ -155,7 +157,7 @@ Pointer Events only. The canvas has `touch-action: none`, uses pointer capture, 
 
 | Tool                | Key  | Behavior                                                                                                                                                                                         |
 | ------------------- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Select              | V    | Tap or marquee to select, Shift adds. Drag to move. Delete removes.                                                                                                                              |
+| Select              | V    | Tap or marquee to select, Shift adds. Drag to move. Delete removes. Locked shapes are never dragged, marqueed, or erased; tap one to see or unlock it.                                           |
 | Pencil              | P    | 1px freehand path.                                                                                                                                                                               |
 | Brush               | B    | Freehand path with Paint's tip shapes and sizes                                                                                                                                                  |
 | Spray can           | A    | Seeded dots along the pointer path; dwelling adds more                                                                                                                                           |
@@ -214,7 +216,7 @@ Phone portrait:
 - **Targets on coarse pointers:** tools and commands at least 32×44 CSS px, palette cells at least 36×28. Safe-area insets are padded. The app root is `100dvh` with `overscroll-behavior: none`.
 - **Tool registry:** each tool supplies its id, label, 16×16 icon, shortcut, and options panel. The toolbox renders from the registry.
 - **Command registry:** one table of `{id, label, shortcut, enabled, run}` feeds the menus, keyboard shortcuts, toolbar buttons, and tooltips, so they cannot drift apart.
-- **Menus:** File (New room, Open…, Import…, Insert picture…, Save as SVG, Save as PNG, Share image), Edit (Undo, Redo, Cut, Copy, Paste, Duplicate, Delete, Select all, Copy image, Bring to front, Send to back), View (Zoom in, Zoom out, 100%, Zoom to fit), Room (Share, Copy link, Show QR code, Activity…, Set name, people list, Join Public Canvas), Help (Keyboard shortcuts… `?`, Connect agent…, About).
+- **Menus:** File (New room, Open…, Import…, Insert picture…, Save as SVG, Save as PNG, Share image), Edit (Undo, Redo, Cut, Copy, Paste, Duplicate, Delete, Select all, Copy image, Bring to front, Send to back, Lock/Unlock, Unlock all), View (Zoom in, Zoom out, 100%, Zoom to fit), Room (Share, Copy link, Show QR code, Activity…, Set name, people list, Join Public Canvas), Help (Keyboard shortcuts… `?`, Connect agent…, About).
 - **Palette:** tap or click sets primary, right-click or long-press sets secondary, the swatch swaps them (X). Win 3.x/95 colors: `#000000 #808080 #800000 #808000 #008000 #008080 #000080 #800080 #ffffff #c0c0c0 #ff0000 #ffff00 #00ff00 #00ffff #0000ff #ff00ff`.
 - **Icons** are 16×16 pixel-art SVGs we draw ourselves, scaled by whole numbers with `image-rendering: pixelated`.
 - **Accessibility:** real buttons with names, visible focus, keyboard-operable menus.

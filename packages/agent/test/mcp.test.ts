@@ -121,6 +121,15 @@ describe("paint mcp", () => {
       Array(2).fill({ name: "Agent", agent: true }),
     );
     expect(value(await mcp.call("get_board")).shapes).toHaveLength(2);
+    const [first] = value(await mcp.call("get_board")).shapes as { id: string }[];
+    value(
+      await mcp.call("apply_ops", {
+        ops: [{ op: "patch", target: first?.id, set: { locked: true } }],
+      }),
+    );
+    expect(value(await mcp.call("get_board", { locked: true })).shapes).toMatchObject([
+      { id: first?.id, locked: true },
+    ]);
 
     const render = await mcp.call("render_board", { scale: 1 });
     expect(render.isError).toBeFalsy();

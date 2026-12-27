@@ -27,25 +27,25 @@ export const MAX_OPS = 500;
 
 /** Fields `add` accepts after `type`, `x`, and `y`. `fill` and `image` shapes enter by archive. */
 const ADD_FIELDS = {
-  path: ["points", "stroke", "brush", "tip", "size", "seed"],
-  line: ["points", "stroke", "width", "arrow"],
-  rect: ["w", "h", "stroke", "fill", "width"],
-  ellipse: ["w", "h", "stroke", "fill", "width"],
-  text: ["text", "stroke", "fill", "w", "scale", "font", "anchor"],
-  sticker: ["sticker", "scale"],
+  path: ["points", "stroke", "brush", "tip", "size", "seed", "locked"],
+  line: ["points", "stroke", "width", "arrow", "locked"],
+  rect: ["w", "h", "stroke", "fill", "width", "locked"],
+  ellipse: ["w", "h", "stroke", "fill", "width", "locked"],
+  text: ["text", "stroke", "fill", "w", "scale", "font", "anchor", "locked"],
+  sticker: ["sticker", "scale", "locked"],
 } as const satisfies Partial<Record<ShapeType, readonly string[]>>;
 type AddType = keyof typeof ADD_FIELDS;
 
 /** Fields `patch` may set per type; `type`, `points`, `spans`, and `image` are written once. */
 const PATCH_FIELDS: Record<ShapeType, readonly string[]> = {
-  path: ["x", "y", "stroke", "brush", "tip", "size", "seed"],
-  line: ["x", "y", "stroke", "width", "arrow"],
-  rect: ["x", "y", "w", "h", "stroke", "fill", "width"],
-  ellipse: ["x", "y", "w", "h", "stroke", "fill", "width"],
-  text: ["x", "y", "text", "stroke", "fill", "w", "scale", "font"],
-  sticker: ["x", "y", "sticker", "scale"],
-  fill: ["x", "y", "fill"],
-  image: ["x", "y", "w", "h"],
+  path: ["x", "y", "stroke", "brush", "tip", "size", "seed", "locked"],
+  line: ["x", "y", "stroke", "width", "arrow", "locked"],
+  rect: ["x", "y", "w", "h", "stroke", "fill", "width", "locked"],
+  ellipse: ["x", "y", "w", "h", "stroke", "fill", "width", "locked"],
+  text: ["x", "y", "text", "stroke", "fill", "w", "scale", "font", "locked"],
+  sticker: ["x", "y", "sticker", "scale", "locked"],
+  fill: ["x", "y", "fill", "locked"],
+  image: ["x", "y", "w", "h", "locked"],
 };
 const WRITE_ONCE: ReadonlySet<string> = new Set(["id", "type", "z", "points", "spans", "image"]);
 
@@ -60,7 +60,10 @@ const RANGES: Record<string, readonly [number, number]> = {
   scale: [1, 4],
 };
 
-/** A field value in storage form (a color as its index; `arrow: "none"` as absent), or an error. */
+/**
+ * A field value in storage form (a color as its index; `arrow: "none"` and `locked: false` as
+ * absent), or an error.
+ */
 function parseField(key: string, value: unknown): { value: unknown } | string {
   switch (key) {
     case "x":
@@ -100,6 +103,9 @@ function parseField(key: string, value: unknown): { value: unknown } | string {
         : `must be a string of at most ${MAX_TEXT} characters`;
     case "sticker":
       return getSticker(value) ? { value } : "must be a sticker id listed by get_board";
+    case "locked":
+      if (value === false) return { value: undefined };
+      return value === true ? { value } : "must be true or false";
     case "points":
       return Array.isArray(value) && value.every(isInt)
         ? { value }
@@ -208,7 +214,7 @@ export function applyOps(doc: PaintDoc, ops: unknown, author?: Author): ApplyRes
       case "connect": {
         const error = unknownField(
           op,
-          ["op", "from", "to", "arrow", "stroke", "width", "ref"],
+          ["op", "from", "to", "arrow", "stroke", "width", "locked", "ref"],
           "connect",
         );
         if (error) return error;
@@ -217,7 +223,7 @@ export function applyOps(doc: PaintDoc, ops: unknown, author?: Author): ApplyRes
         const to = resolve(op.to);
         if (typeof to === "string") return `connect: to: ${to}`;
         const record: Args = { type: "line", stroke: 0, width: 1, arrow: "end" };
-        for (const key of ["stroke", "width", "arrow"] as const) {
+        for (const key of ["stroke", "width", "arrow", "locked"] as const) {
           if (op[key] === undefined) continue;
           const parsed = parseField(key, op[key]);
           if (typeof parsed === "string") return `connect: ${key} ${parsed}`;

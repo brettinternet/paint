@@ -242,6 +242,56 @@ describe("applyOps", () => {
     expect(doc.shapes().at(-1)?.by).toEqual({ name: "Ada" });
   });
 
+  test("locked: add, connect, and patch lock and unlock; get_board reports and filters it", async () => {
+    const doc = new PaintDoc();
+    const run = async (name: string, args: unknown) => {
+      const result = await callTool(doc, name, args);
+      if (!result.ok) throw new Error(result.error);
+      return result.value as Record<string, unknown>;
+    };
+    const applied = await run("apply_ops", {
+      ops: [
+        { op: "add", ref: "a", shape: { type: "rect", x: 0, y: 0, w: 20, h: 20, locked: true } },
+        { op: "add", ref: "b", shape: { type: "text", x: 100, y: 0, text: "b", locked: false } },
+        { op: "connect", from: "a", to: "b", locked: true },
+      ],
+    });
+    const [a, b, line] = (applied.results as { id: string }[]).map((r) => r.id) as [
+      string,
+      string,
+      string,
+    ];
+    expect([doc.get(a)?.locked, doc.get(b)?.locked, doc.get(line)?.locked]).toEqual([
+      true,
+      undefined,
+      true,
+    ]);
+    const ids = async (locked?: boolean) =>
+      (
+        (await run("get_board", locked === undefined ? {} : { locked })).shapes as { id: string }[]
+      ).map((s) => s.id);
+    expect(await ids(true)).toEqual([a, line]);
+    expect(await ids(false)).toEqual([b]);
+    expect(((await run("get_board", { ids: [a] })).shapes as unknown[])[0]).toMatchObject({
+      locked: true,
+    });
+
+    await run("apply_ops", {
+      ops: [
+        { op: "patch", target: a, set: { locked: false, x: 5 } },
+        { op: "patch", target: line, set: { locked: null } },
+        { op: "patch", target: b, set: { locked: true } },
+      ],
+    });
+    expect(await ids(true)).toEqual([b]);
+    expect(doc.get(a)?.x).toBe(5);
+    expect((await callTool(doc, "get_board", { locked: "yes" })).ok).toBe(false);
+    expect(
+      (await callTool(doc, "apply_ops", { ops: [{ op: "patch", target: a, set: { locked: 1 } }] }))
+        .ok,
+    ).toBe(false);
+  });
+
   test("any invalid op writes nothing and names its index", () => {
     const doc = new PaintDoc();
     const keep = doc.add({ type: "rect", x: 0, y: 0, w: 10, h: 10, stroke: 0 });
