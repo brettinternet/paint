@@ -2,7 +2,8 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Subprocess } from "bun";
-import { relayKeys } from "../../../src/sync/relay";
+import type { RelayPresence } from "../../../src/sync/presence";
+import { presenceOf, relayKeys, unseal } from "../../../src/sync/relay";
 
 // The real relay Worker under `wrangler dev` (local mode: no network, no login), without
 // `--var DEV:true`, and the built CLI under Node, so the non-browser path is what is tested.
@@ -139,6 +140,62 @@ export async function logHead(relay: LocalRelay, id: string): Promise<number> {
     };
     ws.onerror = () => reject(new Error("socket error"));
   });
+}
+
+export type PresenceWatch = {
+  /** Every presence frame, opened: `undefined` means gone. */
+  readonly frames: { from: string; presence: RelayPresence | undefined }[];
+  /** Who is present now, by `from`. */
+  readonly people: Map<string, RelayPresence>;
+  /** Resolves once `test` holds for the people present, or rejects after `ms`. */
+  until(test: (people: RelayPresence[]) => boolean, ms?: number): Promise<RelayPresence[]>;
+  close(): void;
+};
+
+/** A raw socket in room `id` that reads presence as a browser would, once caught up. */
+export async function watchPresence(relay: LocalRelay, id: string): Promise<PresenceWatch> {
+  const keys = await relayKeys(id);
+  const ws = new WebSocket(`${relay.url}/room/${keys.name}`);
+  const frames: PresenceWatch["frames"] = [];
+  const people = new Map<string, RelayPresence>();
+  let inbox = Promise.resolve();
+  await new Promise<void>((resolve, reject) => {
+    ws.onopen = () => ws.send(JSON.stringify({ type: "hello", after: Number.MAX_SAFE_INTEGER }));
+    ws.onerror = () => reject(new Error("socket error"));
+    ws.onmessage = (event) => {
+      const frame = JSON.parse(String(event.data));
+      if (frame.type === "synced") resolve();
+      if (frame.type !== "presence") return;
+      inbox = inbox.then(async () => {
+        let presence: RelayPresence | undefined;
+        if (frame.blob !== undefined) {
+          const blob = Uint8Array.from(atob(frame.blob), (c) => c.charCodeAt(0));
+          const plaintext = await unseal(keys, blob, "presence");
+          presence = presenceOf(JSON.parse(new TextDecoder().decode(plaintext)));
+        }
+        frames.push({ from: frame.from, presence });
+        if (presence) people.set(frame.from, presence);
+        else people.delete(frame.from);
+      });
+    };
+  });
+  return {
+    frames,
+    people,
+    async until(test, ms = 10_000) {
+      const start = Date.now();
+      for (;;) {
+        await inbox;
+        const present = [...people.values()];
+        if (test(present)) return present;
+        if (Date.now() - start > ms) {
+          throw new Error(`presence never matched: ${JSON.stringify(present)}`);
+        }
+        await Bun.sleep(50);
+      }
+    },
+    close: () => ws.close(),
+  };
 }
 
 /** The room id in a link printed by `new` or `create_room`. */

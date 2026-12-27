@@ -6,6 +6,7 @@ const base: ConnectionInputs = {
   relays: 0,
   relayLog: false,
   peers: 0,
+  relayPeople: 0,
   relayFailed: false,
   unreachable: false,
 };
@@ -29,4 +30,11 @@ test("a relay that opens after relay-failed clears it; offline wins over everyth
   expect(
     state({ online: false, relays: 5, peers: 2, relayFailed: true, unreachable: true }),
   ).toEqual({ kind: "offline" });
+});
+
+test("people present through the relay log count like peers", () => {
+  // A person alone with a headless agent is not alone.
+  expect(state({ relayLog: true, relayPeople: 1 })).toEqual({ kind: "connected", count: 2 });
+  expect(state({ relays: 1, peers: 2, relayPeople: 1 })).toEqual({ kind: "connected", count: 4 });
+  expect(state({ relayLog: true })).toEqual({ kind: "alone" });
 });

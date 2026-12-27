@@ -2,8 +2,18 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as Y from "yjs";
 import { PaintDoc } from "../../../src/doc";
 import { newRoomId } from "../../../src/room";
+import { CHAT_MS } from "../../../src/sync/presence";
 import { openRelay, RelayError, relayKeys } from "../../../src/sync/relay";
-import { idOf, type LocalRelay, lines, logHead, paint, spawnPaint, startRelay } from "./helpers";
+import {
+  idOf,
+  type LocalRelay,
+  lines,
+  logHead,
+  paint,
+  spawnPaint,
+  startRelay,
+  watchPresence,
+} from "./helpers";
 
 let relay: LocalRelay;
 beforeAll(async () => {
@@ -76,6 +86,7 @@ describe("paint mcp", () => {
         "import_archive",
         "redo",
         "render_board",
+        "set_presence",
         "undo",
         "wait_for_change",
       ].sort(),
@@ -189,6 +200,67 @@ describe("paint mcp", () => {
     expect(board.total).toBe(stored);
     expect(board.shapes.some((s: { type: string }) => s.type === "text")).toBe(false);
     expect(await mcp.close()).toBe(0);
+  });
+});
+
+describe("paint mcp presence", () => {
+  type Bounds = { x0: number; y0: number; x1: number; y1: number };
+  const center = (b: Bounds): [number, number] => [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2];
+
+  test("shows the agent at its last edit, with set_presence and a status that expires", async () => {
+    const id = newRoomId();
+    const watch = await watchPresence(relay, id);
+    const mcp = await connect({
+      PAINT_ROOM: id,
+      PAINT_AGENT_NAME: "  Claude  ",
+      PAINT_AGENT_COLOR: "teal",
+    });
+    expect(value(await mcp.call("get_board")).total).toBe(0);
+    const [agent] = await watch.until((people) => people.length === 1);
+    expect(agent).toEqual({ name: "Claude", color: 5, agent: true });
+
+    const applied = value(await mcp.call("apply_ops", { ops: [box(100)] }));
+    const edit = center(applied.affectedBounds);
+    await watch.until(([p]) => p?.cursor?.[0] === edit[0] && p?.cursor?.[1] === edit[1]);
+
+    const archive = value(await mcp.call("export_archive", { format: "json" })).data;
+    const imported = value(
+      await mcp.call("import_archive", { data: archive, at: { x: 900, y: 700 } }),
+    );
+    const pasted = center(imported.bounds);
+    expect(pasted).not.toEqual(edit);
+    const [moved] = await watch.until(([p]) => p?.cursor?.[0] === pasted[0]);
+    expect(moved).toMatchObject({ cursor: pasted, view: pasted });
+
+    // No center: a background-only batch, undo, and a shape past the range a cursor can show.
+    value(await mcp.call("apply_ops", { ops: [{ op: "set_background", color: "Yellow" }] }));
+    value(await mcp.call("undo"));
+    value(await mcp.call("apply_ops", { ops: [box(3_000_000)] }));
+    expect(value(await mcp.call("set_presence", { status: "thinking" }))).toEqual({
+      name: "Claude",
+      color: "Teal",
+      cursor: pasted,
+      status: "thinking",
+    });
+    const [status] = await watch.until(([p]) => p?.chat === "thinking");
+    expect(status?.cursor).toEqual(pasted);
+
+    // Gone from the stored payload after CHAT_MS: a later joiner never sees it.
+    await watch.until(([p]) => p !== undefined && p.chat === undefined, CHAT_MS + 3000);
+    const late = await watchPresence(relay, id);
+    const [replayed] = await late.until((people) => people.length === 1);
+    expect(replayed?.chat).toBeUndefined();
+    late.close();
+
+    const set = await mcp.call("set_presence", { name: "Bot", color: "Red", cursor: [7, 8] });
+    expect(value(set)).toEqual({ name: "Bot", color: "Red", cursor: [7, 8], status: null });
+    await watch.until(([p]) => p?.name === "Bot" && p.color === 10 && p.cursor?.[0] === 7);
+    expect((await mcp.call("set_presence", { color: "Black" })).isError).toBe(true);
+    expect((await mcp.call("set_presence", { cursor: [0, 1e9] })).isError).toBe(true);
+
+    expect(await mcp.close()).toBe(0);
+    await watch.until((people) => people.length === 0);
+    watch.close();
   });
 });
 

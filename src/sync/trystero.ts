@@ -169,14 +169,18 @@ const peerConnections = (session: Session) =>
 const closed = (pc: RTCPeerConnection | null) =>
   pc?.connectionState === "closed" || pc?.connectionState === "failed";
 
-function derive(session: Session | undefined, relayLog: boolean): ConnectionState {
+function derive(
+  session: Session | undefined,
+  relay: { up(): boolean; people(): number } | undefined,
+): ConnectionState {
   const relays = relaySockets(session).filter((s) => s.readyState === WebSocket.OPEN).length;
   if (session && relays > 0) session.relayFailed = false;
   const now = Date.now();
   return connectionState({
     online: navigator.onLine,
     relays,
-    relayLog,
+    relayLog: relay?.up() ?? false,
+    relayPeople: relay?.people() ?? 0,
     peers: session ? peerConnections(session).filter((pc) => !closed(pc)).length : 0,
     relayFailed: session?.relayFailed ?? false,
     unreachable: session
@@ -205,8 +209,8 @@ export function startSync(
 ): { killConnections(): void } {
   let room: Room | undefined;
   let session: Session | undefined;
-  let relay: { up(): boolean; kill(): void } | undefined;
-  const refresh = () => show(derive(session, relay?.up() ?? false));
+  let relay: { up(): boolean; people(): number; kill(): void } | undefined;
+  const refresh = () => show(derive(session, relay));
   const connect = () => {
     if (!room || !P2P) return;
     const joining = room;
@@ -297,7 +301,7 @@ export function startSync(
   if (RELAY_URL) {
     import("./relay-room")
       .then(({ startRelay }) => {
-        relay = startRelay(RELAY_URL, refresh, onRoomFull);
+        relay = startRelay(RELAY_URL, presence, refresh, onRoomFull);
       })
       .catch(ignore);
   }

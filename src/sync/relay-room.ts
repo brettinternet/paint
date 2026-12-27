@@ -1,5 +1,6 @@
 import { roomStore } from "../persist";
 import { LOBBY, onRoomClose, onRoomOpen, type Room } from "../room";
+import { type Presence, relayPeople } from "./presence";
 import { openRelay, type Relay, relayKeys } from "./relay";
 
 // The browser's side of the relay: follows the open room and the page's lifecycle. The client
@@ -7,15 +8,20 @@ import { openRelay, type Relay, relayKeys } from "./relay";
 
 const ignore = () => {};
 
-/** Connects each room but the lobby to the relay at `baseUrl` once its stored state is applied. */
+/**
+ * Connects each room but the lobby to the relay at `baseUrl` once its stored state is applied,
+ * and shows the people present through it (headless agents) in `presence`.
+ */
 export function startRelay(
   baseUrl: string,
+  presence: Presence,
   changed: () => void,
   onRoomFull?: () => void,
-): { up(): boolean; kill(): void } {
+): { up(): boolean; people(): number; kill(): void } {
   const base = baseUrl.replace(/\/+$/, "");
   let room: Room | undefined;
   let relay: Relay | undefined;
+  let people: ReturnType<typeof relayPeople> | undefined;
 
   onRoomOpen((opened) => {
     room = opened;
@@ -24,6 +30,7 @@ export function startRelay(
       .then(async ([keys, store]) => {
         if (room !== opened) return;
         const url = `${base}/room/${keys.name}`;
+        const bridge = relayPeople(presence, opened.doc);
         const next = await openRelay({
           url,
           keys,
@@ -31,17 +38,32 @@ export function startRelay(
           store,
           changed,
           onRoomFull,
+          onPresence: (from, person) => {
+            bridge.update(from, person);
+            changed();
+          },
         });
         // Closing before the first sync rejects it; the browser never waits on it.
         next.ready.catch(ignore);
-        if (room === opened) relay = next;
-        else next.close();
+        if (room === opened) {
+          relay = next;
+          people = bridge;
+        } else {
+          next.close();
+          bridge.stop();
+        }
       })
       .catch(ignore);
   });
-  onRoomClose(() => {
+  const close = () => {
     relay?.close();
     relay = undefined;
+    people?.stop();
+    people = undefined;
+  };
+
+  onRoomClose(() => {
+    close();
     room = undefined;
     changed();
   });
@@ -56,13 +78,13 @@ export function startRelay(
   window.addEventListener("online", () => relay?.resume(true));
   window.addEventListener("pagehide", (event) => {
     if (event.persisted) return;
-    relay?.close();
-    relay = undefined;
+    close();
     room = undefined;
   });
 
   return {
     up: () => relay?.up ?? false,
+    people: () => people?.count() ?? 0,
     kill: () => relay?.kill(),
   };
 }

@@ -2,6 +2,7 @@ import * as Y from "yjs";
 import { callTool, TOOLS, type ToolResult } from "../../../src/agent/tools";
 import { PaintDoc } from "../../../src/doc";
 import { formatHash, isLobby, isRoomId, parseHash } from "../../../src/room";
+import type { RelayPresence } from "../../../src/sync/presence";
 import { openRelay, RelayError, relayKeys } from "../../../src/sync/relay";
 
 // One room over the encrypted relay, as an independent actor. A session is read-only until its
@@ -89,6 +90,8 @@ export type Session = {
   /** Closed: discarded after a failed write, or finished. */
   readonly closed: boolean;
   readonly wrote: boolean;
+  /** Publishes this actor's presence in the room (see `Relay.setPresence`). */
+  setPresence(presence: RelayPresence): void;
   /** Calls `fn` for each change another actor makes. */
   onChange(fn: (change: Change) => void): () => void;
   /**
@@ -156,6 +159,9 @@ export async function openSession(id: string): Promise<Session> {
     },
     get wrote() {
       return wrote;
+    },
+    setPresence(presence) {
+      if (!closed) relay.setPresence(presence);
     },
     onChange(fn) {
       const offShapes = doc.subscribe(({ added, changed, removed, local }) => {

@@ -4,17 +4,31 @@
 //   client → relay   {type: "hello", after}       entries with seq > after, then synced
 //                    {type: "append", blob}       store, ack, forward to the room's other sockets
 //                    {type: "snapshot", upto, blob}  store, delete entries with seq <= upto, ack
+//                    {type: "presence", blob}     set this socket's presence; never answered
 //   relay → client   {type: "entry", seq, blob}
-//                    {type: "synced", head}       head < after means the log was reset (expired)
+//                    {type: "synced", head, caps}  head < after means the log was reset (expired)
 //                    {type: "ack", seq}
 //                    {type: "error", code}
-// Every request gets exactly one ack, synced, or error, in request order.
+//                    {type: "presence", from, blob?}  a socket's presence; no blob: it is gone
+// Every request gets exactly one ack, synced, or error, in request order. Presence is not a
+// request: the relay holds each socket's latest blob in its hibernation attachment (no storage),
+// forwards it, replays the others' to a joiner after `synced`, and announces a closed socket.
 // The text frame "ping" is answered with "pong" without waking a hibernating room.
 //
 // GET /turn mints short-lived Cloudflare TURN credentials: {iceServers}.
 
 import { DurableObject } from "cloudflare:workers";
-import { EXPIRY_MS, MAX_BLOB, MAX_ROOM, MAX_SOCKETS, RATE_PER_SECOND } from "./limits";
+import {
+  EXPIRY_MS,
+  MAX_BLOB,
+  MAX_PRESENCE,
+  MAX_PRESENCE_FRAME,
+  MAX_ROOM,
+  MAX_SOCKETS,
+  PRESENCE_BURST,
+  PRESENCE_PER_SECOND,
+  RATE_PER_SECOND,
+} from "./limits";
 
 // Base64 of a maximal blob plus the JSON envelope; longer frames are rejected before parsing.
 const MAX_FRAME = Math.ceil(MAX_BLOB / 3) * 4 + 256;
@@ -28,6 +42,10 @@ type ErrorCode =
   "bad_request" | "blob_too_large" | "room_full" | "too_many_sockets" | "rate_limited";
 
 type IceServer = { urls: string | string[]; username?: string; credential?: string };
+
+/** What a socket keeps across hibernation: a random id and its latest presence blob (base64). */
+type Attachment = { id: string; presence?: string };
+type Bucket = { tokens: number; at: number };
 
 type ClientFrame =
   | { type: "hello"; after: number }
@@ -101,7 +119,8 @@ function allowedOrigin(origin: string | null, env: Cloudflare.Env): boolean {
 
 export class Room extends DurableObject<Cloudflare.Env> {
   #bytes: number | undefined;
-  #buckets = new WeakMap<WebSocket, { tokens: number; at: number }>();
+  #buckets = new WeakMap<WebSocket, Bucket>();
+  #presenceBuckets = new WeakMap<WebSocket, Bucket>();
 
   constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
     super(ctx, env);
@@ -117,6 +136,7 @@ export class Room extends DurableObject<Cloudflare.Env> {
       server.close(1008, "too_many_sockets");
     } else {
       this.ctx.acceptWebSocket(server);
+      server.serializeAttachment({ id: crypto.randomUUID() } satisfies Attachment);
     }
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -129,9 +149,14 @@ export class Room extends DurableObject<Cloudflare.Env> {
   // Completes the closing handshake: without a reply, a client waits out its close timeout
   // (10 s in Node and Bun) before its process can exit.
   override webSocketClose(ws: WebSocket, code: number): void {
+    this.#gone(ws);
     try {
       ws.close(code === 1005 || code === 1006 ? 1000 : code);
     } catch {}
+  }
+
+  override webSocketError(ws: WebSocket): void {
+    this.#gone(ws);
   }
 
   override async alarm(): Promise<void> {
@@ -142,7 +167,18 @@ export class Room extends DurableObject<Cloudflare.Env> {
   }
 
   #handle(ws: WebSocket, message: string | ArrayBuffer): ErrorCode | undefined {
-    if (!this.#take(ws)) return "rate_limited";
+    // Presence first: it never gets a reply (a client pairs replies with its pending requests)
+    // and never spends the shared bucket.
+    if (typeof message === "string" && message.length <= MAX_PRESENCE_FRAME) {
+      const presence = parsePresence(message);
+      if (presence !== undefined) {
+        try {
+          this.#presence(ws, presence.blob);
+        } catch {}
+        return undefined;
+      }
+    }
+    if (!this.#take(this.#buckets, ws, RATE_PER_SECOND, RATE_PER_SECOND)) return "rate_limited";
     if (typeof message !== "string") return "bad_request";
     if (message.length > MAX_FRAME) return "blob_too_large";
     const request = parse(message);
@@ -162,7 +198,39 @@ export class Room extends DurableObject<Cloudflare.Env> {
       after,
     );
     for (const { seq, blob } of rows) send(ws, { type: "entry", seq, blob: encode(blob) });
-    send(ws, { type: "synced", head: this.#head() });
+    send(ws, { type: "synced", head: this.#head(), caps: ["presence"] });
+    for (const other of this.ctx.getWebSockets()) {
+      if (other === ws) continue;
+      const { id, presence } = attachment(other);
+      if (presence !== undefined) send(ws, { type: "presence", from: id, blob: presence });
+    }
+  }
+
+  /** Stores and forwards a presence blob; drops one over its rate, not base64, or too large. */
+  #presence(ws: WebSocket, blob: unknown): void {
+    if (!this.#take(this.#presenceBuckets, ws, PRESENCE_PER_SECOND, PRESENCE_BURST)) return;
+    if (typeof blob !== "string") return;
+    const bytes = decode(blob);
+    if (bytes === undefined || bytes.byteLength > MAX_PRESENCE) return;
+    const { id } = attachment(ws);
+    ws.serializeAttachment({ id, presence: blob } satisfies Attachment);
+    this.#broadcast(ws, JSON.stringify({ type: "presence", from: id, blob }));
+  }
+
+  /** Tells the others a socket with presence is gone; the socket is the liveness signal. */
+  #gone(ws: WebSocket): void {
+    const { id, presence } = attachment(ws);
+    if (presence === undefined) return;
+    try {
+      ws.serializeAttachment({ id } satisfies Attachment);
+    } catch {}
+    this.#broadcast(ws, JSON.stringify({ type: "presence", from: id }));
+  }
+
+  #broadcast(from: WebSocket, frame: string): void {
+    for (const other of this.ctx.getWebSockets()) {
+      if (other !== from) trySend(other, frame);
+    }
   }
 
   #append(ws: WebSocket, blob: Uint8Array, base64: string): ErrorCode | undefined {
@@ -171,10 +239,7 @@ export class Room extends DurableObject<Cloudflare.Env> {
     const seq = this.#insert(blob);
     this.#bytes = size;
     send(ws, { type: "ack", seq });
-    const entry = JSON.stringify({ type: "entry", seq, blob: base64 });
-    for (const other of this.ctx.getWebSockets()) {
-      if (other !== ws) trySend(other, entry);
-    }
+    this.#broadcast(ws, JSON.stringify({ type: "entry", seq, blob: base64 }));
   }
 
   #snapshot(ws: WebSocket, upto: number, blob: Uint8Array): ErrorCode | undefined {
@@ -229,15 +294,17 @@ export class Room extends DurableObject<Cloudflare.Env> {
   }
 
   // Token bucket per socket. In-memory: a socket idle long enough to hibernate has a full bucket.
-  #take(ws: WebSocket): boolean {
+  #take(
+    buckets: WeakMap<WebSocket, Bucket>,
+    ws: WebSocket,
+    perSecond: number,
+    burst: number,
+  ): boolean {
     const now = Date.now();
-    const bucket = this.#buckets.get(ws) ?? { tokens: RATE_PER_SECOND, at: now };
-    bucket.tokens = Math.min(
-      RATE_PER_SECOND,
-      bucket.tokens + ((now - bucket.at) * RATE_PER_SECOND) / 1000,
-    );
+    const bucket = buckets.get(ws) ?? { tokens: burst, at: now };
+    bucket.tokens = Math.min(burst, bucket.tokens + ((now - bucket.at) * perSecond) / 1000);
     bucket.at = now;
-    this.#buckets.set(ws, bucket);
+    buckets.set(ws, bucket);
     if (bucket.tokens < 1) return false;
     bucket.tokens -= 1;
     return true;
@@ -257,6 +324,29 @@ function parse(message: string): ClientFrame | undefined {
   if (type === "append" && typeof blob === "string") return { type, blob };
   if (type === "snapshot" && isSeq(upto) && typeof blob === "string") return { type, upto, blob };
   return undefined;
+}
+
+/** A presence frame's blob field (validated later), or undefined when it is not presence. */
+function parsePresence(message: string): { blob: unknown } | undefined {
+  try {
+    const value: unknown = JSON.parse(message);
+    if (typeof value !== "object" || value === null) return undefined;
+    const { type, blob } = value as Record<string, unknown>;
+    return type === "presence" ? { blob } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Sockets accepted before ids existed get one now. */
+function attachment(ws: WebSocket): Attachment {
+  const value = ws.deserializeAttachment() as Attachment | null;
+  if (value) return value;
+  const fresh = { id: crypto.randomUUID() };
+  try {
+    ws.serializeAttachment(fresh);
+  } catch {}
+  return fresh;
 }
 
 function isSeq(value: unknown): value is number {

@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import * as Y from "yjs";
 import { PaintDoc, type Shape } from "../doc";
 import {
+  CHAT_MS,
   identityOf,
   LASER_MS,
   type Live,
@@ -11,6 +12,7 @@ import {
   Presence,
   type PresenceTransport,
   type Reaction,
+  relayPeople,
   SEND_MS,
 } from "./presence";
 
@@ -305,4 +307,45 @@ test("the agent flag travels in the user state only as true and reaches the peop
   expect(presence.people()[0]).toMatchObject({ name: "Bot", agent: true });
   identify("u", { name: "Bot", color: 4, agent: 1 });
   expect(presence.people()[0]?.agent).toBeUndefined();
+});
+
+test("a relay person is in people() until gone; its status shows once and expires", async () => {
+  let now = 0;
+  const presence = new Presence({ name: "me", color: 2 }, () => now);
+  const bridge = relayPeople(presence, new PaintDoc());
+  cleanup.push(bridge.stop);
+  const agent = { name: "Agent", color: 5, agent: true as const };
+  bridge.update("s1", { ...agent, cursor: [10, 20], view: [10, 20], chat: "drawing" });
+  expect(presence.people()).toEqual([
+    {
+      peer: "relay:s1",
+      name: "Agent",
+      color: 5,
+      agent: true,
+      cursor: [10, 20],
+      view: [10, 20],
+      last: [10, 20],
+      chat: "drawing",
+    },
+  ]);
+  expect(bridge.count()).toBe(1);
+
+  // The relay still holds the status: a cursor move carries it again, and must not extend it.
+  now = CHAT_MS - 100;
+  bridge.update("s1", { ...agent, cursor: [30, 40], view: [30, 40], chat: "drawing" });
+  expect(presence.people()[0]).toMatchObject({ cursor: [30, 40], chat: "drawing" });
+  now = CHAT_MS;
+  await Bun.sleep(1100);
+  expect(presence.people()[0]?.chat).toBeUndefined();
+  // The publisher dropped it; the same status set again shows again.
+  bridge.update("s1", { ...agent, cursor: null });
+  expect(presence.people()[0]).toMatchObject({ cursor: undefined, chat: undefined });
+  bridge.update("s1", { ...agent, chat: "drawing" });
+  expect(presence.people()[0]?.chat).toBe("drawing");
+  bridge.update("s1", { ...agent });
+  expect(presence.people()[0]?.chat).toBeUndefined();
+
+  bridge.update("s1", undefined);
+  expect(presence.people()).toEqual([]);
+  expect(bridge.count()).toBe(0);
 });
