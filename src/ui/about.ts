@@ -1,5 +1,7 @@
 import { registerCommand } from "../commands/registry";
+import { openConnect } from "./connect";
 import { createDialog } from "./dialog";
+import { BOT_ART, pixelIcon } from "./icon";
 
 const REPO_URL = "https://github.com/brettinternet/paint";
 const APP_VERSION = import.meta.env.VITE_APP_VERSION ?? "dev";
@@ -68,7 +70,16 @@ function openAbout(): void {
 
 export function registerHelpCommands(): void {
   registerCommand({
+    id: "help.connect-agent",
+    label: "Connect agent…",
+    hint: "Shows how to connect an AI agent to this room.",
+    menu: "Help",
+    icon: pixelIcon(BOT_ART),
+    run: openConnect,
+  });
+  registerCommand({
     id: "help.about",
+    separator: true,
     label: "About",
     hint: "Shows information about Paint.",
     menu: "Help",

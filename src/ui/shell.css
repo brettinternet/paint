@@ -363,6 +363,34 @@ button[aria-disabled="true"] .icon {
   border-bottom: 1px solid #fff;
 }
 
+.connect {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(360px, calc(100vw - 40px));
+}
+
+.connect[hidden] {
+  display: none;
+}
+
+.connect-snippet {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.connect-row {
+  align-items: flex-start;
+}
+
+.connect-field {
+  font-family: monospace;
+  font-size: 11px;
+  white-space: pre;
+  resize: none;
+}
+
 /* The status bar says it on the wide layout; phones without one show it here. */
 .connection {
   display: none;

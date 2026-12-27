@@ -16,7 +16,9 @@
 //   api        `window.paint` in the production build (`vite preview`, offline): exactly v, tools,
 //              and call, one undo step per apply_ops, the exact renderer, the lobby's locked
 //              background; then two dev clients: the agent marker reaches the other's People list
-//              and Room menu, and Set name plus a reload restores no agent flag
+//              and Room menu, and Set name plus a reload restores no agent flag; Help → Connect
+//              agent carries the room link in its snippets, and on the Public Canvas a notice
+//              opens a new private room
 //   headless   the `paint` CLI and a Chromium tab (`?p2p=off`) on one room through a local relay
 //              (`--var DEV:true`): shapes the CLI applies appear in the tab, and a stroke drawn
 //              in the tab appears in `paint inspect`; then `paint mcp` in the room counts as a
@@ -710,6 +712,103 @@ async function apiIdentityCheck(browser: Browser, origin: string): Promise<strin
     return "bot icon in the other's People list and Room menu; Set name plus reload restored no agent flag";
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
+  }
+}
+
+/**
+ * Help → Connect agent: the room link in both snippets and on the clipboard, fresh after a room
+ * switch; on the Public Canvas a notice whose button opens a new private room.
+ */
+async function apiConnectCheck(browser: Browser, origin: string): Promise<string> {
+  const context = await browser.newContext({ viewport: { width: 1024, height: 768 } });
+  try {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"], {
+      origin: new URL(origin).origin,
+    });
+    const { url } = roomUrl(origin);
+    let problems: string[] = [];
+    const { page, client } = await openClient(context, "connect", url(), (tab) => {
+      problems = watchConsole(tab);
+    });
+    const dialog = page.locator('dialog[aria-label="Connect agent"]');
+    const open = async () => {
+      await page.locator(".menu-title", { hasText: "Help" }).click();
+      const item = page.locator('.menu-item[data-command="help.connect-agent"]');
+      assert((await item.locator("img.icon").count()) === 1, "Connect agent has no bot icon");
+      const labels = await page.locator(".menu:not([hidden]) .menu-item").allTextContents();
+      const at = labels.findIndex((label) => label.startsWith("Connect agent"));
+      assert(at >= 0 && labels[at + 1]?.startsWith("About"), `Help menu: ${labels}`);
+      await item.click();
+      await until("the Connect agent dialog", () => dialog.isVisible());
+    };
+    const snippets = async () => {
+      const href = await page.evaluate(() => location.href);
+      const mcp = JSON.parse(await dialog.locator("#paint-connect-mcp").inputValue());
+      const cli = await dialog.locator("#paint-connect-cli").inputValue();
+      const server = mcp.mcpServers.paint;
+      assert(
+        server.command === "npx" &&
+          server.args.join(" ") === "-y painternet mcp" &&
+          server.env.PAINT_ROOM === href,
+        `MCP config: ${JSON.stringify(mcp)}`,
+      );
+      assert(cli === `npx -y painternet inspect '${href}'`, `CLI: ${cli}`);
+      return { href, cli };
+    };
+
+    await open();
+    const first = await snippets();
+    await dialog.locator(".connect-snippet", { hasText: "CLI" }).getByRole("button").click();
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    assert(copied === first.cli, `clipboard: ${copied}`);
+    await dialog.locator(".connect-snippet", { hasText: "MCP" }).getByRole("button").click();
+    const json = await page.evaluate(() => navigator.clipboard.readText());
+    assert(JSON.parse(json).mcpServers.paint.env.PAINT_ROOM === first.href, `clipboard: ${json}`);
+    const shot = join(tmpdir(), `paint-device-check-${Date.now()}`);
+    mkdirSync(shot, { recursive: true });
+    await page.screenshot({ path: join(shot, "connect-private.png") });
+    await dialog.getByRole("button", { name: "Close" }).click();
+
+    await client.eval("window.paint.runCommand('file.new-room')");
+    await until(
+      "a new room",
+      async () => (await page.evaluate(() => location.href)) !== first.href,
+    );
+    await open();
+    const second = await snippets();
+    assert(second.href !== first.href, "snippets did not follow the room switch");
+    await dialog.getByRole("button", { name: "Close" }).click();
+
+    await page.evaluate(() => {
+      location.hash = "#room=public";
+    });
+    await until("the public lobby", async () =>
+      (await page.evaluate(() => location.hash)).includes("room=public"),
+    );
+    await open();
+    assert(
+      (await dialog.locator("#paint-connect-mcp").isVisible()) === false &&
+        (await dialog.locator("#paint-connect-cli").isVisible()) === false,
+      "public dialog shows snippets",
+    );
+    assert(
+      await dialog.getByText("Agents connect only to private rooms.").isVisible(),
+      "no private-room notice",
+    );
+    await page.screenshot({ path: join(shot, "connect-public.png") });
+    await dialog.getByRole("button", { name: "New room" }).click();
+    await until("the dialog to reopen in a new private room", async () => {
+      const hash = await page.evaluate(() => location.hash);
+      return (
+        !hash.includes("room=public") && (await dialog.locator("#paint-connect-cli").isVisible())
+      );
+    });
+    const third = await snippets();
+    assert(third.href !== second.href, "snippets did not follow New room");
+    assert(problems.length === 0, `console: ${problems.join(" | ")}`);
+    return `snippets and clipboard carry the room link, refreshed after New room; public notice's New room reopens it on a private room; screenshots ${shot}`;
+  } finally {
+    await context.close();
   }
 }
 
@@ -1494,6 +1593,9 @@ try {
       await run("api production", async () => apiProductionCheck(await launch("chromium")));
       await run("api identity", async () =>
         apiIdentityCheck(await launch("chromium"), server.origin),
+      );
+      await run("api connect", async () =>
+        apiConnectCheck(await launch("chromium"), server.origin),
       );
     }
     if (leg === "headless") await run(leg, async () => headlessLeg(await launch("chromium")));
