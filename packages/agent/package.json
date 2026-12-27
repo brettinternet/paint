@@ -1,8 +1,16 @@
 {
   "name": "@brettinternet/paint",
   "version": "0.0.0",
-  "private": true,
   "description": "Headless CLI and MCP server for paint rooms over the encrypted relay",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/brettinternet/paint.git",
+    "directory": "packages/agent"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "bin": {
     "paint": "dist/paint.js"
