@@ -743,8 +743,14 @@ async function apiConnectCheck(browser: Browser, origin: string): Promise<string
     };
     const snippets = async () => {
       const href = await page.evaluate(() => location.href);
+      const guide = new URL("llms.txt", href).href;
+      const prompt = await dialog.locator("#paint-connect-prompt").inputValue();
       const mcp = JSON.parse(await dialog.locator("#paint-connect-mcp").inputValue());
       const cli = await dialog.locator("#paint-connect-cli").inputValue();
+      assert(
+        prompt.includes(href) && prompt.includes(guide) && prompt.includes("painternet --skill"),
+        `Prompt: ${prompt}`,
+      );
       const server = mcp.mcpServers.paint;
       assert(
         server.command === "npx" &&
@@ -753,11 +759,17 @@ async function apiConnectCheck(browser: Browser, origin: string): Promise<string
         `MCP config: ${JSON.stringify(mcp)}`,
       );
       assert(cli === `npx -y painternet inspect '${href}'`, `CLI: ${cli}`);
-      return { href, cli };
+      return { href, prompt, cli, guide };
     };
 
     await open();
     const first = await snippets();
+    const guideRes = await fetch(first.guide);
+    assert(guideRes.ok, `llms.txt HTTP ${guideRes.status}`);
+    assert((await guideRes.text()).includes("# Paint (`painternet`)"), "llms.txt missing header");
+    await dialog.locator(".connect-snippet", { hasText: "Prompt" }).getByRole("button").click();
+    const copiedPrompt = await page.evaluate(() => navigator.clipboard.readText());
+    assert(copiedPrompt === first.prompt, `clipboard prompt: ${copiedPrompt}`);
     await dialog.locator(".connect-snippet", { hasText: "CLI" }).getByRole("button").click();
     const copied = await page.evaluate(() => navigator.clipboard.readText());
     assert(copied === first.cli, `clipboard: ${copied}`);

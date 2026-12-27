@@ -4,8 +4,8 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { defineConfig, type Plugin } from "vite";
 
-/** Files the service worker leaves to the network: the preview card is never needed offline. */
-const SKIP_PRECACHE = new Set(["sw.js", "og.png"]);
+/** Files the service worker leaves to the network: preview cards and agent docs aren't needed offline. */
+const SKIP_PRECACHE = new Set(["sw.js", "og.png", "llms.txt"]);
 /**
  * The lazy emoji table: a board without emoji never fetches it, so neither does install. The
  * worker's hashed-asset handler caches it on first use.

@@ -73,6 +73,7 @@ painternet import [ROOM] board.paint.svg [--at x,y]
 painternet export [ROOM] --out board.paint.svg    # .json for JSON
 painternet watch [ROOM]                           # JSONL of other people's changes
 painternet mcp                                    # MCP server over stdio
+painternet --skill                                # agent guide and op reference (same as /paint/llms.txt)
 ```
 
 As an MCP server, with the room in configuration rather than in the conversation:

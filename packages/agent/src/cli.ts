@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { readFileSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
+import SKILL from "../../../public/llms.txt" with { type: "text" };
 import { newRoomId } from "../../../src/room";
 import { serveMcp } from "./mcp";
 import { openSession, parseRoom, Refusal, roomUrl, runTool, type Session } from "./session";
@@ -19,6 +20,7 @@ ROOM is a room link or id; it defaults to PAINT_ROOM.
   export [ROOM] --out FILE              .json writes JSON, anything else SVG
   watch [ROOM]                          JSONL of other actors' changes until interrupted
   mcp                                   MCP server over stdio
+  --skill                               print the agent guide and op reference
 
 Environment: PAINT_ROOM, PAINT_RELAY_URL, PAINT_SITE_URL; for mcp, PAINT_AGENT_NAME and
 PAINT_AGENT_COLOR set how people in the room see the agent`;
@@ -97,10 +99,15 @@ async function main(argv: string[]): Promise<void> {
       out: { type: "string" },
       scale: { type: "string" },
       at: { type: "string" },
+      skill: { type: "boolean" },
       help: { type: "boolean", short: "h" },
     },
   });
   const [command, ...rest] = positionals;
+  if (values.skill || command === "skill") {
+    process.stdout.write(SKILL.endsWith("\n") ? SKILL : `${SKILL}\n`);
+    return;
+  }
   if (values.help || command === undefined || command === "help") {
     process.stdout.write(`${USAGE}\n`);
     return;
@@ -195,10 +202,10 @@ main(process.argv.slice(2)).catch((error: unknown) => {
     error instanceof Refusal || error instanceof Usage
       ? error.message
       : usage
-        ? "Unknown option or missing value; see paint --help"
+        ? "Unknown option or missing value; see painternet --help"
         : code.startsWith("E")
           ? `Cannot read or write a file (${code})`
           : "Unexpected error";
-  process.stderr.write(`paint: ${message}\n`);
+  process.stderr.write(`painternet: ${message}\n`);
   process.exitCode = usage ? 2 : 1;
 });

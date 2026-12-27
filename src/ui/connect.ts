@@ -5,6 +5,16 @@ import { createDialog } from "./dialog";
 const COPIED_MS = 2000;
 const DOCS_URL = "https://github.com/brettinternet/paint#agents";
 
+/** The deployment's `llms.txt` URL, stable whether the page URL has a trailing slash or not. */
+export function llmsUrl(pageUrl: string, base = import.meta.env.BASE_URL ?? "/"): string {
+  return new URL("llms.txt", `${new URL(pageUrl).origin}${base}`).href;
+}
+
+/** A paste-ready prompt that points any shell-capable agent at this room and its CLI guide. */
+export function agentPrompt(url: string, guideUrl: string): string {
+  return `Collaborate on this Paint board: ${url}\nInstructions: ${guideUrl} (or run \`npx -y painternet --skill\`).`;
+}
+
 /** The MCP client config that serves `url`'s room, as pretty JSON. */
 export function mcpConfig(url: string): string {
   const server = {
@@ -31,8 +41,10 @@ let snippets: HTMLElement;
 let lobby: HTMLElement;
 let newRoomButton: HTMLButtonElement;
 let note: HTMLElement;
+let prompt: Snippet<HTMLTextAreaElement>;
 let mcp: Snippet<HTMLTextAreaElement>;
 let cli: Snippet<HTMLInputElement>;
+let guideLink: HTMLAnchorElement;
 let copiedTimer = 0;
 
 function button(label: string): HTMLButtonElement {
@@ -73,12 +85,23 @@ function snippet<T extends Field>(
 function buildDialog(): HTMLDialogElement {
   const { dialog: node, body } = createDialog("Connect agent");
 
+  const promptArea = document.createElement("textarea");
+  promptArea.rows = 5;
+  const promptRow = snippet("Prompt", promptArea, "prompt");
+  promptArea.classList.add("connect-prompt");
+  const command = snippet("CLI", document.createElement("input"), "cli");
   const textarea = document.createElement("textarea");
   textarea.wrap = "off";
   const json = snippet("MCP server", textarea, "mcp");
-  const command = snippet("CLI", document.createElement("input"), "cli");
-  mcp = json.snippet;
+  prompt = promptRow.snippet;
   cli = command.snippet;
+  mcp = json.snippet;
+
+  guideLink = document.createElement("a");
+  guideLink.className = "about-link";
+  guideLink.target = "_blank";
+  guideLink.rel = "noopener noreferrer";
+  guideLink.textContent = "llms.txt";
 
   const docs = document.createElement("a");
   docs.className = "about-link";
@@ -87,9 +110,13 @@ function buildDialog(): HTMLDialogElement {
   docs.rel = "noopener noreferrer";
   docs.textContent = "Agent docs";
 
+  const links = document.createElement("div");
+  links.className = "connect-links";
+  links.append(guideLink, docs);
+
   snippets = document.createElement("div");
   snippets.className = "connect";
-  snippets.append(json.node, command.node, docs);
+  snippets.append(promptRow.node, command.node, json.node, links);
 
   const notice = document.createElement("p");
   notice.className = "dialog-note";
@@ -126,7 +153,7 @@ async function copySnippet({ field, copy }: Snippet): Promise<void> {
     return;
   }
   note.textContent = "";
-  for (const other of [mcp, cli]) other.copy.textContent = "Copy";
+  for (const other of [prompt, cli, mcp]) other.copy.textContent = "Copy";
   copy.textContent = "Copied";
   clearTimeout(copiedTimer);
   copiedTimer = window.setTimeout(() => (copy.textContent = "Copy"), COPIED_MS);
@@ -136,14 +163,17 @@ async function copySnippet({ field, copy }: Snippet): Promise<void> {
 export function openConnect(): void {
   dialog ??= buildDialog();
   const url = location.href;
+  const guide = llmsUrl(url);
   const isPublic = isLobby(currentRoom().id);
+  prompt.field.value = agentPrompt(url, guide);
+  cli.field.value = inspectCommand(url);
   mcp.field.value = mcpConfig(url);
   mcp.field.rows = mcp.field.value.split("\n").length;
-  cli.field.value = inspectCommand(url);
-  for (const { copy } of [mcp, cli]) copy.textContent = "Copy";
+  guideLink.href = guide;
+  for (const { copy } of [prompt, cli, mcp]) copy.textContent = "Copy";
   note.textContent = "";
   snippets.hidden = isPublic;
   lobby.hidden = !isPublic;
   if (!dialog.open) dialog.showModal();
-  (isPublic ? newRoomButton : mcp.copy).focus();
+  (isPublic ? newRoomButton : prompt.copy).focus();
 }

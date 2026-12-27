@@ -175,9 +175,32 @@ describe("paint CLI over the relay", () => {
     ];
     for (const run of runs) {
       expect(run.code).not.toBe(0);
-      expect(run.stderr).toStartWith("paint: ");
+      expect(run.stderr).toStartWith("painternet: ");
       expect(run.stderr.trim().split("\n")).toHaveLength(1);
       expect(run.stderr).not.toContain(id);
     }
+  });
+
+  test("--skill prints public/llms.txt and its worked example applies cleanly", async () => {
+    const expected = readFileSync(join(import.meta.dir, "../../../public/llms.txt"), "utf8");
+    const flag = await paint(relay, ["--skill"]);
+    const cmd = await paint(relay, ["skill"]);
+    expect(flag.code).toBe(0);
+    expect(cmd.code).toBe(0);
+    expect(flag.stdout).toBe(expected);
+    expect(cmd.stdout).toBe(expected);
+
+    const match = expected.match(/npx -y painternet apply <<'EOF'[^\n]*\n([\s\S]*?)\nEOF/g);
+    expect(match?.length).toBeGreaterThanOrEqual(2);
+    const id = newRoomId();
+    for (const block of match ?? []) {
+      const payload = block
+        .replace(/^npx -y painternet apply <<'EOF'[^\n]*\n/, "")
+        .replace(/\nEOF$/, "");
+      const applied = await paint(relay, ["apply", id], { stdin: payload });
+      expect(applied.code).toBe(0);
+    }
+    const inspected = json(await paint(relay, ["inspect", id]));
+    expect(inspected.shapes.length).toBe(6);
   });
 });

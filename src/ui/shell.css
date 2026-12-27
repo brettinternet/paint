@@ -391,6 +391,16 @@ button[aria-disabled="true"] .icon {
   resize: none;
 }
 
+.connect-prompt {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.connect-links {
+  display: flex;
+  gap: 12px;
+}
+
 /* The status bar says it on the wide layout; phones without one show it here. */
 .connection {
   display: none;

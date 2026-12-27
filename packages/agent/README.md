@@ -11,9 +11,10 @@ painternet import [ROOM] board.paint.svg [--at x,y]
 painternet export [ROOM] --out board.paint.svg
 painternet watch [ROOM]
 painternet mcp
+painternet --skill
 ```
 
-`ROOM` is a room link or id and defaults to `PAINT_ROOM`. `PAINT_RELAY_URL` and `PAINT_SITE_URL` point it at another deployment.
+`ROOM` is a room link or id and defaults to `PAINT_ROOM`. `PAINT_RELAY_URL` and `PAINT_SITE_URL` point it at another deployment. Run `npx -y painternet --skill` (or read `https://brett.cloud/paint/llms.txt`) for the full op and shape reference.
 
 MCP client configuration:
 
