@@ -150,7 +150,7 @@ Pointer Events only. The canvas has `touch-action: none`, uses pointer capture, 
 - **Pen mode:** after the first pen event, a single finger pans instead of drawing (palm rejection).
 - **No keyboard required.** Shift-constrain has a toggle in the options well. Right-click on the palette has long-press. Delete has a button. Every shortcut has a menu item.
 - **Hit tolerance** depends on the pointer: 4 CSS px for mouse and pen, 12 CSS px for touch, independent of zoom. A shape drawn under the pointer always wins over a higher one that is merely within tolerance. Stickers, pictures, and plain text hit anywhere in their box.
-- **Hover:** a mouse or pen moving with no button held, while no gesture or pan runs, goes to the active tool. In Select it outlines the unlocked, unselected shape under the pointer in a fine navy dash on the overlay (never a tile) and shows the `move` cursor over unlocked shapes.
+- **Hover:** a mouse or pen moving with no button held, while no gesture or pan runs, goes to the active tool. In Select it outlines the unlocked, unselected shape under the pointer in a fine navy dash on the overlay (never a tile) and shows the `move` cursor over unlocked shapes. In Eraser it outlines in red the shape a tap would erase.
 - Browser gestures are off inside the app: context menu, text selection, double-tap zoom, page pinch, pull-to-refresh.
 - The text editor keeps its caret above the virtual keyboard (`visualViewport`).
 
@@ -171,6 +171,8 @@ Pointer Events only. The canvas has `touch-action: none`, uses pointer capture, 
 | Laser               | K    | Ephemeral pointer stroke in your presence color; fades out and is never stored (M7).                                                                                                                                                                                                                  |
 
 The acting color is primary for the left button, touch, and pen tip, and secondary for the right button and pen barrel button.
+
+**Eraser intent:** a press that travels less than the hit tolerance is a tap and deletes only the topmost unlocked shape under it. A drag deletes, at each point of its path, the topmost unlocked shape as the board stood before the gesture, so scrubbing a note never punches through to what lies behind it; shapes under the press point's topmost shape are spared for the whole drag, so sweeping across notes on a filled column keeps the column. Pressing on an exposed part of a shape erases it normally. Doomed shapes stay ghosted under a red marquee until release deletes them in one undo step; Esc or a pinch cancels and deletes nothing.
 
 ## UI
 

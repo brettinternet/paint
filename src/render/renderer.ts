@@ -217,6 +217,7 @@ export class Renderer {
   private cursors: readonly RemoteCursor[] = [];
   private lasers: readonly Laser[] = [];
   private overlay: readonly OverlayRect[] = [];
+  private erase: { rects: readonly Bounds[]; pending: boolean } = { rects: [], pending: false };
   private highlights: Highlight[] = [];
   private hover: Bounds | undefined;
   private reactions: ShownReaction[] = [];
@@ -275,6 +276,7 @@ export class Renderer {
     this.index = new TileIndex();
     this.drafts.clear();
     this.highlights = [];
+    this.erase = { rects: [], pending: false };
     this.bg = doc.background();
     const detachIndex = this.index.attach(doc);
     const unsubscribe = doc.subscribe(this.invalidate);
@@ -359,6 +361,16 @@ export class Renderer {
   /** World rectangles outlined with Paint's dashed marquee on the screen-space overlay. */
   setOverlay(rects: readonly OverlayRect[]): void {
     this.overlay = rects;
+    this.invalidate();
+  }
+
+  /**
+   * Shapes the eraser will remove, ghosted under a red marquee until release (`pending`), or the
+   * one a tap would erase, in a fainter red marquee.
+   */
+  setErasePreview(rects: readonly Bounds[], pending: boolean): void {
+    if (!rects.length && !this.erase.rects.length) return;
+    this.erase = { rects, pending };
     this.invalidate();
   }
 
@@ -599,6 +611,7 @@ export class Renderer {
     }
     this.drawDraftNative(drafts, viewBounds, dx, dy, k, tick);
     this.drawOverlay(dx, dy);
+    this.drawErasePreview(dx, dy);
     this.drawHighlights(dx, dy, k);
     this.drawLasers(dx, dy);
     this.drawCursors(dx, dy);
@@ -665,6 +678,22 @@ export class Renderer {
   private drawOverlay(dx: (wx: number) => number, dy: (wy: number) => number): void {
     if (this.hover) this.strokeMarquee([this.hover], "#ffffff", "#000080", dx, dy, 2);
     if (this.overlay.length) this.strokeMarquee(this.overlay, "#ffffff", "#000000", dx, dy);
+  }
+
+  /** Pending erasures as a white wash under a red-on-white marquee; a hover target as a faint marquee. */
+  private drawErasePreview(dx: (wx: number) => number, dy: (wy: number) => number): void {
+    const { rects, pending } = this.erase;
+    if (!rects.length) return;
+    const { ctx } = this;
+    if (pending) {
+      ctx.fillStyle = "rgba(255, 255, 255, 0.6)";
+      for (const b of rects)
+        ctx.fillRect(dx(b.x0), dy(b.y0), dx(b.x1) - dx(b.x0), dy(b.y1) - dy(b.y0));
+    } else {
+      ctx.globalAlpha = 0.6;
+    }
+    this.strokeMarquee(rects, "#ffffff", "#ff0000", dx, dy);
+    ctx.globalAlpha = 1;
   }
 
   /** Each remote-edit highlight as a fading navy-on-aqua marquee; draws frames while any shows. */
