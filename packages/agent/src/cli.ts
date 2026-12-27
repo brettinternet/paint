@@ -22,8 +22,8 @@ const USAGE = `Usage: painternet <command> [ROOM] [options]
 ROOM is a room link or id; it defaults to PAINT_ROOM.
 
   new [--ops FILE|-]                    create a room, optionally with initial ops
-  inspect [ROOM] [--bounds x0,y0,x1,y1] [--locked|--unlocked] [--detail summary|full]
-          [--offset N] [--limit N]
+  inspect [ROOM] [--bounds x0,y0,x1,y1] [--locked|--unlocked] [--group ID]
+          [--detail summary|full] [--offset N] [--limit N]
   apply [ROOM] [--ops FILE|-]           apply ops (default: from stdin)
   render [ROOM] --out FILE.png [--bounds x0,y0,x1,y1] [--scale N]
   import [ROOM] FILE [--at x,y]         insert a .paint.svg or .paint.json archive
@@ -129,6 +129,7 @@ async function main(argv: string[]): Promise<void> {
       limit: { type: "string" },
       locked: { type: "boolean" },
       unlocked: { type: "boolean" },
+      group: { type: "string" },
       out: { type: "string" },
       scale: { type: "string" },
       at: { type: "string" },
@@ -166,6 +167,7 @@ async function main(argv: string[]): Promise<void> {
       const args = {
         bounds: bounds(values.bounds),
         locked: values.locked ? true : values.unlocked ? false : undefined,
+        group: values.group,
         detail: values.detail,
         offset: int(values.offset, "--offset"),
         limit: int(values.limit, "--limit"),

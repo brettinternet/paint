@@ -294,6 +294,52 @@ describe("applyOps", () => {
     ).toBe(false);
   });
 
+  test("group: add, connect, and patch set and clear it; get_board reports and filters it", async () => {
+    const doc = new PaintDoc();
+    const run = async (name: string, args: unknown) => {
+      const result = await callTool(doc, name, args);
+      if (!result.ok) throw new Error(result.error);
+      return result.value as Record<string, unknown>;
+    };
+    const applied = await run("apply_ops", {
+      ops: [
+        { op: "add", ref: "a", shape: { type: "rect", x: 0, y: 0, w: 20, h: 20, group: "card" } },
+        { op: "add", ref: "b", shape: { type: "text", x: 100, y: 0, text: "b" } },
+        { op: "connect", from: "a", to: "b", group: "card" },
+      ],
+    });
+    const [a, b, line] = (applied.results as { id: string }[]).map((r) => r.id) as [
+      string,
+      string,
+      string,
+    ];
+    const ids = async (group: string) =>
+      ((await run("get_board", { group })).shapes as { id: string; group?: string }[]).map((s) => [
+        s.id,
+        s.group,
+      ]);
+    expect(await ids("card")).toEqual([
+      [a, "card"],
+      [line, "card"],
+    ]);
+
+    await run("apply_ops", {
+      ops: [
+        { op: "patch", target: b, set: { group: "card" } },
+        { op: "patch", target: line, set: { group: null } },
+      ],
+    });
+    expect((await ids("card")).map(([id]) => id)).toEqual([a, b]);
+    expect(doc.get(line)?.group).toBeUndefined();
+    expect((await callTool(doc, "get_board", { group: 1 })).ok).toBe(false);
+    for (const group of ["", "x".repeat(65), 3]) {
+      const bad = await callTool(doc, "apply_ops", {
+        ops: [{ op: "add", shape: { type: "rect", x: 0, y: 0, w: 5, h: 5, group } }],
+      });
+      expect(bad.ok).toBe(false);
+    }
+  });
+
   test("any invalid op writes nothing and names its index", () => {
     const doc = new PaintDoc();
     const keep = doc.add({ type: "rect", x: 0, y: 0, w: 10, h: 10, stroke: 0 });

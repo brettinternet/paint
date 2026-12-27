@@ -55,19 +55,20 @@ export function describeShape(shape: Shape, full: boolean): Record<string, unkno
 
 /**
  * The board in stacking order: legend, union bounds, and one page of shapes, optionally only those
- * intersecting `bounds`, listed in `ids`, and/or `locked` (true) or unlocked (false).
+ * intersecting `bounds`, listed in `ids`, `locked` (true) or unlocked (false), and/or in `group`.
  */
 export function describeBoard(doc: PaintDoc, options?: unknown): Board | Fail {
   const args = parseArgs(
     options,
-    ["bounds", "ids", "locked", "detail", "offset", "limit"],
+    ["bounds", "ids", "locked", "group", "detail", "offset", "limit"],
     "get_board",
   );
   if (isFail(args)) return args;
   const area = args.bounds === undefined ? undefined : parseBounds(args.bounds, "bounds");
   if (isFail(area)) return area;
-  const { ids, locked, detail = "summary", offset = 0, limit = DEFAULT_LIMIT } = args;
+  const { ids, locked, group, detail = "summary", offset = 0, limit = DEFAULT_LIMIT } = args;
   if (locked !== undefined && typeof locked !== "boolean") return fail("locked must be a boolean");
+  if (group !== undefined && typeof group !== "string") return fail("group must be a string");
   if (ids !== undefined && (!Array.isArray(ids) || !ids.every((id) => typeof id === "string"))) {
     return fail("ids must be an array of shape ids");
   }
@@ -83,6 +84,7 @@ export function describeBoard(doc: PaintDoc, options?: unknown): Board | Fail {
   for (const shape of doc.shapes()) {
     if (wanted && !wanted.has(shape.id)) continue;
     if (locked !== undefined && locked !== (shape.locked === true)) continue;
+    if (group !== undefined && shape.group !== group) continue;
     const b = shapeBounds(shape);
     if (area && !(b && intersects(b, area))) continue;
     matched.push(shape);

@@ -587,6 +587,10 @@ button[aria-disabled="true"] .icon {
   box-shadow: var(--raised);
 }
 
+.menu:focus {
+  outline: none;
+}
+
 .menu-separator {
   height: 0;
   margin: 3px 2px;

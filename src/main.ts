@@ -10,7 +10,7 @@ import { runCommand } from "./commands/registry";
 import { bindInput } from "./input/dom";
 import { Input } from "./input/input";
 import { startPersistence } from "./persist";
-import { screenToWorld } from "./render/camera";
+import { screenToWorld, worldToScreen } from "./render/camera";
 import { Renderer } from "./render/renderer";
 import { currentRoom, onRoomClose, onRoomOpen, startRooms } from "./room";
 import { registerTools } from "./tools";
@@ -20,6 +20,7 @@ import { bindActivity } from "./ui/activity";
 import { createAgent, registerWebMcp } from "./ui/agent";
 import { bindChat } from "./ui/chat";
 import { bindConnection } from "./ui/connection";
+import { createContextMenu } from "./ui/context-menu";
 import { bindCursors } from "./ui/cursors";
 import { authorOf, bindPresence } from "./ui/people";
 import { registerShareCommands } from "./ui/share";
@@ -66,17 +67,24 @@ const tools = registerTools({
     return screenToWorld(renderer.getCamera(), w / 2, h / 2);
   },
   pasteImage: () => pasteClipboardImage(renderer),
+  openMenu: ([wx, wy], items) => {
+    const rect = canvas.getBoundingClientRect();
+    const [sx, sy] = worldToScreen(renderer.getCamera(), wx + 0.5, wy + 0.5);
+    contextMenu.open(rect.left + sx, rect.top + sy, items);
+  },
   setEditor: (edit) => editor.show(edit),
   react: (emoji, x, y) => presence.react(emoji, x, y),
   laser: (points, start) => presence.laser(points, start),
   showMessage,
 });
 mountShell(document.getElementById("app") as HTMLElement);
+const contextMenu = createContextMenu();
 
 const canvas = document.createElement("canvas");
 const viewport = document.querySelector<HTMLElement>('[data-slot="canvas"]');
 viewport?.append(canvas);
 const renderer = new Renderer(canvas);
+renderer.onCamera(() => contextMenu.close());
 const cursors = bindCursors(canvas);
 // Share commands register first so the Room menu starts with Share / Copy link / Show QR code.
 registerShareCommands();
@@ -137,8 +145,12 @@ subscribe(() => {
   activeTool = next;
   input.cancelGesture();
   input.leave();
+  contextMenu.close();
 });
-onRoomClose(() => input.reset());
+onRoomClose(() => {
+  input.reset();
+  contextMenu.close();
+});
 
 // Networking never blocks drawing: load it after first paint and stay local if it fails.
 requestAnimationFrame(() => {

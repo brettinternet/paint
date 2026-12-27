@@ -286,8 +286,8 @@ test("placeArchiveShapes inserts centered on top as one undoable batch with fres
   const existingZ = doc.get(existingId)?.z ?? 0;
 
   const archived: NewShape[] = [
-    { type: "rect", x: 100, y: 100, w: 20, h: 20, stroke: 10 },
-    { type: "ellipse", x: 120, y: 100, w: 20, h: 20, stroke: 14 },
+    { type: "rect", x: 100, y: 100, w: 20, h: 20, stroke: 10, group: "card" },
+    { type: "ellipse", x: 120, y: 100, w: 20, h: 20, stroke: 14, group: "card" },
   ];
 
   const ids = placeArchiveShapes(doc, archived, [50, 60]);
@@ -297,6 +297,18 @@ test("placeArchiveShapes inserts centered on top as one undoable batch with fres
   const imported = ids.map((id) => doc.get(id) as Shape);
   for (const s of imported) expect(s.z).toBeGreaterThan(existingZ);
   expect(imported[1]?.z).toBeGreaterThan(imported[0]?.z ?? 0);
+
+  // Each import gets a fresh group id its members share, never joining an existing group.
+  const again = placeArchiveShapes(doc, archived).map((id) => doc.get(id)?.group);
+  const groups = [...imported.map((s) => s.group), ...again];
+  expect(groups[0]).toBe(groups[1]);
+  expect(groups[2]).toBe(groups[3]);
+  expect(new Set([...groups, "card"]).size).toBe(3);
+  for (const text of [encodeSvg(imported), encodeArchiveJson(imported)]) {
+    const parsed = parseArchive(text);
+    expect(parsed.ok && parsed.shapes.map((s) => s.group)).toEqual(groups.slice(0, 2));
+  }
+  doc.undo();
 
   // Bounding box center lands at [50, 60].
   const bounds = unionBounds(imported);

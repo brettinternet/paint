@@ -1,11 +1,11 @@
 import { commandsChanged, registerCommand } from "../commands/registry";
-import type { PaintDoc, Shape } from "../doc";
+import { type PaintDoc, regroup, type Shape } from "../doc";
 import { type Bounds, shapeBounds, unionBounds } from "../raster/shape";
 import type { OverlayRect } from "../render/renderer";
 import { mirror, pixelIcon } from "../ui/icon";
 import { getState, setState, subscribe } from "../ui/store";
 import { type DrawHost, option } from "./draw";
-import { HIT_TOLERANCE, hitTest, intersects } from "./hit";
+import { HIT_TOLERANCE, hitTest, intersects, touches } from "./hit";
 import type { Point, Tool, ToolEvent, ToolOption } from "./registry";
 
 /** What the select tool needs beyond drawing: the zoom, the hit index, and the overlay. */
@@ -23,12 +23,21 @@ export type SelectHost = DrawHost & {
   center(): Point;
   /** Optional OS clipboard image paste handler; returns whether an image was found and inserted. */
   pasteImage?: () => Promise<boolean>;
+  /** Opens the context menu at world point `at`: command ids, `"-"` for a separator. */
+  openMenu?(at: Point, items: readonly string[]): void;
 };
 
 type Gesture = {
   start: Point;
   end: Point;
+  /** Shift at the press: the tap or marquee adds to the selection. */
   shift: boolean;
+  /** Shift now: a move keeps to its longer axis. */
+  axis: boolean;
+  /** Alt at the press: a tap cycles through stacked shapes and a move drags copies. */
+  alt: boolean;
+  /** Ctrl or Cmd at the press: a drag is a marquee even from an unlocked shape. */
+  marquee: boolean;
   /** Hit tolerance and drag threshold, world px. */
   radius: number;
   hit: Shape | undefined;
@@ -165,6 +174,40 @@ const nudgeRight = [
 ];
 const nudgeDown = nudgeRight.map((_, y) => nudgeRight.map((row) => row[y]).join(""));
 
+const groupIcon = pixelIcon([
+  blank,
+  ".k.k.k.k.k.k.k..",
+  blank,
+  ".k.kkkkk.....k..",
+  "...kwwwk........",
+  ".k.kwwwk.....k..",
+  "...kwwkkkkk.....",
+  ".k.kkkkkwwk..k..",
+  "......kwwwk.....",
+  ".k....kwwwk..k..",
+  "......kkkkk.....",
+  ".k...........k..",
+  blank,
+  ".k.k.k.k.k.k.k..",
+  blank,
+  blank,
+]);
+
+const ungroupIcon = pixelIcon([
+  blank,
+  blank,
+  ".kkkkk..........",
+  ...Array<string>(3).fill(".kwwwk.........."),
+  ".kkkkk..........",
+  blank,
+  blank,
+  "........kkkkk...",
+  ...Array<string>(3).fill("........kwwwk..."),
+  "........kkkkk...",
+  blank,
+  blank,
+]);
+
 const lockIcon = pixelIcon([
   blank,
   "......kkkk......",
@@ -228,6 +271,10 @@ const DOUBLE_TAP_MS = 500;
  * A double-tap on text passes it to `editText`. Locked shapes never move: a drag from one is a
  * marquee, the marquee and Select all skip them, and a tap selects one only to inspect or unlock.
  * Edits that change the selection (move, nudge, cut, delete, duplicate) apply to its unlocked part.
+ * Selecting an unlocked shape selects its whole group; a double-tap selects just the one.
+ * Modifiers: Alt+drag moves copies, Shift during a move keeps to one axis, Ctrl/Cmd+drag always
+ * marquees, and Alt+tap cycles through the unlocked shapes stacked under the pointer. The secondary
+ * button opens the context menu instead of starting a gesture.
  */
 export function selectTool(
   host: SelectHost,
@@ -253,19 +300,42 @@ export function selectTool(
     grab: false,
   };
 
-  /** Hit tolerance in world px and the topmost shape under `event`'s pointer. */
-  const hitAt = (event: ToolEvent) => {
-    const radius = HIT_TOLERANCE[event.pointer] / host.zoom();
-    // The pointer is somewhere in pixel (x, y); its center is never more than half a pixel off.
-    const x = event.x + 0.5;
-    const y = event.y + 0.5;
+  /** Committed shapes near pixel (px, py), whose center is never more than half a pixel off. */
+  const nearAt = (px: number, py: number, radius: number) => {
+    const x = px + 0.5;
+    const y = py + 0.5;
     const near = host.query({
       x0: Math.floor(x - radius),
       y0: Math.floor(y - radius),
       x1: Math.floor(x + radius) + 1,
       y1: Math.floor(y + radius) + 1,
     });
-    return { radius, hit: hitTest(near, x, y, radius) };
+    return { near, p: [x, y] as Point };
+  };
+
+  /** Hit tolerance in world px and the topmost shape under `event`'s pointer. */
+  const hitAt = (event: ToolEvent) => {
+    const radius = HIT_TOLERANCE[event.pointer] / host.zoom();
+    const { near, p } = nearAt(event.x, event.y, radius);
+    return { radius, hit: hitTest(near, p[0], p[1], radius) };
+  };
+
+  /** The unlocked shapes under the gesture's press, topmost first. */
+  const stackAt = (g: Gesture) => {
+    const { near, p } = nearAt(g.start[0], g.start[1], g.radius);
+    return near.filter((s) => !s.locked && touches(s, p, p, g.radius)).reverse();
+  };
+
+  /** The ids of `shapes` plus every unlocked shape sharing an unlocked one's group. */
+  const withGroups = (shapes: readonly Shape[]): string[] => {
+    const ids = new Set(shapes.map((s) => s.id));
+    const groups = new Set(shapes.flatMap((s) => (!s.locked && s.group ? [s.group] : [])));
+    if (groups.size) {
+      for (const s of host.doc.shapes()) {
+        if (!s.locked && s.group && groups.has(s.group)) ids.add(s.id);
+      }
+    }
+    return [...ids];
   };
 
   /** Outlines the unlocked, unselected shape under the hover pointer; `move` over any unlocked one. */
@@ -291,7 +361,13 @@ export function selectTool(
     paintHover();
   };
 
-  const delta = (g: Gesture): Point => [g.end[0] - g.start[0], g.end[1] - g.start[1]];
+  /** The pointer's travel, along the longer axis only while Shift constrains a move. */
+  const delta = (g: Gesture): Point => {
+    const dx = g.end[0] - g.start[0];
+    const dy = g.end[1] - g.start[1];
+    if (g.mode !== "move" || !g.axis) return [dx, dy];
+    return Math.abs(dx) >= Math.abs(dy) ? [dx, 0] : [0, dy];
+  };
 
   const paintOverlay = () => {
     const g = gesture;
@@ -318,22 +394,24 @@ export function selectTool(
     const g = gesture;
     if (!g) return;
     g.end = [event.x, event.y];
+    g.axis = event.shift;
     if (g.mode === "press") {
       const [dx, dy] = delta(g);
       if (Math.hypot(dx, dy) < g.radius) return;
-      if (g.hit && !g.hit.locked) {
+      if (g.hit && !g.hit.locked && !g.marquee) {
         const { selection } = getState();
         const ids = selection.includes(g.hit.id)
           ? selection
           : g.shift
-            ? [...selection, g.hit.id]
-            : [g.hit.id];
+            ? [...selection, ...withGroups([g.hit])]
+            : withGroups([g.hit]);
         const set = new Set(ids);
         g.moving = host.doc.shapes().filter((s) => set.has(s.id) && !s.locked);
         set.clear();
         for (const s of g.moving) set.add(s.id);
         g.mode = "move";
-        host.setHidden(set);
+        // Copies leave the originals in place.
+        if (!g.alt) host.setHidden(set);
       } else {
         g.mode = "marquee";
       }
@@ -366,6 +444,8 @@ export function selectTool(
       { command: "edit.duplicate", icon: duplicateIcon },
       { command: "edit.bring-to-front", icon: frontIcon },
       { command: "edit.send-to-back", icon: backIcon },
+      { command: "edit.group", icon: groupIcon },
+      { command: "edit.ungroup", icon: ungroupIcon },
       { command: "edit.delete", icon: deleteIcon },
       { command: "edit.nudge-left", icon: pixelIcon(mirror(nudgeRight)) },
       { command: "edit.nudge-up", icon: pixelIcon([...nudgeDown].reverse()) },
@@ -394,10 +474,17 @@ export function selectTool(
     down(event) {
       endHover();
       if (event.button === "eraser") return;
+      if (event.button === "secondary") {
+        openMenu(event);
+        return;
+      }
       gesture = {
         start: [event.x, event.y],
         end: [event.x, event.y],
         shift: event.shift,
+        axis: event.shift,
+        alt: event.alt,
+        marquee: event.ctrl || event.meta,
         ...hitAt(event),
         mode: "press",
         moving: [],
@@ -420,6 +507,10 @@ export function selectTool(
       lastTap = undefined;
       if (g.mode === "move") {
         const [dx, dy] = delta(g);
+        if (g.alt && (dx || dy)) {
+          place(g.moving, dx, dy);
+          return;
+        }
         if (dx || dy) {
           const { doc } = host;
           doc.batch(() => {
@@ -429,11 +520,10 @@ export function selectTool(
         select(g.moving.map((s) => s.id));
       } else if (g.mode === "marquee") {
         const b = span(g.start, g.end);
-        const hits = host
-          .query(b)
-          .filter((s) => !s.locked && intersects(s, b))
-          .map((s) => s.id);
+        const hits = withGroups(host.query(b).filter((s) => !s.locked && intersects(s, b)));
         select(g.shift ? [...new Set([...selection, ...hits])] : hits);
+      } else if (g.alt && cycle(g, selection)) {
+        return;
       } else if (g.hit) {
         const id = g.hit.id;
         const now = performance.now();
@@ -443,14 +533,78 @@ export function selectTool(
           editText(g.hit);
           return;
         }
-        if (!g.shift) select([id]);
-        else if (selection.includes(id)) select(selection.filter((s) => s !== id));
-        else select([...selection, id]);
+        // A double-tap drills into a group: just the shape tapped.
+        const ids = double ? [id] : withGroups([g.hit]);
+        if (!g.shift) select(ids);
+        else if (selection.includes(id)) select(selection.filter((s) => !ids.includes(s)));
+        else select([...new Set([...selection, ...ids])]);
       } else if (!g.shift) {
         select([]);
       }
     },
     cancel: end,
+  };
+
+  /**
+   * Alt+tap: when the selection is one of the shapes stacked under the press (with its group),
+   * selects the next one down that would change it, wrapping to the top; otherwise the topmost.
+   * Returns false, leaving the tap to the usual rules, when no unlocked shape is under it.
+   */
+  const cycle = (g: Gesture, selection: readonly string[]): boolean => {
+    const stack = stackAt(g);
+    if (!stack.length) return false;
+    const same = (ids: readonly string[]) =>
+      ids.length === selection.length && ids.every((id) => selection.includes(id));
+    const sets = stack.map((s) => withGroups([s]));
+    const current = sets.findIndex(same);
+    let next = 0;
+    if (current >= 0) {
+      for (let i = 1; i < sets.length; i++) {
+        const j = (current + i) % sets.length;
+        if (!same(sets[j] as string[])) {
+          next = j;
+          break;
+        }
+      }
+    }
+    select(sets[next] as string[]);
+    return true;
+  };
+
+  /**
+   * The secondary button: selects what it pressed (an unlocked shape outside the selection with its
+   * group; a locked shape alone; nothing on empty canvas) and opens the menu for it.
+   */
+  const openMenu = (event: ToolEvent) => {
+    if (!host.openMenu) return;
+    if (gesture) end();
+    const { hit } = hitAt(event);
+    const { selection } = getState();
+    const lockedCount = host.doc.shapes().filter((s) => s.locked).length;
+    let items: string[];
+    if (hit?.locked) {
+      select([hit.id]);
+      items = ["edit.lock", ...(lockedCount > 1 ? ["edit.unlock-all"] : [])];
+    } else if (hit) {
+      if (!selection.includes(hit.id)) select(withGroups([hit]));
+      items = [
+        "edit.cut",
+        "edit.copy",
+        "edit.duplicate",
+        "edit.delete",
+        "-",
+        "edit.bring-to-front",
+        "edit.send-to-back",
+        "-",
+        ...(canGroup() ? ["edit.group"] : []),
+        ...(canUngroup() ? ["edit.ungroup"] : []),
+        "edit.lock",
+      ];
+    } else {
+      select([]);
+      items = ["edit.paste", "edit.select-all", ...(lockedCount ? ["-", "edit.unlock-all"] : [])];
+    }
+    host.openMenu([event.x, event.y], items);
   };
 
   // The selection lasts while the tool does and never names a deleted shape.
@@ -472,6 +626,13 @@ export function selectTool(
   const editableShapes = () => selectedShapes().filter((s) => !s.locked);
   const editable = () => !gesture && editableShapes().length > 0;
   const lockedSelected = () => selectedShapes().some((s) => s.locked);
+  /** Two or more unlocked shapes are selected and they are not already exactly one group. */
+  const canGroup = () => {
+    const shapes = editableShapes();
+    const first = shapes[0]?.group;
+    return !gesture && shapes.length > 1 && !(first && shapes.every((s) => s.group === first));
+  };
+  const canUngroup = () => !gesture && selectedShapes().some((s) => s.group !== undefined);
 
   /** Copied shapes in stacking order; kept across rooms for the life of the tab. */
   let clipboard: Shape[] = [];
@@ -482,12 +643,15 @@ export function selectTool(
   /** The undo step the last nudge made or joined, and when. */
   let lastNudge: { step: unknown; time: number } | undefined;
 
-  /** Adds copies of `shapes` moved by (dx, dy) with new ids on top, as one step, and selects them. */
+  /**
+   * Adds copies of `shapes` moved by (dx, dy) with new ids and group ids on top, as one step, and
+   * selects them.
+   */
   const place = (shapes: readonly Shape[], dx: number, dy: number) => {
     const { doc } = host;
     const ids: string[] = [];
     doc.batch(() => {
-      for (const { id, z, ...fields } of shapes) {
+      for (const { id, z, ...fields } of regroup(shapes)) {
         ids.push(doc.add({ ...fields, x: fields.x + dx, y: fields.y + dy }));
       }
     });
@@ -707,6 +871,38 @@ export function selectTool(
           run: () => nudge(dx * STEP, dy * STEP),
         });
       }
+      registerCommand({
+        id: "edit.group",
+        label: "Group",
+        hint: "Joins the selection so it selects and moves as one.",
+        menu: "Edit",
+        separator: true,
+        shortcut: "Ctrl+G",
+        enabled: canGroup,
+        run: () => {
+          const { doc } = host;
+          const group = crypto.randomUUID();
+          doc.batch(() => {
+            for (const s of editableShapes()) doc.patch(s.id, { group });
+          });
+        },
+      });
+      registerCommand({
+        id: "edit.ungroup",
+        label: "Ungroup",
+        hint: "Splits the selection's groups back into separate shapes.",
+        menu: "Edit",
+        shortcut: "Ctrl+Shift+G",
+        enabled: canUngroup,
+        run: () => {
+          const { doc } = host;
+          doc.batch(() => {
+            for (const s of selectedShapes()) {
+              if (s.group !== undefined) doc.patch(s.id, { group: undefined });
+            }
+          });
+        },
+      });
       registerCommand({
         id: "edit.lock",
         get label() {

@@ -19,7 +19,7 @@ npx -y painternet render --out /tmp/board.png # render PNG to visually verify yo
 All commands print JSON to stdout and one-line errors to stderr:
 
 - `npx -y painternet new [--ops FILE|-]` — create a private room, prints `{ "url": "..." }`
-- `npx -y painternet inspect [ROOM] [--bounds x0,y0,x1,y1] [--locked|--unlocked] [--detail summary|full] [--offset N] [--limit N]` — `--locked` / `--unlocked` list only locked or unlocked shapes
+- `npx -y painternet inspect [ROOM] [--bounds x0,y0,x1,y1] [--locked|--unlocked] [--group ID] [--detail summary|full] [--offset N] [--limit N]` — `--locked` / `--unlocked` list only locked or unlocked shapes; `--group ID` lists only that group's members
 - `npx -y painternet apply [ROOM] [--ops FILE|-]` — ops from a file or stdin (array or `{ "ops": [...] }`)
 - `npx -y painternet render [ROOM] --out FILE.png [--bounds x0,y0,x1,y1] [--scale 1..4]`
 - `npx -y painternet import [ROOM] FILE [--at x,y]` — insert `.paint.svg` or `.paint.json`
@@ -30,10 +30,10 @@ All commands print JSON to stdout and one-line errors to stderr:
 ## Recommended workflow
 
 1. Run `inspect` first to see existing shapes, their `bounds`, and available `stickers` so new work does not overlap existing drawings.
-2. Group related shapes into one `apply` call (up to 500 ops = one atomic undo step; if any op is invalid, nothing is written and the error names the op index).
+2. Batch related shapes into one `apply` call (up to 500 ops = one atomic undo step; if any op is invalid, nothing is written and the error names the op index).
 3. Use `"ref"` on earlier `add` ops so later `connect`, `patch`, or `remove` ops in the same batch can reference them.
-4. For template scaffolding (columns, frames, headers, diagram containers), add `"locked": true` so people cannot drag, marquee-select, or erase it by accident while they work on top. Prefer outline-only rects (omit `fill`) when the interior would match the canvas background.
-5. Run `render --out /tmp/board.png` (pass `--bounds` from `affectedBounds` if the board is large) and view the image to check layout, spacing, and text fit.
+4. For template scaffolding (columns, frames, headers, diagram containers), add `"locked": true` so people cannot drag, marquee-select, or erase it by accident while they work on top. . Give the parts of one multi-part component (a column's border + header bar + icon + title, a card, a labeled box) the same `"group"` id so people click, drag, and copy it as one piece; use a new id per component (e.g. `"col-todo"`, `"card-3"`).
+6. Run `render --out /tmp/board.png` (pass `--bounds` from `affectedBounds` if the board is large) and view the image to check layout, spacing, and text fit.
 
 ## Coordinates, colors, and text
 
@@ -52,21 +52,22 @@ All commands print JSON to stdout and one-line errors to stderr:
   - `text`: `text`, `stroke`?, `scale`?: `1..4`, `font`?: `"classic" | "sans" | "serif" | "mono"`, `anchor`?: `"center"` (centers box on `(x, y)`). Add `fill` + `w` (wrap width) for a sticky note.
   - `sticker`: `sticker` (an id returned by `inspect`), `scale`?: `1..4`
   - Every type also takes `locked`?: `true` — protects the shape from canvas drags, the marquee, and the eraser (people unlock with Edit → Unlock). `inspect` reports `"locked": true`; `apply` ops are never blocked by it.
-- **`connect`**: `{ "op": "connect", "from": "ref-or-id", "to": "ref-or-id", "arrow"?: "end", "stroke"?, "width"?, "locked"?, "ref"? }` — static line between shape boundaries (if you later move a shape, remove and reconnect).
-- **`patch`**: `{ "op": "patch", "target": "ref-or-id", "set"?: { ...fields }, "order"?: "front" | "back" }` — `null` clears an optional field (`type` and `points` are immutable). `"locked": true` locks a shape; `false` or `null` unlocks it.
+  - Every type also takes `group`?: a 1–64 character id shared by the parts of one component; people then select, move, and copy them together (double-click picks one part, Edit → Ungroup splits them). `inspect` reports `"group"`; copies made by `import`, paste, or duplicate get a fresh group id.
+- **`connect`**: `{ "op": "connect", "from": "ref-or-id", "to": "ref-or-id", "arrow"?: "end", "stroke"?, "width"?, "locked"?, "group"?, "ref"? }` — static line between shape boundaries (if you later move a shape, remove and reconnect).
+- **`patch`**: `{ "op": "patch", "target": "ref-or-id", "set"?: { ...fields }, "order"?: "front" | "back" }` — `null` clears an optional field (`type` and `points` are immutable). `"locked": true` locks a shape; `false` or `null` unlocks it. `"group": "id"` joins a group; `null` removes the shape from its group.
 - **`remove`**: `{ "op": "remove", "targets": ["ref-or-id", ...] }`
 - **`set_background`**: `{ "op": "set_background", "color": "White" }`
 
-### Example: two labeled boxes connected by an arrow
+### Example: two grouped labeled boxes connected by an arrow
 
 ```sh
 npx -y painternet apply <<'EOF'
 {
   "ops": [
-    { "op": "add", "ref": "a", "shape": { "type": "rect", "x": 0, "y": 0, "w": 120, "h": 48, "stroke": "Navy", "fill": "Yellow", "width": 2 } },
-    { "op": "add", "shape": { "type": "text", "x": 60, "y": 24, "text": "Start", "anchor": "center" } },
-    { "op": "add", "ref": "b", "shape": { "type": "ellipse", "x": 200, "y": 0, "w": 120, "h": 48, "stroke": "Teal", "fill": "Aqua", "width": 2 } },
-    { "op": "add", "shape": { "type": "text", "x": 260, "y": 24, "text": "Done", "anchor": "center" } },
+    { "op": "add", "ref": "a", "shape": { "type": "rect", "x": 0, "y": 0, "w": 120, "h": 48, "stroke": "Navy", "fill": "Yellow", "width": 2, "group": "start" } },
+    { "op": "add", "shape": { "type": "text", "x": 60, "y": 24, "text": "Start", "anchor": "center", "group": "start" } },
+    { "op": "add", "ref": "b", "shape": { "type": "ellipse", "x": 200, "y": 0, "w": 120, "h": 48, "stroke": "Teal", "fill": "Aqua", "width": 2, "group": "done" } },
+    { "op": "add", "shape": { "type": "text", "x": 260, "y": 24, "text": "Done", "anchor": "center", "group": "done" } },
     { "op": "connect", "from": "a", "to": "b", "arrow": "end", "stroke": "Navy", "width": 2 }
   ]
 }

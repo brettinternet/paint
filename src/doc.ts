@@ -83,7 +83,35 @@ export type Shape = {
   by?: Author;
   /** Immune to canvas gestures (drag, marquee, eraser); stored only when true. */
   locked?: true;
+  /** Shapes sharing this id select and move together; 1 to `MAX_GROUP` characters. */
+  group?: string;
 };
+
+/** Longest group id, in UTF-16 units. */
+export const MAX_GROUP = 64;
+
+const isGroup = (value: unknown): value is string =>
+  typeof value === "string" && value.length > 0 && value.length <= MAX_GROUP;
+
+/**
+ * `shapes` with each group id replaced by a fresh one shared by the same members, so copies form
+ * their own groups instead of joining the originals'. A group with one member here is dropped.
+ */
+export function regroup<T extends { group?: string }>(shapes: readonly T[]): T[] {
+  const members = new Map<string, number>();
+  for (const { group } of shapes) if (group) members.set(group, (members.get(group) ?? 0) + 1);
+  const fresh = new Map<string, string>();
+  return shapes.map((shape) => {
+    if (shape.group === undefined) return shape;
+    if (members.get(shape.group) === 1) {
+      const { group: _, ...rest } = shape;
+      return rest as T;
+    }
+    const id = fresh.get(shape.group) ?? crypto.randomUUID();
+    fresh.set(shape.group, id);
+    return { ...shape, group: id };
+  });
+}
 
 /** Fields supplied when adding a shape; `id` defaults to a random UUID and `z` to max + 1. */
 export type NewShape = Omit<Shape, "id" | "z"> & { id?: string };
@@ -134,6 +162,7 @@ export const SHAPE_KEYS = [
   "image",
   "by",
   "locked",
+  "group",
 ] as const;
 const INTEGER_KEYS: ReadonlySet<string> = new Set(["z", "x", "y", "w", "h"]);
 const KNOWN_SHAPE_FIELDS: ReadonlySet<string> = new Set(["type", ...SHAPE_KEYS]);
@@ -498,6 +527,8 @@ function readShape(id: string, map: ShapeMap): Shape {
     const value = key === "by" ? parseAuthor(map.get(key)) : map.get(key);
     if (key === "locked") {
       if (value === true) shape.locked = true;
+    } else if (key === "group") {
+      if (isGroup(value)) shape.group = value;
     } else if (value !== undefined) shape[key] = value;
   }
   return shape as Shape;
@@ -535,6 +566,11 @@ export function validateShape(raw: Record<string, unknown>): NewShape | undefine
     if (key === "locked") {
       // Like attribution, a malformed lock is dropped rather than invalidating the shape.
       if (value === true) out.locked = true;
+      continue;
+    }
+    if (key === "group") {
+      // Likewise a malformed group is dropped; the shape stays, ungrouped.
+      if (isGroup(value)) out.group = value;
       continue;
     }
     if (!fieldFits(key, value, type)) return undefined;
