@@ -1,12 +1,12 @@
 ---
 id: PAINT-43
 title: In-browser agent surface (window.paint API and WebMCP)
-status: todo
+status: done
 labels: [ui, tools, sync]
 milestone: m-8
 blocked_by: [PAINT-42]
 created: 2026-12-26T22:19:56Z
-updated: 2026-12-26T23:02:45Z
+updated: 2026-12-27T00:52:08Z
 ---
 
 Expose the agent core (PAINT-42) inside the running app, in production builds, so an agent attached to a tab can act there. This is the only agent surface that works in every room, including `#room=public` and pure peer-to-peer or offline sessions, because it rides the tab's own document and transports.
@@ -78,15 +78,24 @@ SPEC.md "Agents": an in-browser subsection (the contract, the session tools, the
 
 ## Acceptance criteria
 
-- [ ] A production build exposes window.paint with exactly v, tools, and call; call runs the seven canonical tools and get_view, set_view, get_selection, set_selection, get_identity, and set_identity against the current room, follows a hash room switch, and rejects with the tool's error message on failure. Verify: mise exec -- bun test src/ui/agent.test.ts && mise exec -- task device:check -- api
-- [ ] apply_ops and import_archive are each one step on the tab's undo stack (a single Ctrl+Z reverts a multi-shape apply_ops, and redo restores it) and show one status message; undo and redo work through call; view, selection, and identity calls leave the undo stack unchanged; the public lobby refuses set_background. Verify: mise exec -- bun test src/ui/agent.test.ts && mise exec -- task device:check -- api
-- [ ] render_board through call returns a PNG from the app's exact renderer, with approximate empty while smooth-font text and a picture are on the board. Verify: mise exec -- task device:check -- api
-- [ ] With document.modelContext present, every tool except render_board and set_identity is registered with readOnlyHint and untrustedContentHint and executes through the same dispatcher; a read-only result over 256 KB is refused with guidance and a mutating result never is; without the API, or when registration rejects, startup raises no error and logs nothing. Verify: mise exec -- bun test src/ui/agent.test.ts
-- [ ] Identity carries agent: true through identityOf and the who user state; a peer with it shows the bot icon in the People list, the Room menu, and its cursor tag; set_identity changes the session identity without writing localStorage, and a later manual Set name plus reload restores no agent flag. Verify: mise exec -- bun test src/sync/presence.test.ts src/ui/agent.test.ts && mise exec -- task device:check -- api
-- [ ] SPEC.md and README.md document window.paint, the session tools, the agent marker, and the WebMCP status. Verify: rg -n "window\.paint" SPEC.md README.md
+- [x] A production build exposes window.paint with exactly v, tools, and call; call runs the seven canonical tools and get_view, set_view, get_selection, set_selection, get_identity, and set_identity against the current room, follows a hash room switch, and rejects with the tool's error message on failure. Verify: mise exec -- bun test src/ui/agent.test.ts && mise exec -- task device:check -- api
+  Evidence: ran 4d921eaf2f6a: sh -c 'mise exec -- bun test src/sync/presence.test.ts src/ui/agent.test.ts && mise exec -- task device:check -- api'
+- [x] apply_ops and import_archive are each one step on the tab's undo stack (a single Ctrl+Z reverts a multi-shape apply_ops, and redo restores it) and show one status message; undo and redo work through call; view, selection, and identity calls leave the undo stack unchanged; the public lobby refuses set_background. Verify: mise exec -- bun test src/ui/agent.test.ts && mise exec -- task device:check -- api
+  Evidence: ran 4d921eaf2f6a: sh -c 'mise exec -- bun test src/sync/presence.test.ts src/ui/agent.test.ts && mise exec -- task device:check -- api'
+- [x] render_board through call returns a PNG from the app's exact renderer, with approximate empty while smooth-font text and a picture are on the board. Verify: mise exec -- task device:check -- api
+  Evidence: ran 4d921eaf2f6a: sh -c 'mise exec -- bun test src/sync/presence.test.ts src/ui/agent.test.ts && mise exec -- task device:check -- api'
+- [x] With document.modelContext present, every tool except render_board and set_identity is registered with readOnlyHint and untrustedContentHint and executes through the same dispatcher; a read-only result over 256 KB is refused with guidance and a mutating result never is; without the API, or when registration rejects, startup raises no error and logs nothing. Verify: mise exec -- bun test src/ui/agent.test.ts
+  Evidence: ran 4d921eaf2f6a: mise exec -- bun test src/ui/agent.test.ts
+- [x] Identity carries agent: true through identityOf and the who user state; a peer with it shows the bot icon in the People list, the Room menu, and its cursor tag; set_identity changes the session identity without writing localStorage, and a later manual Set name plus reload restores no agent flag. Verify: mise exec -- bun test src/sync/presence.test.ts src/ui/agent.test.ts && mise exec -- task device:check -- api
+  Evidence: ran 4d921eaf2f6a: sh -c 'mise exec -- bun test src/sync/presence.test.ts src/ui/agent.test.ts && mise exec -- task device:check -- api'
+- [x] SPEC.md and README.md document window.paint, the session tools, the agent marker, and the WebMCP status. Verify: rg -n "window\.paint" SPEC.md README.md
+  Evidence: ran 4d921eaf2f6a: rg -n 'window\.paint' SPEC.md README.md
 
 ## Definition of done
 
-- [ ] task ci passes on the final commit
-- [ ] Every checked acceptance criterion has recorded verification evidence
-- [ ] No test was deleted, skipped, or weakened
+- [x] task ci passes on the final commit
+  Evidence: ran 4d921eaf2f6a: mise exec -- task ci
+- [x] Every checked acceptance criterion has recorded verification evidence
+  Evidence: ran 4d921eaf2f6a: sh -c 'bl proof PAINT-43 --json | jq -e "[.data.entries[] | select(.list==\"criteria\")] | length > 0 and all(.checked and .proof.kind==\"ran\" and .proof.state==\"current\")"'
+- [x] No test was deleted, skipped, or weakened
+  Evidence: ran 4d921eaf2f6a: sh -c '! git diff main...HEAD -- "*.test.ts" | rg -n "^-[^-]|\.skip\(|\.only\(|test\.todo"'
