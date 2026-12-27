@@ -16,9 +16,10 @@
 //   api        `window.paint` in the production build (`vite preview`, offline): exactly v, tools,
 //              and call, one undo step per apply_ops, the exact renderer, the lobby's locked
 //              background; then two dev clients: the agent marker reaches the other's People list
-//              and Room menu, and Set name plus a reload restores no agent flag; Help → Connect
-//              agent carries the room link in its snippets, and on the Public Canvas a notice
-//              opens a new private room
+//              and Room menu, and Set name plus a reload restores no agent flag; Room → Activity…
+//              lists the agent's batch, Show frames it, and Select plus Delete removes it;
+//              Help → Connect agent carries the room link in its snippets, and on the Public
+//              Canvas a notice opens a new private room
 //   headless   the `paint` CLI and a Chromium tab (`?p2p=off`) on one room through a local relay
 //              (`--var DEV:true`): shapes the CLI applies appear in the tab, and a stroke drawn
 //              in the tab appears in `paint inspect`; then `paint mcp` in the room counts as a
@@ -710,6 +711,79 @@ async function apiIdentityCheck(browser: Browser, origin: string): Promise<strin
       `after reload: ${JSON.stringify(reloaded)}, stored ${await stored()}`,
     );
     return "bot icon in the other's People list and Room menu; Set name plus reload restored no agent flag";
+  } finally {
+    await Promise.all(contexts.map((context) => context.close()));
+  }
+}
+
+/**
+ * Room → Activity… on the receiving client: an agent peer's batch is listed with the bot icon,
+ * Show brings it into view, and Select plus one Delete removes the whole batch on both clients.
+ */
+async function apiActivityCheck(browser: Browser, origin: string): Promise<string> {
+  const { url } = roomUrl(origin);
+  const contexts = await Promise.all([
+    browser.newContext(),
+    browser.newContext({ viewport: { width: 1024, height: 768 } }),
+  ]);
+  try {
+    const [a, b] = await Promise.all(
+      contexts.map((context, i) => openClient(context, `client ${i + 1}`, url())),
+    );
+    assert(a && b, "two clients");
+    await agentCall(a.client, "set_identity", { name: "Robo", agent: true });
+    await until(
+      "both to count two people",
+      async () => (await peopleCount(a.client)) === 2 && (await peopleCount(b.client)) === 2,
+      PEER_MS,
+      () => Promise.all([a, b].map(({ client }) => connection(client))),
+    );
+    // Remote batches right after someone arrives count as catch-up sync (CATCHUP_MS).
+    await b.page.waitForTimeout(2500);
+    const applied = await agentCall(a.client, "apply_ops", DIAGRAM);
+    assert(!applied.error, `apply_ops: ${applied.error}`);
+    await expectShapes(b.client, 4, "the agent's diagram arrives");
+    await agentCall(b.client, "set_view", { center: [5000, 5000] });
+
+    const dialog = b.page.locator('dialog[aria-label="Activity"]');
+    const open = async () => {
+      await b.page.locator(".menu-title", { hasText: "Room" }).click();
+      await b.page.locator('.menu-item[data-command="room.activity"]').click();
+      await until("the Activity dialog", () => dialog.isVisible());
+    };
+    await open();
+    const row = dialog.locator(".activity-row").first();
+    const text = await row.textContent();
+    assert(
+      (await dialog.locator(".activity-row").count()) === 1 &&
+        text?.includes("Robo") &&
+        text.includes("added 4 shapes") &&
+        (await row.locator(".activity-who img.icon").count()) === 1,
+      `Activity row: ${text}`,
+    );
+    const shot = join(tmpdir(), `paint-device-check-activity-${Date.now()}.png`);
+    await b.page.screenshot({ path: shot });
+    await row.getByRole("button", { name: "Show" }).click();
+    assert(!(await dialog.isVisible()), "Show left the dialog open");
+    const { bounds } = await agentCall<{
+      bounds: { x0: number; y0: number; x1: number; y1: number };
+    }>(b.client, "get_view");
+    assert(
+      bounds.x0 <= 0 && bounds.y0 <= 0 && bounds.x1 >= 320 && bounds.y1 >= 48,
+      `Show: view ${JSON.stringify(bounds)}`,
+    );
+
+    await open();
+    await row.getByRole("button", { name: "Select" }).click();
+    const selected = await agentCall<{ ids: string[] }>(b.client, "get_selection");
+    assert(
+      JSON.stringify([...selected.ids].sort()) === JSON.stringify(await shapeIds(b.client)),
+      `Select: ${JSON.stringify(selected)}`,
+    );
+    await b.page.keyboard.press("Delete");
+    await expectShapes(b.client, 0, "one Delete removes the batch");
+    await expectShapes(a.client, 0, "the removal reaches the agent");
+    return `agent batch listed with the bot icon; Show framed it; Select plus Delete removed all 4; screenshot ${shot}`;
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
   }
@@ -1605,6 +1679,9 @@ try {
       await run("api production", async () => apiProductionCheck(await launch("chromium")));
       await run("api identity", async () =>
         apiIdentityCheck(await launch("chromium"), server.origin),
+      );
+      await run("api activity", async () =>
+        apiActivityCheck(await launch("chromium"), server.origin),
       );
       await run("api connect", async () =>
         apiConnectCheck(await launch("chromium"), server.origin),
