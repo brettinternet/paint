@@ -61,7 +61,8 @@ It is a blind append-only log, not a Yjs peer:
 - One hibernating WebSocket per client: `hello {after: seq}` returns later entries, `append {blob}` stores and forwards, `snapshot {upto, blob}` replaces everything at or below `upto`. Clients compact the log by uploading a snapshot when the tail grows.
 - Only committed document updates go through it, about one message per stroke. Cursors and in-progress strokes stay peer to peer.
 - Why not server-side Yjs: the free plan allows about 10 ms of CPU per invocation and 2 MB per storage row. Rebuilding and merging a large board on every wake does not fit, and the server would have to read drawings.
-- Limits: 8 MB per room, 32 sockets per room, per-socket rate limit, storage deleted 30 days after the last write. Requests from other origins are refused.
+- Limits: 8 MB per room, 32 sockets per room, per-socket rate limit, storage deleted 30 days after the last write.
+- Origins: a room upgrade with no `Origin` header is accepted (a non-browser client, such as the headless agent); one whose `Origin` is not the site's (or, under `relay:dev`, a localhost one) is refused with 403, including the literal `null`. Browsers set `Origin` and pages cannot forge it, so the check keeps other websites off the relay; a non-browser client could always send any `Origin`, so refusing an absent one protected nothing. `/turn` stays restricted to allowed origins.
 - What it sees: derived room names, IP addresses, blob sizes, and timing. Never a room id, a key, or a drawing.
 - Free-plan ceilings, shared by every room: 100,000 Durable Object requests a day (a socket open is one; incoming messages may count 20 to 1), 100,000 SQLite rows written a day, 13,000 GB-s of duration a day, 5 GB stored. Past a ceiling the relay errors until 00:00 UTC, and the app falls back to peer to peer.
 - `GET /turn` mints 24-hour Cloudflare TURN credentials for the client's `turnConfig`: same origin check, 10 requests a minute per IP, 503 without the TURN secrets. The client fetches it before each join with a 2 s timeout and otherwise joins with STUN only. With a relay, "can't reach" shows only when a peer fails with TURN configured; `?ice=relay` forces every peer connection through TURN.
@@ -310,6 +311,16 @@ Session tools, which never touch the document or its history:
 
 **WebMCP** (progressive enhancement). When `document.modelContext` exists, every tool but `render_board` (a browser agent sees the viewport) and `set_identity` (WebMCP is the delegate's context) is registered with `readOnlyHint` from `readOnly` and `untrustedContentHint` on tools that return board content. `execute` runs the same dispatcher as `call` and returns its JSON text; a read-only result over 256 KB is refused with how to narrow it, a mutating one never is. When the API is absent or registration rejects, nothing happens. WebMCP is a Chrome origin trial: `index.html` carries the WebMCP origin trial token for `https://brett.cloud`, which expires on 2027-05-25; renew it before then. Forks have their own origin and no token, so the feature detection above stays the fallback.
 
+### Headless (`packages/agent/`)
+
+The `paint` CLI and MCP stdio server join a private room as an independent actor with no browser and no WebRTC, over the encrypted relay. One ESM file for Node 22+ and Bun (`task agent:build`), using only web-standard globals plus `node:util`, `node:fs`, and stdio; `yjs` and the MCP SDK stay external dependencies.
+
+- **Rooms.** A room argument is a link or a bare id, read like the browser reads the hash; it defaults to `PAINT_ROOM`. Ids a browser would replace (empty, over 128 characters) and `public` (peer to peer only) are refused. `PAINT_RELAY_URL` and `PAINT_SITE_URL` override the relay and the site printed in links. The id appears only in the output of `new` and `create_room`, never in errors or logs.
+- **Sessions.** A session replays the room's log from seq 0 read-only (`openRelay({ readOnly: true })`, 15 s to reach the relay), then builds its `PaintDoc`, so it never overwrites the room's `meta.v`. Reads write nothing to the log, whatever it holds. Before its first mutation a session calls `enableWrites()`; after each it awaits `flush()`, so success means stored. A one-shot command then awaits `idle()` (30 s) and closes. When `flush` fails the edit exists only in that session: it is discarded and the call reports "Not stored: the room is full" or "Not confirmed: inspect the room before retrying".
+- **CLI.** `paint new [--ops FILE|-]`, `inspect`, `apply`, `render --out FILE.png`, `import FILE [--at x,y]`, `export --out FILE`, `watch` (JSONL of other actors' changes: `{ added, changed, removed, background? }`), and `mcp`. JSON on stdout, one-line errors on stderr, non-zero exit on failure.
+- **MCP (`paint mcp`).** The low-level server of the official SDK over stdio with the raw schemas from `TOOLS`: the seven tools, each with an optional `room`, plus `create_room({ ops? })` and `wait_for_change({ room?, timeoutMs? })` (changes since it last returned for that room; default 30 s, max 120 s). `render_board` returns an image block and its metadata; a read-only text result over 256 KB is refused with how to narrow it; a failed tool returns `isError`. Sessions are kept per room and close after 10 minutes idle, taking their undo history; on stdin close or SIGTERM, writers finish sending first.
+- **Presence.** None yet: the agent does not appear in the People list.
+
 ## Performance budgets
 
 Measured on a seeded 5,000-shape board at 390×844, DPR 3, 4× CPU throttle:
@@ -353,6 +364,7 @@ src/
   ui/              shell, command registry, menus, palette, dialogs, status
   agent/           DOM-free agent core: board inspection, atomic ops, render, archives, tool definitions
 relay/             Cloudflare Worker and Durable Object (M6)
+packages/agent/    headless `paint` CLI and MCP server over the relay
 public/            icons, fonts, Open Graph image, manifest
 .github/workflows/ pages.yml, relay.yml
 ```

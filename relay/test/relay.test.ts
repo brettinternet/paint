@@ -272,6 +272,12 @@ describe("lifecycle", () => {
     res.webSocket?.close();
   });
 
+  it("answers a client's close, so the client need not wait out its close timeout", async () => {
+    const a = await connect(roomName());
+    a.ws.close(1000, "bye");
+    expect((await a.waitClosed()).code).toBe(1000);
+  });
+
   it("stores only seq, timestamp, and the client's ciphertext", async () => {
     const room = roomName();
     const a = await connect(room);

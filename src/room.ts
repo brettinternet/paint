@@ -64,11 +64,16 @@ export function formatHash(params: ReadonlyMap<string, string>): string {
   return `#${parts.join("&")}`;
 }
 
+/** Whether a browser joins `id` as given; it replaces any other with a fresh room. */
+export function isRoomId(id: string | undefined): id is string {
+  return id !== undefined && id.length > 0 && id.length <= MAX_ID_LENGTH;
+}
+
 /** The room a hash names. Without a usable id, a new one and the hash to replace the URL with. */
 export function roomFromHash(hash: string): { id: string; replace?: string } {
   const params = parseHash(hash);
   const id = params.get("room");
-  if (id && id.length <= MAX_ID_LENGTH) return { id };
+  if (isRoomId(id)) return { id };
   const fresh = newRoomId();
   params.set("room", fresh);
   return { id: fresh, replace: formatHash(params) };

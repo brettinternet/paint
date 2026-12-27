@@ -126,6 +126,14 @@ export class Room extends DurableObject<Cloudflare.Env> {
     if (error !== undefined) send(ws, { type: "error", code: error });
   }
 
+  // Completes the closing handshake: without a reply, a client waits out its close timeout
+  // (10 s in Node and Bun) before its process can exit.
+  override webSocketClose(ws: WebSocket, code: number): void {
+    try {
+      ws.close(code === 1005 || code === 1006 ? 1000 : code);
+    } catch {}
+  }
+
   override async alarm(): Promise<void> {
     await this.ctx.storage.deleteAll();
     this.#bytes = 0;
