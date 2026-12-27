@@ -1,11 +1,11 @@
 ---
 id: PAINT-59
 title: Intent-aware Eraser (drag threshold, occlusion and background shielding, and pending-erase preview)
-status: todo
+status: done
 labels: [tools, render, ui]
 blocked_by: [PAINT-58]
 created: 2026-12-27T03:22:30Z
-updated: 2026-12-27T03:22:30Z
+updated: 2026-12-27T04:25:50Z
 ---
 
 Make the Eraser tool anticipate user intent when erasing objects stacked on top of other objects (such as sticky notes or strokes sitting over a column box or filled container) instead of accidentally deleting background shapes behind them.
@@ -45,12 +45,18 @@ In `src/tools/eraser.ts` today:
 
 ## Acceptance criteria
 
-- [ ] Eraser requires pointer travel past the pointer hit tolerance before switching from topmost tap to drag-sweep, so small hand jitter on a click only erases the topmost unlocked shape. Verify: mise exec -- bun test src/tools/tools.test.ts
-- [ ] During an eraser drag, pre-stroke occlusion shielding prevents scrubbing across a foreground shape from punching through to shapes directly behind it, and background-at-press shielding protects unlocked underlying shapes that were behind the press-point's topmost shape from being deleted when sweeping across sibling shapes on top of them (while starting directly on an exposed part of that underlying shape erases it normally). Verify: mise exec -- bun test src/tools/tools.test.ts
-- [ ] Eraser shows a pending-erase visual preview (ghosted/dimmed or dashed-red overlay rather than abrupt disappearance) until pointer-up so accidental hits are obvious and cancellable with Esc, plus a hover target preview on mouse/pen; SPEC.md documents the eraser behavior. Verify: mise exec -- bun test src/render/ src/tools/ && mise exec -- task device:check -- api && rg -n 'Eraser' SPEC.md
+- [x] Eraser requires pointer travel past the pointer hit tolerance before switching from topmost tap to drag-sweep, so small hand jitter on a click only erases the topmost unlocked shape. Verify: mise exec -- bun test src/tools/tools.test.ts
+  Evidence: ran cc99d287ffbb: mise exec -- bun test src/tools/tools.test.ts
+- [x] During an eraser drag, pre-stroke occlusion shielding prevents scrubbing across a foreground shape from punching through to shapes directly behind it, and background-at-press shielding protects unlocked underlying shapes that were behind the press-point's topmost shape from being deleted when sweeping across sibling shapes on top of them (while starting directly on an exposed part of that underlying shape erases it normally). Verify: mise exec -- bun test src/tools/tools.test.ts
+  Evidence: ran cc99d287ffbb: mise exec -- bun test src/tools/tools.test.ts
+- [x] Eraser shows a pending-erase visual preview (ghosted/dimmed or dashed-red overlay rather than abrupt disappearance) until pointer-up so accidental hits are obvious and cancellable with Esc, plus a hover target preview on mouse/pen; SPEC.md documents the eraser behavior. Verify: mise exec -- bun test src/render/ src/tools/ && mise exec -- task device:check -- api && rg -n 'Eraser' SPEC.md
+  Evidence: ran cc99d287ffbb: sh -c 'mise exec -- bun test src/render/ src/tools/ && mise exec -- task device:check -- api && rg -n '\''Eraser'\'' SPEC.md'
 
 ## Definition of done
 
-- [ ] task ci passes on the final commit
-- [ ] Every checked acceptance criterion has recorded verification evidence
-- [ ] No test was deleted, skipped, or weakened
+- [x] task ci passes on the final commit
+  Evidence: ran cc99d287ffbb: mise exec -- task ci
+- [x] Every checked acceptance criterion has recorded verification evidence
+  Evidence: claimed cc99d287ffbb: AC 1-3 each record a ran cc99d28 command
+- [x] No test was deleted, skipped, or weakened
+  Evidence: claimed cc99d287ffbb: git diff main..cc99d28 -- '*.test.ts': no test removed or skipped; two eraser tests renamed for ghost preview with equal-or-stronger assertions; 3 tests added
