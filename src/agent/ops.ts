@@ -1,4 +1,5 @@
 import {
+  type Author,
   MAX_POINTS,
   type NewShape,
   type PaintDoc,
@@ -158,9 +159,10 @@ export type ApplyResult =
 
 /**
  * Applies `ops` in order as one `doc.batch()`: one undo step and one Yjs update. The whole batch is
- * resolved and validated against a working copy first, so a failure writes nothing.
+ * resolved and validated against a working copy first, so a failure writes nothing. Added shapes
+ * are by `author` (else the document's own author).
  */
-export function applyOps(doc: PaintDoc, ops: unknown): ApplyResult {
+export function applyOps(doc: PaintDoc, ops: unknown, author?: Author): ApplyResult {
   if (!Array.isArray(ops)) return { ok: false, error: "ops must be an array" };
   if (ops.length > MAX_OPS) {
     return { ok: false, error: `a batch holds at most ${MAX_OPS} ops`, op: MAX_OPS };
@@ -311,7 +313,8 @@ export function applyOps(doc: PaintDoc, ops: unknown): ApplyResult {
 
   doc.batch(() => {
     for (const w of writes) {
-      if (w.kind === "add") doc.add({ ...w.shape, id: w.id });
+      if (w.kind === "add")
+        doc.add(author ? { ...w.shape, id: w.id, by: author } : { ...w.shape, id: w.id });
       else if (w.kind === "patch") {
         if (Object.keys(w.fields).length) doc.patch(w.id, w.fields);
         if (w.order === "front") doc.bringToFront(w.id);

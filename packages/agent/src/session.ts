@@ -1,6 +1,6 @@
 import * as Y from "yjs";
 import { callTool, TOOLS, type ToolResult } from "../../../src/agent/tools";
-import { PaintDoc } from "../../../src/doc";
+import { type Author, PaintDoc, parseAuthor } from "../../../src/doc";
 import { formatHash, isLobby, isRoomId, parseHash } from "../../../src/room";
 import type { RelayPresence } from "../../../src/sync/presence";
 import { openRelay, RelayError, relayKeys } from "../../../src/sync/relay";
@@ -103,11 +103,22 @@ export type Session = {
   finish(): Promise<void>;
 };
 
+/** The `by` on shapes this process adds: PAINT_AGENT_NAME, else "Agent". */
+export const AGENT_AUTHOR: Author = parseAuthor({
+  name: process.env.PAINT_AGENT_NAME,
+  agent: true,
+}) ?? { name: "Agent", agent: true };
+
 /** Runs canonical tool `name`; a mutating one through `write`, so success means stored. */
-export function runTool(session: Session, name: string, args: unknown): Promise<ToolResult> {
+export function runTool(
+  session: Session,
+  name: string,
+  args: unknown,
+  author: Author = AGENT_AUTHOR,
+): Promise<ToolResult> {
   const tool = TOOLS.find((t) => t.name === name);
   if (!tool || tool.readOnly) return callTool(session.doc, name, args);
-  return session.write(() => callTool(session.doc, name, args));
+  return session.write(() => callTool(session.doc, name, args, { author }));
 }
 
 const within = (promise: Promise<unknown>, ms: number): Promise<boolean> => {

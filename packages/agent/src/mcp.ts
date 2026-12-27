@@ -8,6 +8,7 @@ import {
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { colorName, parseColor } from "../../../src/agent/common";
 import { TOOLS } from "../../../src/agent/tools";
+import { type Author, MAX_NAME } from "../../../src/doc";
 import type { Bounds } from "../../../src/raster/shape";
 import { newRoomId } from "../../../src/room";
 import {
@@ -16,7 +17,6 @@ import {
   identityOf,
   MAX_CHAT,
   MAX_COORD,
-  MAX_NAME,
   PERSON_COLORS,
   point,
   type RelayPresence,
@@ -165,6 +165,9 @@ export async function serveMcp(): Promise<void> {
     return look;
   };
 
+  /** The `by` on shapes this agent adds to room `id`: its current name there. */
+  const authorOf = (id: string): Author => ({ name: lookOf(id).name, agent: true });
+
   /** Publishes the room's look on its open session, if any. */
   const publish = (id: string) => {
     const { chatTimer: _, ...presence } = lookOf(id);
@@ -240,7 +243,7 @@ export async function serveMcp(): Promise<void> {
       const url = roomUrl(id);
       if (args.ops === undefined) return text({ url });
       const { session } = await sessionFor(id);
-      const result = await runTool(session, "apply_ops", { ops: args.ops });
+      const result = await runTool(session, "apply_ops", { ops: args.ops }, authorOf(id));
       if (!result.ok) return error(result.error);
       moveTo(id, "apply_ops", result.value);
       return text({ url, results: (result.value as { results: unknown }).results });
@@ -264,7 +267,7 @@ export async function serveMcp(): Promise<void> {
     if (name === "set_presence") return setPresence(id, rest);
     const tool = TOOLS.find((t) => t.name === name);
     if (!tool) return error(`unknown tool "${name}"`);
-    const result = await runTool(entry.session, name, rest);
+    const result = await runTool(entry.session, name, rest, authorOf(id));
     if (!result.ok) return error(result.error);
     moveTo(id, name, result.value);
     const body = JSON.stringify(result.value);

@@ -1,16 +1,9 @@
 import { registerCommand, unregisterCommand } from "../commands/registry";
-import type { Shape } from "../doc";
+import { type Author, MAX_NAME, type Shape } from "../doc";
 import { PALETTE } from "../palette";
 import { type Camera, screenToWorld } from "../render/camera";
 import type { Laser, RemoteCursor } from "../render/renderer";
-import {
-  type Identity,
-  identityOf,
-  MAX_NAME,
-  PERSON_COLORS,
-  type Person,
-  Presence,
-} from "../sync/presence";
+import { type Identity, identityOf, PERSON_COLORS, type Person, Presence } from "../sync/presence";
 import { remoteCursorKind } from "./cursors";
 import { createDialog } from "./dialog";
 import { BOT_ART, iconImage, pixelIcon } from "./icon";
@@ -76,6 +69,15 @@ function save({ name, color }: Identity): void {
   }
 }
 
+const guestName = () => `Guest ${100 + Math.floor(Math.random() * 900)}`;
+const GUEST_NAME = /^Guest \d{3}$/;
+
+/** Who this tab's shapes are by: none until the person names themselves (or is an agent). */
+export function authorOf({ name, agent }: Identity): Author | undefined {
+  if (agent) return { name, agent };
+  return GUEST_NAME.test(name) ? undefined : { name };
+}
+
 /** The saved identity, or a new random one saved for next time. */
 function loadIdentity(): Identity {
   let saved: string | null = null;
@@ -85,7 +87,7 @@ function loadIdentity(): Identity {
     // Unavailable storage gets a fresh identity.
   }
   const identity = read(saved) ?? {
-    name: `Guest ${100 + Math.floor(Math.random() * 900)}`,
+    name: guestName(),
     color: PERSON_COLORS[Math.floor(Math.random() * PERSON_COLORS.length)] as number,
   };
   save(identity);

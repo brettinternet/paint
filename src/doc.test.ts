@@ -169,6 +169,39 @@ describe("forward compatibility", () => {
   });
 });
 
+describe("authors", () => {
+  test("by is clamped on write and read, stamped from author, and never kept in a bounded document", () => {
+    const doc = new PaintDoc();
+    const long = "x".repeat(40);
+    doc.add({ ...rect("a"), by: { name: `  ${long} `, agent: "yes" } as never });
+    expect(doc.get("a")?.by).toEqual({ name: long.slice(0, 32) });
+    doc.author = { name: "Ada" };
+    doc.add(rect("b"));
+    doc.add({ ...rect("c"), by: { name: "Bot", agent: true } });
+    expect([doc.get("b")?.by, doc.get("c")?.by]).toEqual([
+      { name: "Ada" },
+      { name: "Bot", agent: true },
+    ]);
+    doc.patch("c", { x: 4 });
+    expect(doc.get("c")?.by).toEqual({ name: "Bot", agent: true });
+
+    // A peer's malformed `by` reads as none (or clamped); the shape itself stays.
+    const shapes = doc.ydoc.getMap<Y.Map<unknown>>("shapes");
+    shapes.get("a")?.set("by", { name: "   " });
+    shapes.get("b")?.set("by", { name: " Eve ", agent: "true" });
+    expect([doc.get("a")?.by, doc.get("b")?.by]).toEqual([undefined, { name: "Eve" }]);
+    expect(validateShape({ ...rect(""), by: { name: "", agent: true } })?.by).toBeUndefined();
+
+    const lobby = new PaintDoc(undefined, { maxShapes: 10 });
+    lobby.author = { name: "Ada" };
+    lobby.add({ ...rect("d"), by: { name: "Bot", agent: true } });
+    expect(lobby.ydoc.getMap<Y.Map<unknown>>("shapes").get("d")?.has("by")).toBe(false);
+    sync(doc, lobby);
+    expect(lobby.get("c")).toBeDefined();
+    expect(lobby.shapes().some((s) => s.by)).toBe(false);
+  });
+});
+
 describe("change events", () => {
   test("subscribers get added, changed, and removed ids per transaction", () => {
     const doc = new PaintDoc();

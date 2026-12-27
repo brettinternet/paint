@@ -20,11 +20,11 @@ import { createAgent, registerWebMcp } from "./ui/agent";
 import { bindChat } from "./ui/chat";
 import { bindConnection } from "./ui/connection";
 import { bindCursors } from "./ui/cursors";
-import { bindPresence } from "./ui/people";
+import { authorOf, bindPresence } from "./ui/people";
 import { registerShareCommands } from "./ui/share";
 import { mountShell } from "./ui/shell";
 import { bindShortcuts } from "./ui/shortcuts";
-import { showMessage, trackView } from "./ui/status";
+import { showMessage, trackSelection, trackView } from "./ui/status";
 import { getState, setState, subscribe } from "./ui/store";
 import { createTextEditor } from "./ui/text-editor";
 
@@ -84,6 +84,11 @@ onRoomOpen((room) => {
   renderer.setDoc(room.doc);
   detachSelect();
   detachSelect = tools.select.attach(room.doc);
+  room.doc.author = authorOf(presence.identity);
+  trackSelection(room.doc);
+});
+presence.onIdentity((identity) => {
+  currentRoom().doc.author = authorOf(identity);
 });
 startPersistence(renderer);
 registerCoreCommands(renderer);

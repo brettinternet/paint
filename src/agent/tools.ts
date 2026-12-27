@@ -1,4 +1,4 @@
-import type { PaintDoc } from "../doc";
+import type { Author, PaintDoc } from "../doc";
 import { PALETTE } from "../palette";
 import { exportArchive, importArchive, MAX_RESULT_IDS } from "./archive";
 import { type Args, type Fail, fail, isFail, parseArgs } from "./common";
@@ -138,7 +138,8 @@ export const TOOLS: readonly Tool[] = [
       "Read the board: background, palette legend, sticker ids, union bounds of the matched shapes, and shapes in stacking order (z ascending), each with its bounds and color names.",
       `Filter with bounds and/or ids; page with offset and limit (default ${DEFAULT_LIMIT}, max ${MAX_LIMIT}), using total and nextOffset.`,
       'detail "summary" (default) omits a path\'s points (reporting pointCount), fill spans, and image bytes; "full" omits nothing.',
-      'To copy a shape, pass it to apply_ops add without id, z, bounds, and pointCount. Copying a path needs detail "full"; fill and image shapes copy only through export_archive and import_archive.',
+      "by { name, agent? } is who added a shape, when known: agent marks an agent.",
+      'To copy a shape, pass it to apply_ops add without id, z, bounds, pointCount, and by. Copying a path needs detail "full"; fill and image shapes copy only through export_archive and import_archive.',
       MANUAL,
     ].join("\n"),
     inputSchema: {
@@ -294,12 +295,15 @@ function success(result: { ok: true }): ToolResult {
   return { ok: true, value };
 }
 
-/** Runs tool `name` with untrusted `args`. Failures are values; it never throws on bad input. */
+/**
+ * Runs tool `name` with untrusted `args`. Failures are values; it never throws on bad input. Shapes
+ * it adds are by `author` (else the document's own author).
+ */
 export async function callTool(
   doc: PaintDoc,
   name: unknown,
   args: unknown,
-  options: { renderPng?: PngRenderer } = {},
+  options: { renderPng?: PngRenderer; author?: Author } = {},
 ): Promise<ToolResult> {
   switch (name) {
     case "get_board": {
@@ -315,13 +319,13 @@ export async function callTool(
     case "apply_ops": {
       const a = parseArgs(args, ["ops"], "apply_ops");
       if (isFail(a)) return a;
-      const result = applyOps(doc, a.ops);
+      const result = applyOps(doc, a.ops, options.author);
       return result.ok ? success(result) : result;
     }
     case "import_archive": {
       const a = parseArgs(args, ["data", "at"], "import_archive");
       if (isFail(a)) return a;
-      const result = importArchive(doc, a.data, a.at);
+      const result = importArchive(doc, a.data, a.at, options.author);
       return result.ok ? success(result) : result;
     }
     case "export_archive": {

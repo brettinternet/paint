@@ -117,7 +117,9 @@ describe("paint mcp", () => {
     expect(applied.results).toHaveLength(1);
     // Stored before the result: another process sees it at once.
     const seen = JSON.parse((await paint(relay, ["inspect", id])).stdout);
-    expect(seen.shapes).toHaveLength(2);
+    expect(seen.shapes.map((s: { by: unknown }) => s.by)).toEqual(
+      Array(2).fill({ name: "Agent", agent: true }),
+    );
     expect(value(await mcp.call("get_board")).shapes).toHaveLength(2);
 
     const render = await mcp.call("render_board", { scale: 1 });
@@ -220,6 +222,10 @@ describe("paint mcp presence", () => {
     expect(agent).toEqual({ name: "Claude", color: 5, agent: true });
 
     const applied = value(await mcp.call("apply_ops", { ops: [box(100)] }));
+    expect(value(await mcp.call("get_board")).shapes[0].by).toEqual({
+      name: "Claude",
+      agent: true,
+    });
     const edit = center(applied.affectedBounds);
     await watch.until(([p]) => p?.cursor?.[0] === edit[0] && p?.cursor?.[1] === edit[1]);
 

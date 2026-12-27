@@ -1,5 +1,5 @@
 import { encodeArchiveJson, encodeSvg, parseArchive, placeArchiveShapes } from "../archive";
-import type { PaintDoc } from "../doc";
+import type { Author, PaintDoc } from "../doc";
 import { type Bounds, unionBounds } from "../raster/shape";
 import { type Fail, fail, isFail, isInt, parseArgs, parseIds } from "./common";
 
@@ -10,9 +10,15 @@ export type Imported = { ok: true; count: number; bounds: Bounds | null; ids?: s
 
 /**
  * Inserts a `.paint.svg` or `.paint.json` archive with fresh ids on top, as one undo step,
- * centered on `at` when given. The background is left alone, as with File → Import.
+ * centered on `at` when given. The background is left alone, as with File → Import. Shapes the
+ * archive does not attribute are by `author` (else the document's own author).
  */
-export function importArchive(doc: PaintDoc, data: unknown, at?: unknown): Imported | Fail {
+export function importArchive(
+  doc: PaintDoc,
+  data: unknown,
+  at?: unknown,
+  author?: Author,
+): Imported | Fail {
   if (typeof data !== "string" && !(data instanceof Uint8Array)) {
     return fail("data must be the text of a .paint.svg or .paint.json archive");
   }
@@ -25,12 +31,13 @@ export function importArchive(doc: PaintDoc, data: unknown, at?: unknown): Impor
   }
   const parsed = parseArchive(data);
   if (!parsed.ok) return parsed;
-  const ids = placeArchiveShapes(doc, parsed.shapes, center);
-  const shapes = ids.flatMap((id) => doc.get(id) ?? []);
+  const shapes = author ? parsed.shapes.map((s) => ({ ...s, by: s.by ?? author })) : parsed.shapes;
+  const ids = placeArchiveShapes(doc, shapes, center);
+  const placed = ids.flatMap((id) => doc.get(id) ?? []);
   return {
     ok: true,
     count: ids.length,
-    bounds: unionBounds(shapes) ?? null,
+    bounds: unionBounds(placed) ?? null,
     ...(ids.length <= MAX_RESULT_IDS ? { ids } : {}),
   };
 }

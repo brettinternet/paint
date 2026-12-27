@@ -1,4 +1,11 @@
-import { MAX_POINTS, type PaintDoc, SHAPE_TYPES, type Shape, TEXT_FONTS } from "../doc";
+import {
+  MAX_POINTS,
+  type PaintDoc,
+  parseAuthor,
+  SHAPE_TYPES,
+  type Shape,
+  TEXT_FONTS,
+} from "../doc";
 
 // Who is here and what they are doing (SPEC "Networking"). None of it touches the document: the
 // cursor, viewport center, and drafts travel on the ephemeral `live` action, name and color on
@@ -9,7 +16,6 @@ export type Identity = { name: string; color: number; agent?: true };
 
 /** Palette indices a person can be: every color but black, the greys, and white. */
 export const PERSON_COLORS: readonly number[] = [2, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14, 15];
-export const MAX_NAME = 32;
 
 /** Remote cursor sprites a peer may advertise on `live`. */
 export const CURSOR_KINDS = [
@@ -226,13 +232,10 @@ function draftShape(v: unknown): Shape | undefined {
 /** A user's name, color, and agent flag as shown, whatever they sent. */
 export function identityOf(v: unknown): Identity | undefined {
   if (!v || typeof v !== "object") return undefined;
-  const { name, color, agent } = v as Record<string, unknown>;
-  if (typeof name !== "string" || typeof color !== "number" || !PERSON_COLORS.includes(color)) {
-    return undefined;
-  }
-  const trimmed = name.trim().slice(0, MAX_NAME);
-  if (!trimmed) return undefined;
-  return agent === true ? { name: trimmed, color, agent } : { name: trimmed, color };
+  const { color } = v as Record<string, unknown>;
+  if (typeof color !== "number" || !PERSON_COLORS.includes(color)) return undefined;
+  const author = parseAuthor(v);
+  return author && { ...author, color };
 }
 
 /**

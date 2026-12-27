@@ -75,6 +75,7 @@ describe("window.paint", () => {
     ]);
 
     await paint.call("apply_ops", diagram);
+    expect(state.doc.shapes().map((s) => s.by)).toEqual(Array(3).fill({ name: "Ada" }));
     const first = state.doc;
     expect(((await paint.call("get_board")) as { total: number }).total).toBe(3);
     state.doc = new PaintDoc();
@@ -160,7 +161,9 @@ describe("WebMCP", () => {
     expect(byName.get("apply_ops")?.annotations.readOnlyHint).toBe(false);
 
     await byName.get("apply_ops")?.execute(diagram);
-    expect(state.doc.shapes()).toHaveLength(3);
+    expect(state.doc.shapes().map((s) => s.by)).toEqual(
+      Array(3).fill({ name: "Ada", agent: true }),
+    );
     expect(JSON.parse((await byName.get("get_board")?.execute({})) ?? "")).toMatchObject({
       total: 3,
     });
