@@ -446,7 +446,14 @@ export async function openRelay(options: RelayOptions): Promise<Relay> {
           }
         } else if (needsCompaction()) {
           if (!covers(coverage, doc)) recheck = true;
-          else await compact();
+          else {
+            // A snapshot needs room for its parts beside the entries it replaces. Not fitting
+            // says nothing about an edit, which may still fit: edits go on to append.
+            await compact().catch((error) => {
+              if (!(error instanceof RelayError && error.message === "room_full")) throw error;
+              options.onRoomFull?.();
+            });
+          }
         } else {
           break;
         }
