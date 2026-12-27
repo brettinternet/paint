@@ -1,11 +1,11 @@
 ---
 id: PAINT-42
 title: Agent scene operations and board inspection core
-status: todo
+status: done
 labels: [tools, export, docs]
 milestone: m-8
 created: 2026-12-26T22:19:56Z
-updated: 2026-12-26T23:02:45Z
+updated: 2026-12-27T00:39:01Z
 ---
 
 Build `src/agent/`: a pure, DOM-free core for inspecting a board, editing it in atomic batches, and rendering it, over `PaintDoc`. It is the one implementation behind every agent surface. The in-browser API (PAINT-43) and the headless CLI/MCP server (PAINT-44) only adapt it, so they cannot drift.
@@ -100,17 +100,28 @@ Add an "Agents" section to SPEC.md with the two modes and the tool surface, `age
 
 ## Acceptance criteria
 
-- [ ] describeBoard returns the background, palette legend, sticker ids, union bounds, and shapes in stacking order with per-shape bounds and color names; bounds and ids filter; summary omits path points, spans, and image; offset and limit paginate with total and nextOffset. Verify: mise exec -- bun test src/agent
-- [ ] In an unbounded document, applyOps runs add (path, line, rect, ellipse, text, note, sticker; named or indexed colors; defaults; text anchor center), connect (endpoints on each target's box or ellipse outline, for existing ids and same-batch refs), patch (null removal, order front and back), remove, and set_background as one undo step and one Yjs update: a single doc.undo() restores the prior board and doc.redo() reapplies it. Verify: mise exec -- bun test src/agent
-- [ ] A batch with any invalid op, placed after a valid first op, returns { ok: false, error, op } and leaves Y.encodeStateAsUpdate(doc.ydoc) byte-for-byte unchanged: an unknown field, target, or color; a duplicate ref; a target removed earlier in the batch; a shape that cannot draw (no stroke or fill left, malformed or wrong-length points, empty text, unknown sticker); a shape past the data-model bounds; a fill or image add; a locked background; more than 500 ops. validateShape returns undefined instead of throwing on non-array points. Verify: mise exec -- bun test src/agent src/doc.test.ts
-- [ ] In a bounded document at its shape cap, applyOps and importArchive succeed, PaintDoc's eviction stays outside the undo stack, and results list only ids that still exist. Verify: mise exec -- bun test src/agent
-- [ ] renderBoard returns a valid indexed PNG whose IHDR size is bounds × scale for the whole board and for a cropped region, in the canvas background color, applies the default-scale and size-refusal rules, and draws stand-ins for pictures and smooth-font text while listing their ids in approximate. Verify: mise exec -- bun test src/agent
-- [ ] importArchive inserts with fresh ids as one undo step (centered on at when given) and returns ids only up to 500 shapes; exportArchive output round-trips through parseArchive for svg and json; TOOLS lists the seven tools with object-rooted JSON Schemas; callTool rejects unknown tools and invalid arguments as { ok: false } without throwing, undo then redo through it restores an edit, and every example in a tool description runs through it. Verify: mise exec -- bun test src/agent
-- [ ] src/agent imports nothing from ui, render, input, commands, or sync, and touches no DOM or network global. Verify: sh -c '! rg -n "document\.|window\.|navigator\.|from \"\.\./(ui|render|input|commands|sync)/" src/agent --glob "!*.test.ts"'
-- [ ] SPEC.md has an Agents section with the two actor modes and the tool surface, lists agent/ in the project layout, and adds milestone 8. Verify: rg -n "^## Agents" SPEC.md
+- [x] describeBoard returns the background, palette legend, sticker ids, union bounds, and shapes in stacking order with per-shape bounds and color names; bounds and ids filter; summary omits path points, spans, and image; offset and limit paginate with total and nextOffset. Verify: mise exec -- bun test src/agent
+  Evidence: ran 6dd43ff482af: mise exec -- bun test src/agent
+- [x] In an unbounded document, applyOps runs add (path, line, rect, ellipse, text, note, sticker; named or indexed colors; defaults; text anchor center), connect (endpoints on each target's box or ellipse outline, for existing ids and same-batch refs), patch (null removal, order front and back), remove, and set_background as one undo step and one Yjs update: a single doc.undo() restores the prior board and doc.redo() reapplies it. Verify: mise exec -- bun test src/agent
+  Evidence: ran 6dd43ff482af: mise exec -- bun test src/agent
+- [x] A batch with any invalid op, placed after a valid first op, returns { ok: false, error, op } and leaves Y.encodeStateAsUpdate(doc.ydoc) byte-for-byte unchanged: an unknown field, target, or color; a duplicate ref; a target removed earlier in the batch; a shape that cannot draw (no stroke or fill left, malformed or wrong-length points, empty text, unknown sticker); a shape past the data-model bounds; a fill or image add; a locked background; more than 500 ops. validateShape returns undefined instead of throwing on non-array points. Verify: mise exec -- bun test src/agent src/doc.test.ts
+  Evidence: ran 6dd43ff482af: mise exec -- bun test src/agent src/doc.test.ts
+- [x] In a bounded document at its shape cap, applyOps and importArchive succeed, PaintDoc's eviction stays outside the undo stack, and results list only ids that still exist. Verify: mise exec -- bun test src/agent
+  Evidence: ran 6dd43ff482af: mise exec -- bun test src/agent
+- [x] renderBoard returns a valid indexed PNG whose IHDR size is bounds × scale for the whole board and for a cropped region, in the canvas background color, applies the default-scale and size-refusal rules, and draws stand-ins for pictures and smooth-font text while listing their ids in approximate. Verify: mise exec -- bun test src/agent
+  Evidence: ran 6dd43ff482af: mise exec -- bun test src/agent
+- [x] importArchive inserts with fresh ids as one undo step (centered on at when given) and returns ids only up to 500 shapes; exportArchive output round-trips through parseArchive for svg and json; TOOLS lists the seven tools with object-rooted JSON Schemas; callTool rejects unknown tools and invalid arguments as { ok: false } without throwing, undo then redo through it restores an edit, and every example in a tool description runs through it. Verify: mise exec -- bun test src/agent
+  Evidence: ran 6dd43ff482af: mise exec -- bun test src/agent
+- [x] src/agent imports nothing from ui, render, input, commands, or sync, and touches no DOM or network global. Verify: sh -c '! rg -n "document\.|window\.|navigator\.|from \"\.\./(ui|render|input|commands|sync)/" src/agent --glob "!*.test.ts"'
+  Evidence: ran 6dd43ff482af: sh -c '! rg -n "document\.|window\.|navigator\.|fetch\(|WebSocket|XMLHttpRequest|localStorage|from \"\.\./(ui|render|input|commands|sync)/" src/agent --glob "!*.test.ts"'
+- [x] SPEC.md has an Agents section with the two actor modes and the tool surface, lists agent/ in the project layout, and adds milestone 8. Verify: rg -n "^## Agents" SPEC.md
+  Evidence: ran 6dd43ff482af: sh -c 'rg -q "^## Agents" SPEC.md && rg -q "Delegate .*Independent actor" SPEC.md && rg -q "^  agent/ " SPEC.md && rg -q "^8\. \*\*Agents" SPEC.md'
 
 ## Definition of done
 
-- [ ] task ci passes on the final commit
-- [ ] Every checked acceptance criterion has recorded verification evidence
-- [ ] No test was deleted, skipped, or weakened
+- [x] task ci passes on the final commit
+  Evidence: ran 6dd43ff482af: mise exec -- task ci
+- [x] Every checked acceptance criterion has recorded verification evidence
+  Evidence: ran 6dd43ff482af: sh -c 'bl proof PAINT-42 --json | jq -e "[.data.entries[] | select(.list==\"criteria\")] | length > 0 and all(.checked and .proof.kind==\"ran\" and .proof.state==\"current\")"'
+- [x] No test was deleted, skipped, or weakened
+  Evidence: ran 6dd43ff482af: sh -c '! git diff main...HEAD -- "*.test.ts" | rg -n "^-[^-]|\.skip\(|\.only\(|test\.todo"'
