@@ -115,8 +115,9 @@ function freePort(): Promise<number> {
   });
 }
 
+/** A Vite dev server; with `env`, a second one beside the shared server, so past Vite's lock. */
 async function startDevServer(
-  env: Record<string, string> = {},
+  env?: Record<string, string>,
 ): Promise<{ origin: string; stop(): void }> {
   const port = await freePort();
   const child = spawn(
@@ -128,6 +129,7 @@ async function startDevServer(
       "--port",
       String(port),
       "--strictPort",
+      ...(env ? ["--bypass-lock"] : []),
     ],
     // Vite echoes browser console output; the legs read the console themselves.
     { stdio: "ignore", env: { ...process.env, ...env } },
@@ -1294,16 +1296,38 @@ async function startLocalRelay(): Promise<{ url: string; stop(): void }> {
     ["dev", "--var", "DEV:true", "--ip", "127.0.0.1", "--port", String(port)]
       .concat(["--inspector-port", "0", "--persist-to", mkdtempSync(join(tmpdir(), "relay-"))])
       .concat(["--log-level", "error"]),
-    { cwd: "relay", stdio: "ignore", env: { ...process.env, WRANGLER_SEND_METRICS: "false" } },
+    // Its own process group: wrangler runs workerd in children that a plain kill leaves behind.
+    {
+      cwd: "relay",
+      detached: true,
+      stdio: "ignore",
+      env: { ...process.env, WRANGLER_SEND_METRICS: "false" },
+    },
   );
+  const stop = () => {
+    try {
+      process.kill(-(child.pid as number), "SIGTERM");
+    } catch {}
+  };
   const probe = `http://127.0.0.1:${port}/paint-relay/room/${"x".repeat(16)}`;
-  await until("the local relay", async () => (await fetch(probe)).status === 426, 60_000);
-  return { url: `ws://127.0.0.1:${port}/paint-relay`, stop: () => child.kill() };
+  try {
+    await until("the local relay", async () => (await fetch(probe)).status === 426, 60_000);
+  } catch (error) {
+    stop();
+    throw error;
+  }
+  return { url: `ws://127.0.0.1:${port}/paint-relay`, stop };
 }
 
 async function headlessLeg(browser: Browser): Promise<string> {
   const relay = await startLocalRelay();
-  const dev = await startDevServer({ VITE_RELAY_URL: relay.url });
+  let dev: { origin: string; stop(): void };
+  try {
+    dev = await startDevServer({ VITE_RELAY_URL: relay.url });
+  } catch (error) {
+    relay.stop();
+    throw error;
+  }
   const paint = (args: string[], input?: string) =>
     new Promise<string>((resolve, reject) => {
       const child = execFile(
