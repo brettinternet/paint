@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { MAX_ZOOM, MIN_ZOOM, settle } from "./camera";
-import { placeBubble, wrapBubbleText } from "./renderer";
+import { HIGHLIGHT_MS, placeBubble, shownHighlights, wrapBubbleText } from "./renderer";
 
 const mono = (s: string) => [...new Intl.Segmenter().segment(s)].length * 8;
 
@@ -28,6 +28,23 @@ test("placeBubble flips left near the right edge and clamps off-screen anchors i
   // Far off-screen in all directions: clamped within 4*s margin.
   expect(placeBubble(5000, 5000, 200, 28, 390, 600, 1)).toEqual([186, 568]);
   expect(placeBubble(-5000, -5000, 200, 28, 390, 600, 1)).toEqual([4, 4]);
+});
+
+test("shownHighlights fades each highlight out and clips it to the view", () => {
+  const view = { x0: 0, y0: 0, x1: 100, y1: 100 };
+  const highlights = [
+    { bounds: { x0: -50, y0: 10, x1: 40, y1: 500 }, start: 0 },
+    { bounds: { x0: 200, y0: 0, x1: 300, y1: 10 }, start: 0 },
+    { bounds: { x0: 10, y0: 10, x1: 20, y1: 20 }, start: HIGHLIGHT_MS / 2 },
+  ];
+  expect(shownHighlights(highlights, HIGHLIGHT_MS / 2, view)).toEqual([
+    { bounds: { x0: 0, y0: 10, x1: 40, y1: 100 }, alpha: 0.5 },
+    { bounds: { x0: 10, y0: 10, x1: 20, y1: 20 }, alpha: 1 },
+  ]);
+  expect(shownHighlights(highlights, HIGHLIGHT_MS, view)).toEqual([
+    { bounds: { x0: 10, y0: 10, x1: 20, y1: 20 }, alpha: 0.5 },
+  ]);
+  expect(shownHighlights(highlights, HIGHLIGHT_MS * 1.5, view)).toEqual([]);
 });
 
 test("settle preserves fractional zoom at rest while snapping origin to device pixels", () => {

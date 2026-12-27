@@ -25,7 +25,7 @@ import { authorOf, bindPresence } from "./ui/people";
 import { registerShareCommands } from "./ui/share";
 import { mountShell } from "./ui/shell";
 import { bindShortcuts } from "./ui/shortcuts";
-import { showMessage, trackSelection, trackView } from "./ui/status";
+import { showMessage, showNotice, trackSelection, trackView } from "./ui/status";
 import { getState, setState, subscribe } from "./ui/store";
 import { createTextEditor } from "./ui/text-editor";
 
@@ -93,7 +93,7 @@ presence.onIdentity((identity) => {
 });
 startPersistence(renderer);
 // After persistence, so each room it opens already has a stored-state promise to wait on.
-bindActivity(renderer, presence);
+bindActivity(renderer, presence, showNotice);
 registerCoreCommands(renderer);
 tools.select.registerCommands();
 tools.fill.registerCommands();

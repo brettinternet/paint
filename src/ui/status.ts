@@ -14,6 +14,8 @@ const zoom = document.createElement("div");
 const messages = [document.createElement("div"), document.createElement("span")] as const;
 let hovered: string | undefined;
 let messageTimer = 0;
+/** Whether the message showing is a background notice that any later message may replace. */
+let noticing = false;
 let doc: PaintDoc | undefined;
 let offDoc = () => {};
 
@@ -39,9 +41,17 @@ export function trackSelection(next: PaintDoc): void {
 /** Shows `text` for a few seconds where the layout keeps transient messages. */
 export function showMessage(text: string): void {
   clearTimeout(messageTimer);
+  noticing = false;
   for (const message of messages) message.textContent = text;
   document.documentElement.toggleAttribute("data-message", text !== "");
   if (text) messageTimer = window.setTimeout(() => showMessage(""), MESSAGE_MS);
+}
+
+/** Shows `text` like `showMessage`, unless a message that is not itself a notice is showing. */
+export function showNotice(text: string): void {
+  if (messages[0].textContent && !noticing) return;
+  showMessage(text);
+  noticing = true;
 }
 
 /**

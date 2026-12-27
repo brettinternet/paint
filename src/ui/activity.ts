@@ -97,6 +97,7 @@ export function createActivity(host: ActivityHost) {
   const changed = () => {
     for (const fn of listeners) fn();
   };
+  const remoteListeners = new Set<(entry: ActivityEntry, bounds: Bounds | undefined) => void>();
 
   let peers = new Set(host.people().map((p) => p.peer));
   /** When stored state finished loading or someone last arrived; catch-up follows either. */
@@ -116,7 +117,7 @@ export function createActivity(host: ActivityHost) {
 
   function record(target: PaintDoc, batch: Pending, local: boolean): void {
     const at = now();
-    if (!local && at - settledAt < CATCHUP_MS) return;
+    if (isEmpty(batch) || (!local && at - settledAt < CATCHUP_MS)) return;
     const ids = [...batch.added, ...batch.changed];
     const by = local
       ? author(host.identity())
@@ -124,6 +125,7 @@ export function createActivity(host: ActivityHost) {
         (peers.size === 1 ? author(host.people()[0] ?? { name: "" }) : undefined));
     const bounds = unionBounds(ids.flatMap((id) => target.get(id) ?? []));
     const newest = entries[0];
+    let entry: ActivityEntry | undefined;
     if (
       newest &&
       newest.local === local &&
@@ -134,8 +136,9 @@ export function createActivity(host: ActivityHost) {
       newest.at = at;
       newest.bounds = union(newest.bounds, bounds);
       if (isEmpty(newest)) entries.shift();
+      else entry = newest;
     } else {
-      const entry: ActivityEntry = {
+      entry = {
         at,
         local,
         ...(by && { author: by }),
@@ -146,10 +149,10 @@ export function createActivity(host: ActivityHost) {
         background: false,
       };
       merge(entry, batch);
-      if (isEmpty(entry)) return;
       entries = [entry, ...entries].slice(0, MAX_ACTIVITY);
     }
     changed();
+    if (!local && entry) for (const fn of remoteListeners) fn(entry, bounds);
   }
 
   return {
@@ -215,6 +218,11 @@ export function createActivity(host: ActivityHost) {
       listeners.add(fn);
       return () => listeners.delete(fn);
     },
+    /** Calls `fn` with each recorded remote batch's entry and the batch's own bounds. */
+    onRemote(fn: (entry: ActivityEntry, bounds: Bounds | undefined) => void): () => void {
+      remoteListeners.add(fn);
+      return () => remoteListeners.delete(fn);
+    },
   };
 }
 
@@ -232,6 +240,13 @@ export function summary(entry: ActivityEntry): string {
   return parts.join(", ");
 }
 
+/** The status-bar notice for a remote entry: "Robo added 5 shapes", else "Added 5 shapes". */
+export function notice(entry: ActivityEntry): string {
+  const text = summary(entry);
+  const name = entry.author?.name;
+  return name ? `${name} ${text}` : text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 const clock = (at: number) => {
   const date = new Date(at);
   const pad = (n: number) => String(n).padStart(2, "0");
@@ -243,6 +258,8 @@ type View = {
   setCamera(camera: Camera): void;
   getSize(): [width: number, height: number];
   getDpr(): number;
+  /** Briefly outlines world `bounds` on the canvas overlay. */
+  highlight(bounds: Bounds): void;
 };
 
 /** Centers `bounds` at the current zoom, zooming out only when it would not fit. */
@@ -259,14 +276,21 @@ function visible(view: View, bounds: Bounds): boolean {
   return x0 >= 0 && y0 >= 0 && x1 <= w && y1 <= h;
 }
 
-/** Room → Activity…: the feed for the open room, with Show and Select per entry. */
-export function bindActivity(view: View, presence: Presence): void {
+/**
+ * Room → Activity…: the feed for the open room, with Show and Select per entry. Each live remote
+ * batch also flashes its bounds on `view` and shows a `notify` notice.
+ */
+export function bindActivity(view: View, presence: Presence, notify: (text: string) => void): void {
   const feed = createActivity({
     identity: () => presence.identity,
     people: () => presence.people(),
     onPeople: (fn) => presence.onChange(fn),
   });
   onRoomOpen((room) => feed.open(room.doc, roomLoaded(room)));
+  feed.onRemote((entry, bounds) => {
+    if (bounds) view.highlight(bounds);
+    notify(notice(entry));
+  });
 
   const botIcon = pixelIcon(BOT_ART);
   let dialog: HTMLDialogElement | undefined;
