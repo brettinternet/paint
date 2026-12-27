@@ -33,7 +33,7 @@ export type RawPointer = {
 
 export type View = {
   getCamera(): Camera;
-  setCamera(camera: Camera, rest?: boolean, anchor?: readonly [number, number]): void;
+  setCamera(camera: Camera, rest?: boolean): void;
 };
 
 export type PanState = "none" | "ready" | "panning";
@@ -206,8 +206,7 @@ export class Input {
     this.space = false;
     try {
       if (mode.kind === "tool") mode.tool?.cancel?.();
-      else if (mode.kind === "pan") this.rest(mode.x, mode.y);
-      else if (mode.kind === "nav") this.rest(mode.cx, mode.cy);
+      else if (mode.kind === "pan" || mode.kind === "nav") this.rest();
     } finally {
       this.emitPanState();
     }
@@ -225,7 +224,7 @@ export class Input {
         { ...cam, x: cam.x + dx / cam.zoom, y: cam.y + dy / cam.zoom },
         false,
       );
-      this.restLater(x, y);
+      this.restLater();
     }
   }
 
@@ -233,7 +232,7 @@ export class Input {
   zoomBy(x: number, y: number, factor: number): void {
     const cam = this.host.view.getCamera();
     this.host.view.setCamera(zoomAt(cam, x, y, cam.zoom * factor), false);
-    this.restLater(x, y);
+    this.restLater();
   }
 
   /** Whether touches are tracked, so a platform pinch gesture duplicates them. */
@@ -284,14 +283,14 @@ export class Input {
       else mode.tool?.cancel?.();
     } else if (mode.kind === "pan" && mode.id === id) {
       this.mode = IDLE;
-      this.rest(mode.x, mode.y);
+      this.rest();
       this.emitPanState();
     } else if (mode.kind === "nav" && t && !t.ignored && t.type === "touch") {
       if (this.liveTouches().length) {
         this.mode = this.navStart();
       } else {
         this.mode = IDLE;
-        this.rest(mode.cx, mode.cy);
+        this.rest();
       }
     }
   }
@@ -314,14 +313,14 @@ export class Input {
       }
     } else if (mode.kind === "pan" && mode.id === p.id) {
       this.mode = IDLE;
-      this.rest(cancelled ? mode.x : p.x, cancelled ? mode.y : p.y);
+      this.rest();
       this.emitPanState();
     } else if (mode.kind === "nav" && t.type === "touch") {
       if (this.liveTouches().length) {
         this.mode = this.navStart();
       } else {
         this.mode = IDLE;
-        this.rest(mode.cx, mode.cy);
+        this.rest();
       }
     }
     if (t.type !== "touch") return;
@@ -411,7 +410,7 @@ export class Input {
     this.tap = undefined;
     this.mode = IDLE;
     if (mode.kind === "tool") mode.tool?.cancel?.();
-    if (mode.kind === "nav") this.rest(mode.cx, mode.cy);
+    if (mode.kind === "nav") this.rest();
   }
 
   /** A navigation baseline from the live touches; call again whenever a finger lands or lifts. */
@@ -435,15 +434,15 @@ export class Input {
     Object.assign(mode, next);
   }
 
-  private rest(x: number, y: number): void {
+  private rest(): void {
     clearTimeout(this.restTimer);
     this.restTimer = undefined;
-    this.host.view.setCamera(this.host.view.getCamera(), true, [x, y]);
+    this.host.view.setCamera(this.host.view.getCamera(), true);
   }
 
-  private restLater(x: number, y: number): void {
+  private restLater(): void {
     clearTimeout(this.restTimer);
-    this.restTimer = setTimeout(() => this.rest(x, y), REST_MS);
+    this.restTimer = setTimeout(() => this.rest(), REST_MS);
   }
 }
 

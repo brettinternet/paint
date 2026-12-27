@@ -173,7 +173,7 @@ export function startPersistence(view: View): void {
         db._db.catch(resolveLoaded);
 
         const saved = readCamera(name);
-        // Saved at rest already; unsettled so a canvas not yet sized cannot round the zoom.
+        // Saved at rest already; pass rest=false so an unsized canvas cannot nudge the origin.
         if (saved) view.setCamera(saved, false);
         const stopArrival = saved ? () => {} : arrive(room, view, db);
         let timer = 0;

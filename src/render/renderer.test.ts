@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { MAX_ZOOM, MIN_ZOOM, settle } from "./camera";
 import { placeBubble, wrapBubbleText } from "./renderer";
 
 const mono = (s: string) => [...new Intl.Segmenter().segment(s)].length * 8;
@@ -27,4 +28,19 @@ test("placeBubble flips left near the right edge and clamps off-screen anchors i
   // Far off-screen in all directions: clamped within 4*s margin.
   expect(placeBubble(5000, 5000, 200, 28, 390, 600, 1)).toEqual([186, 568]);
   expect(placeBubble(-5000, -5000, 200, 28, 390, 600, 1)).toEqual([4, 4]);
+});
+
+test("settle preserves fractional zoom at rest while snapping origin to device pixels", () => {
+  const s1 = settle({ x: 10.3, y: -4.2, zoom: 1.35 }, 1);
+  expect(s1.zoom).toBe(1.35);
+  expect(Math.round(s1.x * s1.zoom)).toBeCloseTo(s1.x * s1.zoom, 10);
+  expect(Math.round(s1.y * s1.zoom)).toBeCloseTo(s1.y * s1.zoom, 10);
+
+  const s2 = settle({ x: 3.17, y: 8.81, zoom: 1.72 }, 2);
+  expect(s2.zoom).toBe(1.72);
+  expect(Math.round(s2.x * s2.zoom * 2)).toBeCloseTo(s2.x * s2.zoom * 2, 10);
+  expect(Math.round(s2.y * s2.zoom * 2)).toBeCloseTo(s2.y * s2.zoom * 2, 10);
+
+  expect(settle({ x: 0, y: 0, zoom: 0.01 }, 1).zoom).toBe(MIN_ZOOM);
+  expect(settle({ x: 0, y: 0, zoom: 99 }, 1).zoom).toBe(MAX_ZOOM);
 });

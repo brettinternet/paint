@@ -23,18 +23,13 @@ export function zoomAt(cam: Camera, sx: number, sy: number, zoom: number): Camer
 }
 
 /**
- * The resting camera nearest `cam`, settled about screen point (sx, sy). At zoom ≥ 100% one world
- * pixel becomes a whole number of device pixels; at any zoom the origin lands on a device pixel.
+ * The resting camera nearest `cam`. Snaps the origin to a whole device pixel without altering
+ * `zoom`, so continuous zoom stays where the user stopped.
  */
-export function settle(cam: Camera, dpr: number, sx: number, sy: number): Camera {
-  let zoom = clampZoom(cam.zoom);
-  if (zoom >= 1) {
-    const n = Math.round(zoom * dpr);
-    zoom = Math.min(Math.max(n, Math.ceil(dpr)), Math.floor(MAX_ZOOM * dpr)) / dpr;
-  }
-  const next = zoomAt(cam, sx, sy, zoom);
+export function settle(cam: Camera, dpr: number): Camera {
+  const zoom = clampZoom(cam.zoom);
   const k = zoom * dpr;
-  return { x: Math.round(next.x * k) / k, y: Math.round(next.y * k) / k, zoom };
+  return { x: Math.round(cam.x * k) / k, y: Math.round(cam.y * k) / k, zoom };
 }
 
 /** The next power-of-two zoom above (`direction` 1) or below (-1) `zoom`, clamped. */
@@ -47,7 +42,7 @@ export function zoomStep(zoom: number, direction: 1 | -1): number {
 /**
  * The camera that shows world bounds [x0, x1) × [y0, y1) whole and centered in a `width` ×
  * `height` CSS px view with `margin` px to spare, zoomed in no further than `maxZoom`. Zoom at or
- * above 100% rounds down to whole device pixels so settling cannot push content out of view.
+ * above 100% rounds down to whole device pixels so world pixels stay uniform.
  */
 export function fitCamera(
   bounds: { x0: number; y0: number; x1: number; y1: number },
