@@ -1,11 +1,11 @@
 ---
 id: PAINT-55
 title: In-memory session activity feed with jump-to and batch select
-status: todo
+status: done
 labels: [ui, sync]
 milestone: m-8
 created: 2026-12-27T03:10:51Z
-updated: 2026-12-27T03:10:51Z
+updated: 2026-12-27T03:36:51Z
 ---
 
 Provide a lightweight, ephemeral 'what just happened' view for the current browser session so users collaborating with an agent or peers can jump to recent edits and select/delete an unwanted remote batch in one click, without persisting a history log in Yjs.
@@ -35,12 +35,18 @@ Yjs UndoManager intentionally undoes only local transactions (src/doc.test.ts), 
 
 ## Acceptance criteria
 
-- [ ] Each browser session records the last 25 live edit batches (added/changed/removed counts, surviving shape ids, union bounds, timestamp, and author when known) in memory only, writing zero bytes to Yjs or IndexedDB, cleared on room switch, and excluding initial hydration. Verify: mise exec -- bun test src/ui/
-- [ ] Room -> Activity... opens a compact Win98 dialog listing recent batches with Show (pans/fits camera to batch bounds) and Select (selects surviving shapes from that batch so Delete removes an unwanted agent batch in one keypress). Verify: mise exec -- task device:check -- api
-- [ ] SPEC.md documents the Room -> Activity dialog. Verify: rg -n 'Activity' SPEC.md
+- [x] Each browser session records the last 25 live edit batches (added/changed/removed counts, surviving shape ids, union bounds, timestamp, and author when known) in memory only, writing zero bytes to Yjs or IndexedDB, cleared on room switch, and excluding initial hydration. Verify: mise exec -- bun test src/ui/
+  Evidence: ran f5ed23b351fe: mise exec -- bun test src/ui/
+- [x] Room -> Activity... opens a compact Win98 dialog listing recent batches with Show (pans/fits camera to batch bounds) and Select (selects surviving shapes from that batch so Delete removes an unwanted agent batch in one keypress). Verify: mise exec -- task device:check -- api
+  Evidence: ran f5ed23b351fe: mise exec -- task device:check -- api
+- [x] SPEC.md documents the Room -> Activity dialog. Verify: rg -n 'Activity' SPEC.md
+  Evidence: ran f5ed23b351fe: rg -n Activity SPEC.md
 
 ## Definition of done
 
-- [ ] task ci passes on the final commit
-- [ ] Every checked acceptance criterion has recorded verification evidence
-- [ ] No test was deleted, skipped, or weakened
+- [x] task ci passes on the final commit
+  Evidence: ran f5ed23b351fe: mise exec -- task ci
+- [x] Every checked acceptance criterion has recorded verification evidence
+  Evidence: claimed 94ae601eb83e: AC1-3 each recorded with a ran-command evidence entry on 94ae601
+- [x] No test was deleted, skipped, or weakened
+  Evidence: claimed 94ae601eb83e: git diff main...HEAD: only adds src/ui/activity.test.ts and a new api activity device-check leg; no existing test changed

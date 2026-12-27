@@ -1,10 +1,10 @@
 ---
 id: PAINT-52
 title: Check whether rooms past half the byte cap can still compact
-status: todo
+status: done
 labels: [relay, sync]
 created: 2026-12-26T23:02:46Z
-updated: 2026-12-27T03:14:12Z
+updated: 2026-12-27T03:34:59Z
 ---
 
 Derived from reading the code while refining PAINT-44 and PAINT-49; not reproduced. Reproduce it first, and cancel this item if it does not hold.
@@ -31,11 +31,16 @@ In `relay/test/relay.test.ts`, against the real Worker: fill a room to about 5 M
 
 ## Acceptance criteria
 
-- [ ] A relay Worker test shows whether compacting a room that holds about 5 MB is refused with room_full and what the log holds afterwards; the item is canceled if it is not refused. Verify: mise exec -- task relay:test
-- [ ] A compaction the relay refuses does not show the room-full message and leaves no parts behind for later attempts to add to, or SPEC.md states the real capacity. Verify: mise exec -- bun test src/sync/relay.test.ts
+- [x] A relay Worker test shows whether compacting a room that holds about 5 MB is refused with room_full and what the log holds afterwards; the item is canceled if it is not refused. Verify: mise exec -- task relay:test
+  Evidence: ran 6f7f7205c83e: mise exec -- task relay:test
+- [x] A compaction the relay refuses does not show the room-full message and leaves no parts behind for later attempts to add to, or SPEC.md states the real capacity. Verify: mise exec -- bun test src/sync/relay.test.ts
+  Evidence: ran 6f7f7205c83e: mise exec -- bun test src/sync/relay.test.ts
 
 ## Definition of done
 
-- [ ] task ci passes on the final commit
-- [ ] Every checked acceptance criterion has recorded verification evidence
-- [ ] No test was deleted, skipped, or weakened
+- [x] task ci passes on the final commit
+  Evidence: ran 6f7f7205c83e: mise exec -- task ci
+- [x] Every checked acceptance criterion has recorded verification evidence
+  Evidence: claimed 77b84aa0035f: AC1 and AC2 recorded as ran 77b84aa with their item Verify commands
+- [x] No test was deleted, skipped, or weakened
+  Evidence: claimed 77b84aa0035f: git diff ee4315b..77b84aa on test files removes no it/test and adds no skip; only changed expectations are caps gaining parts and the schema test also asserting the parts table

@@ -1,11 +1,11 @@
 ---
 id: PAINT-57
 title: Lightweight shape author metadata (by) and status-bar blame
-status: todo
+status: done
 labels: [sync, ui, tools]
 milestone: m-8
 created: 2026-12-27T03:10:51Z
-updated: 2026-12-27T03:10:51Z
+updated: 2026-12-27T03:32:39Z
 ---
 
 Record lightweight, optional author attribution on shapes so users can tell at a glance who (human or agent) drew any shape, without building a heavy persisted commit history.
@@ -33,12 +33,18 @@ Record lightweight, optional author attribution on shapes so users can tell at a
 
 ## Acceptance criteria
 
-- [ ] Shape supports an optional forward-compatible by field ({ name, agent?: true }), validated and clamped on read (name <= 32 chars, agent strictly true or omitted), omitted on the Public Canvas, and preserved through .paint.svg/.paint.json archives and get_board. Verify: mise exec -- bun test src/doc.test.ts src/archive.test.ts src/agent/agent.test.ts
-- [ ] Browser drawing tools stamp the user's current identity (when named in a private room) and agent apply_ops stamps the agent identity (name + agent: true) on created shapes. Verify: mise exec -- bun test src/tools/ src/ui/agent.test.ts && mise exec -- task agent:test
-- [ ] Selecting a shape with author metadata displays lightweight blame in the Win98 status bar (e.g. 'Rect 120x48 · by Agent (bot)' or shared author for multi-select) without adding dialogs or toolbar chrome, and SPEC.md documents the schema field. Verify: mise exec -- bun test src/ui/ && rg -n 'by' SPEC.md
+- [x] Shape supports an optional forward-compatible by field ({ name, agent?: true }), validated and clamped on read (name <= 32 chars, agent strictly true or omitted), omitted on the Public Canvas, and preserved through .paint.svg/.paint.json archives and get_board. Verify: mise exec -- bun test src/doc.test.ts src/archive.test.ts src/agent/agent.test.ts
+  Evidence: ran 771bdedeac24: bash -c 'mise exec -- bun test src/doc.test.ts src/archive.test.ts src/agent/agent.test.ts'
+- [x] Browser drawing tools stamp the user's current identity (when named in a private room) and agent apply_ops stamps the agent identity (name + agent: true) on created shapes. Verify: mise exec -- bun test src/tools/ src/ui/agent.test.ts && mise exec -- task agent:test
+  Evidence: ran 771bdedeac24: bash -c 'mise exec -- bun test src/tools/ src/ui/agent.test.ts && mise exec -- task agent:test'
+- [x] Selecting a shape with author metadata displays lightweight blame in the Win98 status bar (e.g. 'Rect 120x48 · by Agent (bot)' or shared author for multi-select) without adding dialogs or toolbar chrome, and SPEC.md documents the schema field. Verify: mise exec -- bun test src/ui/ && rg -n 'by' SPEC.md
+  Evidence: ran 771bdedeac24: bash -c 'mise exec -- bun test src/ui/ && rg -n '\''by\?: \{ name: string; agent\?: true \}'\'' SPEC.md'
 
 ## Definition of done
 
-- [ ] task ci passes on the final commit
-- [ ] Every checked acceptance criterion has recorded verification evidence
-- [ ] No test was deleted, skipped, or weakened
+- [x] task ci passes on the final commit
+  Evidence: ran 771bdedeac24: mise exec -- task ci
+- [x] Every checked acceptance criterion has recorded verification evidence
+  Evidence: claimed fbbfcdff97ad: AC1-3 recorded with ran-command evidence on fbbfcdf
+- [x] No test was deleted, skipped, or weakened
+  Evidence: claimed fbbfcdff97ad: Only tests added/extended; no test deleted, skipped, or weakened (git show fbbfcdf --stat)
