@@ -36,6 +36,22 @@ export type ShapeType = (typeof SHAPE_TYPES)[number];
 export const TEXT_FONTS = ["classic", "sans", "serif", "mono"] as const;
 export type TextFont = (typeof TEXT_FONTS)[number];
 
+/** Longest person or author name, in UTF-16 units. */
+export const MAX_NAME = 32;
+
+/** Who drew a shape, as they named themselves: voluntary disclosure, not authentication. */
+export type Author = { name: string; agent?: true };
+
+/** `value` as an author: the name trimmed and clamped, `agent` only when literally true. */
+export function parseAuthor(value: unknown): Author | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const { name, agent } = value as Record<string, unknown>;
+  if (typeof name !== "string") return undefined;
+  const trimmed = name.trim().slice(0, MAX_NAME);
+  if (!trimmed) return undefined;
+  return agent === true ? { name: trimmed, agent } : { name: trimmed };
+}
+
 export type Shape = {
   id: string;
   type: ShapeType;
@@ -63,6 +79,8 @@ export type Shape = {
   sticker?: string;
   /** Image: compressed inline WebP/JPEG/PNG bytes, written once at commit. */
   image?: Uint8Array;
+  /** Who drew it, written once at commit; never in a bounded document. */
+  by?: Author;
 };
 
 /** Fields supplied when adding a shape; `id` defaults to a random UUID and `z` to max + 1. */
@@ -70,12 +88,13 @@ export type NewShape = Omit<Shape, "id" | "z"> & { id?: string };
 
 /**
  * Fields a patch may change; one set to `undefined` is removed, as a note's `fill` and `w` are when
- * it becomes plain text. `points`, `spans`, and `image` are written once at commit.
+ * it becomes plain text. `points`, `spans`, `image`, and `by` are written once at commit.
  */
 export type ShapePatch = Partial<Pick<Shape, "z" | "x" | "y">> & {
-  [K in Exclude<keyof Shape, "id" | "type" | "z" | "x" | "y" | "points" | "spans" | "image">]?:
-    | Shape[K]
-    | undefined;
+  [K in Exclude<
+    keyof Shape,
+    "id" | "type" | "z" | "x" | "y" | "points" | "spans" | "image" | "by"
+  >]?: Shape[K] | undefined;
 };
 
 export type ShapeChange = {
@@ -110,6 +129,7 @@ export const SHAPE_KEYS = [
   "spans",
   "sticker",
   "image",
+  "by",
 ] as const;
 const INTEGER_KEYS: ReadonlySet<string> = new Set(["z", "x", "y", "w", "h"]);
 const KNOWN_SHAPE_FIELDS: ReadonlySet<string> = new Set(["type", ...SHAPE_KEYS]);
@@ -127,6 +147,8 @@ export class PaintDoc {
   private readonly origin = {};
   private readonly limits: Limits | undefined;
   private readonly limitsOrigin = {};
+  /** Stamped as `by` on shapes this client adds without one, outside a bounded document. */
+  author: Author | undefined;
 
   constructor(ydoc: Y.Doc = new Y.Doc(), limits?: Limits) {
     this.ydoc = ydoc;
@@ -208,7 +230,7 @@ export class PaintDoc {
       map.set("z", this.maxZ() + 1);
       for (const key of SHAPE_KEYS) {
         if (key === "z") continue;
-        const value = shape[key];
+        const value = key === "by" ? this.byline(shape.by) : shape[key];
         if (value !== undefined) map.set(key, normalize(key, value));
       }
       this.shapesMap.set(id, map);
@@ -361,7 +383,15 @@ export class PaintDoc {
   }
 
   private read(id: string, map: ShapeMap): Shape | undefined {
-    return this.readable(map) ? readShape(id, map) : undefined;
+    if (!this.readable(map)) return undefined;
+    const shape = readShape(id, map);
+    if (this.limits) delete shape.by;
+    return shape;
+  }
+
+  /** The `by` to store on a new shape: its own, else this client's; none when bounded. */
+  private byline(by: Author | undefined): Author | undefined {
+    return this.limits ? undefined : parseAuthor(by ?? this.author);
   }
 
   private maxZ(exclude?: string): number {
@@ -443,6 +473,15 @@ function fieldFits(key: string, value: unknown, type: unknown): boolean {
         );
       }
       if (key === "spans") return type === "fill" && value instanceof Uint8Array;
+      // Never written in a bounded document and never read there, but tolerated when small.
+      if (key === "by") {
+        if (value === null || typeof value !== "object") return false;
+        const fields = Object.values(value);
+        return (
+          fields.length <= 2 &&
+          fields.every((v) => v === true || (typeof v === "string" && v.length <= MAX_NAME))
+        );
+      }
       return key === "image" && type === "image" && isValidImageBytes(value);
   }
 }
@@ -450,7 +489,7 @@ function fieldFits(key: string, value: unknown, type: unknown): boolean {
 function readShape(id: string, map: ShapeMap): Shape {
   const shape: Record<string, unknown> = { id, type: map.get("type") };
   for (const key of SHAPE_KEYS) {
-    const value = map.get(key);
+    const value = key === "by" ? parseAuthor(map.get(key)) : map.get(key);
     if (value !== undefined) shape[key] = value;
   }
   return shape as Shape;
@@ -479,6 +518,12 @@ export function validateShape(raw: Record<string, unknown>): NewShape | undefine
     if (!KNOWN_SHAPE_FIELDS.has(key)) return undefined;
     const value = raw[key];
     if (value === undefined) continue;
+    if (key === "by") {
+      // Attribution never invalidates a shape: a malformed one is dropped.
+      const by = parseAuthor(value);
+      if (by) out.by = by;
+      continue;
+    }
     if (!fieldFits(key, value, type)) return undefined;
     switch (key) {
       case "w":

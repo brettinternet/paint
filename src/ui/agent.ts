@@ -11,10 +11,10 @@ import {
 import type { PngRenderer } from "../agent/render";
 import { callTool, TOOLS, type Tool } from "../agent/tools";
 import type { CommandView } from "../commands/core";
-import type { PaintDoc } from "../doc";
+import { type Author, MAX_NAME, type PaintDoc } from "../doc";
 import { type Bounds, unionBounds } from "../raster/shape";
 import { DEFAULT_ZOOM, fitCamera, MAX_ZOOM, MIN_ZOOM } from "../render/camera";
-import { type Identity, MAX_NAME, PERSON_COLORS } from "../sync/presence";
+import { type Identity, PERSON_COLORS } from "../sync/presence";
 
 // The in-browser agent surface (SPEC "Agents"): `window.paint` and WebMCP over the tab's own
 // document, view, selection, and identity.
@@ -37,7 +37,8 @@ export type AgentHost = {
 export type PaintApi = {
   readonly v: 1;
   readonly tools: readonly Tool[];
-  call(name: string, args?: unknown): Promise<unknown>;
+  /** Shapes a call adds are by this tab's identity; `agent` marks them so even when it is not. */
+  call(name: string, args?: unknown, options?: { agent?: boolean }): Promise<unknown>;
 };
 
 const empty = { type: "object", properties: {}, additionalProperties: false } as const;
@@ -243,12 +244,14 @@ export function createAgent(host: AgentHost): PaintApi {
     }
   };
 
-  const call = async (name: string, args?: unknown): Promise<unknown> => {
+  const call: PaintApi["call"] = async (name, args, options) => {
     const doc = host.doc();
     const own = session(doc, name, args);
     if (isFail(own)) throw new Error(own.error);
     if (own !== undefined) return own;
-    const result = await callTool(doc, name, args, { renderPng: host.renderPng });
+    const { name: who, agent } = host.getIdentity();
+    const author: Author = agent || options?.agent ? { name: who, agent: true } : { name: who };
+    const result = await callTool(doc, name, args, { renderPng: host.renderPng, author });
     if (!result.ok) throw new Error(result.error);
     if (result.image) {
       return { png: base64(result.image.bytes), ...(result.value as object) };
@@ -304,7 +307,7 @@ export function registerWebMcp(api: PaintApi, context: unknown): void {
           untrustedContentHint: UNTRUSTED.has(tool.name),
         },
         execute: async (input) => {
-          const text = JSON.stringify(await api.call(tool.name, input ?? {}));
+          const text = JSON.stringify(await api.call(tool.name, input ?? {}, { agent: true }));
           if (tool.readOnly && new TextEncoder().encode(text).byteLength > MAX_WEBMCP_BYTES) {
             throw new Error(
               `${tool.name}: the result is over ${MAX_WEBMCP_BYTES / 1024} KB; narrow it with bounds or ids, or page with offset and limit`,

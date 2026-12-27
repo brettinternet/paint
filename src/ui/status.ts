@@ -1,7 +1,9 @@
 import { getCommand } from "../commands/registry";
+import type { PaintDoc } from "../doc";
 import { type Camera, screenToWorld } from "../render/camera";
 import { getActiveTool, toolCommand } from "../tools/registry";
-import { subscribe } from "./store";
+import { selectionHint } from "./blame";
+import { getState, subscribe } from "./store";
 
 const MESSAGE_MS = 4000;
 
@@ -12,6 +14,8 @@ const zoom = document.createElement("div");
 const messages = [document.createElement("div"), document.createElement("span")] as const;
 let hovered: string | undefined;
 let messageTimer = 0;
+let doc: PaintDoc | undefined;
+let offDoc = () => {};
 
 function commandHint(id: string | undefined): string {
   const command = id ? getCommand(id) : undefined;
@@ -19,7 +23,17 @@ function commandHint(id: string | undefined): string {
 }
 
 function renderHint(): void {
-  hint.textContent = commandHint(hovered ?? toolCommand(getActiveTool()?.id ?? ""));
+  const selected = hovered ? [] : getState().selection.flatMap((id) => doc?.get(id) ?? []);
+  hint.textContent =
+    selectionHint(selected) || commandHint(hovered ?? toolCommand(getActiveTool()?.id ?? ""));
+}
+
+/** Follows `next`'s shapes for the selection line (size and author) in the hint cell. */
+export function trackSelection(next: PaintDoc): void {
+  offDoc();
+  doc = next;
+  offDoc = next.subscribe(renderHint);
+  renderHint();
 }
 
 /** Shows `text` for a few seconds where the layout keeps transient messages. */
@@ -32,7 +46,7 @@ export function showMessage(text: string): void {
 
 /**
  * The status bar cells (hint, coordinates, zoom) and the title bar's message slot. The hint follows
- * the hovered or focused command, falling back to the active tool.
+ * the hovered or focused command, falling back to the selection, then the active tool.
  */
 export function createStatus(): { cells: HTMLElement[]; titleMessage: HTMLElement } {
   const [statusMessage, titleMessage] = messages;

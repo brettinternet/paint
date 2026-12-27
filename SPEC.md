@@ -106,6 +106,7 @@ type Shape = {
     arrow?: "end" | "both"; // line: arrowheads
     sticker?: string; // sticker: id of a bundled animation
     image?: Uint8Array; // image: compressed WebP/JPEG bytes, written once at commit
+    by?: { name: string; agent?: true }; // who added it, written once at commit; never in a bounded document
 };
 ```
 
@@ -114,6 +115,7 @@ type Shape = {
 - **Undo/redo:** `Y.UndoManager` on `shapes`, tracking only the local origin, `captureTimeout: 0`. One commit is one undo step. Each user undoes only their own actions.
 - **Forward compatibility:** unknown shape types and unknown fields are preserved and skipped. A tab on an older build must not destroy a newer tab's shapes.
 - **Bounds:** a path holds at most 4,096 points (a longer stroke continues as a new shape). Text holds at most 2,000 characters.
+- **Authors:** `by` is optional, self-declared attribution, not authentication. Readers trim `name` and clamp it to 32 characters, drop a blank one, and keep `agent` only when it is literally `true`; a malformed `by` is dropped, never the shape. A tab stamps the person's name once they set one (never a generated Guest name), `apply_ops` and `import_archive` stamp the calling agent (`agent: true` from the headless CLI/MCP and WebMCP) on shapes that have none, and archives and `get_board` carry it. Bounded documents (the public lobby) neither write nor read it. Selecting shapes shows `Rect 120x48 · by Ada` (or `3 shapes · by Claude (agent)` when all share one author) in the status bar hint.
 - `src/doc.ts` is the only module that reads or writes shapes.
 
 ## Rendering

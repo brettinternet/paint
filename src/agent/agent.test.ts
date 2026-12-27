@@ -226,6 +226,22 @@ describe("applyOps", () => {
     expect(board(doc)).toEqual(after);
   });
 
+  test("added shapes are by the given author; patches leave authorship alone", () => {
+    const doc = new PaintDoc();
+    doc.author = { name: "Ada" };
+    const agent = { name: "Claude", agent: true as const };
+    const box = { type: "rect", x: 0, y: 0, w: 5, h: 5 };
+    const [made] = ok(applyOps(doc, [{ op: "add", shape: box }], agent)).results as {
+      id: string;
+    }[];
+    const id = made?.id as string;
+    expect(doc.get(id)?.by).toEqual(agent);
+    ok(applyOps(doc, [{ op: "patch", target: id, set: { x: 5 } }]));
+    expect(doc.get(id)?.by).toEqual(agent);
+    ok(applyOps(doc, [{ op: "add", shape: box }]));
+    expect(doc.shapes().at(-1)?.by).toEqual({ name: "Ada" });
+  });
+
   test("any invalid op writes nothing and names its index", () => {
     const doc = new PaintDoc();
     const keep = doc.add({ type: "rect", x: 0, y: 0, w: 10, h: 10, stroke: 0 });
@@ -386,7 +402,16 @@ describe("archives and tools", () => {
   test("importArchive places fresh ids in one undo step; exportArchive round-trips", () => {
     const doc = new PaintDoc();
     doc.setBackground(3);
-    const box = doc.add({ type: "rect", x: 0, y: 0, w: 10, h: 10, stroke: 0, fill: 11 });
+    const box = doc.add({
+      type: "rect",
+      x: 0,
+      y: 0,
+      w: 10,
+      h: 10,
+      stroke: 0,
+      fill: 11,
+      by: { name: "Ann <&>", agent: true },
+    });
     doc.add({ type: "text", x: 20, y: 0, text: "a&b <c>", stroke: 6, fill: 11, w: 40 });
     for (const format of ["svg", "json"] as const) {
       const exported = ok(exportArchive(doc, { format }));
@@ -408,6 +433,14 @@ describe("archives and tools", () => {
     expect(doc.background()).toBe(3);
     doc.undo();
     expect(board(doc)).toEqual(before);
+
+    // Shapes the archive attributes keep their author; the rest are by the importer.
+    const agent = { name: "Bot", agent: true as const };
+    const stamped = ok(importArchive(doc, data, undefined, agent)).ids ?? [];
+    expect(stamped.map((id) => doc.get(id)?.by)).toEqual([{ name: "Ann <&>", agent: true }, agent]);
+    const [summary] = ok(describeBoard(doc, { ids: [box] })).shapes;
+    expect(summary?.by).toEqual({ name: "Ann <&>", agent: true });
+    doc.undo();
 
     const many = (n: number) =>
       JSON.stringify({
