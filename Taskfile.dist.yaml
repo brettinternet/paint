@@ -30,43 +30,43 @@ tasks:
 
   dev:
     desc: Serve the app locally with hot reload
-    cmd: mise exec -- bun run dev {{.CLI_ARGS}}
+    cmd: mise exec bun node -- bun run dev {{.CLI_ARGS}}
 
   build:
     desc: Build the static site to dist/
-    cmd: mise exec -- bun run build
+    cmd: mise exec bun node -- bun run build
 
   typecheck:
     desc: Type-check TypeScript
     cmds:
-      - mise exec -- bun run typecheck
-      - mise exec -- bun run --cwd relay typecheck
-      - mise exec -- bun run --cwd packages/agent typecheck
+      - mise exec bun node -- bun run typecheck
+      - mise exec bun node -- bun run --cwd relay typecheck
+      - mise exec bun node -- bun run --cwd packages/agent typecheck
 
   test:
     desc: Run unit tests
-    cmd: mise exec -- bun run test
+    cmd: mise exec bun node -- bun run test
 
   relay:dev:
     desc: Serve the relay Worker locally (accepts localhost origins)
     dir: relay
-    cmd: mise exec -- bun run dev --var DEV:true {{.CLI_ARGS}}
+    cmd: mise exec bun node -- bun run dev --var DEV:true {{.CLI_ARGS}}
 
   relay:test:
     desc: Run relay tests in the local Workers runtime
     dir: relay
-    cmd: mise exec -- bun run test
+    cmd: mise exec bun node -- bun run test
 
   agent:build:
     desc: Build the headless agent CLI to packages/agent/dist/paint.js
     dir: packages/agent
-    cmd: mise exec -- bun run build
+    cmd: mise exec bun node -- bun run build
 
   agent:test:
     desc: Run the agent CLI and MCP server against a locally run relay Worker
     deps: [agent:build]
     dir: packages/agent
-    cmd: mise exec -- bun test --timeout 120000 test {{.CLI_ARGS}}
+    cmd: mise exec bun node -- bun test --timeout 120000 test {{.CLI_ARGS}}
 
   device:check:
     desc: Scripted device pass (Chromium touch, WebKit, iOS Simulator, blocked P2P); local only
