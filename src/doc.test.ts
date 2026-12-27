@@ -31,6 +31,31 @@ describe("ordering and convergence", () => {
     expect(doc.ydoc.getMap("meta").get("v")).toBe(1);
   });
 
+  test("opening a document writes nothing; the first edit sets meta.v outside the undo stack", () => {
+    const author = new PaintDoc();
+    author.add(rect("a"));
+    const populated = new Y.Doc();
+    Y.applyUpdate(populated, Y.encodeStateAsUpdate(author.ydoc));
+    let updates = 0;
+    populated.on("update", () => updates++);
+    new PaintDoc(populated);
+    expect(updates).toBe(0);
+
+    const empty = new Y.Doc();
+    empty.on("update", () => updates++);
+    const doc = new PaintDoc(empty);
+    expect(updates).toBe(0);
+    doc.add(rect("b"));
+    expect(updates).toBe(2);
+    doc.add(rect("c"));
+    expect(updates).toBe(3);
+    doc.undo();
+    doc.undo();
+    expect(doc.shapes()).toEqual([]);
+    expect(doc.undoManager.canUndo()).toBe(false);
+    expect(empty.getMap("meta").get("v")).toBe(1);
+  });
+
   test("concurrent edits converge in either apply order, including equal z", () => {
     const base = new PaintDoc();
     base.add(rect("shared"));

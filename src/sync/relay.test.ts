@@ -275,6 +275,23 @@ describe("relay log", () => {
     expect(ids(await joiner(relay))).toEqual(["a1", "a2", "a3", "b1"]);
   });
 
+  test("a device that opens a room and never edits appends nothing", async () => {
+    const relay = new FakeRelay();
+    await client(relay, { recheckMs: 100 });
+    await settle();
+    expect(relay.log.length).toBe(0);
+
+    const author = await client(relay);
+    author.doc.add(rect("one"));
+    await settle();
+    author.relay.close();
+    const entries = relay.log.length;
+    const visitor = await client(relay, { recheckMs: 100 });
+    await settle();
+    expect(ids(visitor.doc)).toEqual(["one"]);
+    expect(relay.log.length).toBe(entries);
+  });
+
   test("edits made offline reach the log after reconnect", async () => {
     const relay = new FakeRelay();
     const a = await client(relay);
