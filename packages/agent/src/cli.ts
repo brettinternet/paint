@@ -4,7 +4,16 @@ import { parseArgs } from "node:util";
 import SKILL from "../../../public/llms.txt" with { type: "text" };
 import { newRoomId } from "../../../src/room";
 import { serveMcp } from "./mcp";
-import { openSession, parseRoom, Refusal, roomUrl, runTool, type Session } from "./session";
+import {
+  actorKey,
+  agentIdentity,
+  openSession,
+  parseRoom,
+  Refusal,
+  roomUrl,
+  runTool,
+  workedAt,
+} from "./session";
 
 // `painternet`: JSON on stdout, one-line errors on stderr, non-zero exit on failure.
 
@@ -23,8 +32,20 @@ ROOM is a room link or id; it defaults to PAINT_ROOM.
   mcp                                   MCP server over stdio
   --skill                               print the agent guide and op reference
 
-Environment: PAINT_ROOM, PAINT_RELAY_URL, PAINT_SITE_URL; for mcp, PAINT_AGENT_NAME and
-PAINT_AGENT_COLOR set how people in the room see the agent`;
+Environment: PAINT_ROOM, PAINT_RELAY_URL, PAINT_SITE_URL; PAINT_AGENT_NAME and PAINT_AGENT_COLOR
+set how people in the room see the agent, PAINT_AGENT_ID keeps one entry for it across commands,
+and PAINT_AGENT_PRESENCE=0 keeps one-shot commands from showing it`;
+
+/** How long a one-shot command shows the agent in the room after it exits. */
+const PRESENCE_TTL_MS = 45_000;
+/** The status beside the agent's cursor after each one-shot tool. */
+const STATUS: Record<string, string> = {
+  get_board: "Inspecting",
+  apply_ops: "Updated board",
+  render_board: "Rendered",
+  import_archive: "Imported",
+  export_archive: "Exported",
+};
 
 class Usage extends Error {}
 
@@ -65,25 +86,34 @@ function readOps(file: string | undefined): unknown {
   return Array.isArray(value) ? value : (value as { ops?: unknown } | null)?.ops;
 }
 
-/** Opens the room, runs `fn`, and finishes the session (waiting for sends if it wrote). */
-async function inRoom<T>(room: string | undefined, fn: (session: Session) => Promise<T>) {
-  const session = await openSession(parseRoom(room));
-  try {
-    return await fn(session);
-  } finally {
-    await session.finish();
-  }
-}
-
-/** A tool's value, or a `Refusal` with its error. */
-async function tool(
-  session: Session,
+/**
+ * Opens the room and runs tool `name`: its result, or a `Refusal` with its error. On success it
+ * shows the agent in the room for PRESENCE_TTL_MS (the relay keeps that, not this process), then
+ * finishes the session, waiting for sends if it wrote.
+ */
+async function inRoom(
+  room: string | undefined,
   name: string,
   args: unknown,
 ): Promise<Record<string, unknown>> {
-  const result = await runTool(session, name, args);
-  if (!result.ok) throw new Refusal(result.error);
-  return result as unknown as Record<string, unknown>;
+  const id = parseRoom(room);
+  const session = await openSession(id);
+  try {
+    const result = await runTool(session, name, args);
+    if (!result.ok) throw new Refusal(result.error);
+    if (process.env.PAINT_AGENT_PRESENCE !== "0") {
+      const identity = agentIdentity();
+      const at = workedAt(name, result.value);
+      const where = at ? { cursor: at, view: at } : {};
+      await session.setPresence(
+        { ...identity, agent: true, ...where, chat: STATUS[name] ?? name },
+        { ttlMs: PRESENCE_TTL_MS, actor: await actorKey(id, identity) },
+      );
+    }
+    return result as unknown as Record<string, unknown>;
+  } finally {
+    await session.finish();
+  }
 }
 
 async function main(argv: string[]): Promise<void> {
@@ -127,7 +157,7 @@ async function main(argv: string[]): Promise<void> {
       const url = roomUrl(id);
       if (values.ops === undefined) return print({ url });
       const ops = readOps(values.ops);
-      const result = await inRoom(id, (s) => tool(s, "apply_ops", { ops }));
+      const result = await inRoom(id, "apply_ops", { ops });
       return print({ url, results: (result.value as { results: unknown }).results });
     }
     case "inspect": {
@@ -140,20 +170,20 @@ async function main(argv: string[]): Promise<void> {
         offset: int(values.offset, "--offset"),
         limit: int(values.limit, "--limit"),
       };
-      const result = await inRoom(room(1), (s) => tool(s, "get_board", defined(args)));
+      const result = await inRoom(room(1), "get_board", defined(args));
       return print(result.value);
     }
     case "apply": {
       const target = room(1);
       const ops = readOps(values.ops);
-      const result = await inRoom(target, (s) => tool(s, "apply_ops", { ops }));
+      const result = await inRoom(target, "apply_ops", { ops });
       return print(result.value);
     }
     case "render": {
       const out = values.out;
       if (!out) throw new Usage("render needs --out FILE.png");
       const args = { bounds: bounds(values.bounds), scale: int(values.scale, "--scale") };
-      const result = await inRoom(room(1), (s) => tool(s, "render_board", defined(args)));
+      const result = await inRoom(room(1), "render_board", defined(args));
       writeFileSync(out, (result.image as { bytes: Uint8Array }).bytes);
       return print(result.value);
     }
@@ -164,14 +194,14 @@ async function main(argv: string[]): Promise<void> {
       const data = readFileSync(file, "utf8");
       const at = values.at === undefined ? undefined : ints(values.at, 2, "--at");
       const args = defined({ data, at: at && { x: at[0], y: at[1] } });
-      const result = await inRoom(target, (s) => tool(s, "import_archive", args));
+      const result = await inRoom(target, "import_archive", args);
       return print(result.value);
     }
     case "export": {
       const out = values.out;
       if (!out) throw new Usage("export needs --out FILE");
       const format = out.toLowerCase().endsWith(".json") ? "json" : "svg";
-      const result = await inRoom(room(1), (s) => tool(s, "export_archive", { format }));
+      const result = await inRoom(room(1), "export_archive", { format });
       writeFileSync(out, (result.value as { data: string }).data);
       return print({ format });
     }

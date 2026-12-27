@@ -143,8 +143,8 @@ export async function logHead(relay: LocalRelay, id: string): Promise<number> {
 }
 
 export type PresenceWatch = {
-  /** Every presence frame, opened: `undefined` means gone. */
-  readonly frames: { from: string; presence: RelayPresence | undefined }[];
+  /** Every presence frame, opened: `undefined` means gone. The relay expires none here. */
+  readonly frames: { from: string; presence: RelayPresence | undefined; ttlMs?: number }[];
   /** Who is present now, by `from`. */
   readonly people: Map<string, RelayPresence>;
   /** Resolves once `test` holds for the people present, or rejects after `ms`. */
@@ -173,7 +173,7 @@ export async function watchPresence(relay: LocalRelay, id: string): Promise<Pres
           const plaintext = await unseal(keys, blob, "presence");
           presence = presenceOf(JSON.parse(new TextDecoder().decode(plaintext)));
         }
-        frames.push({ from: frame.from, presence });
+        frames.push({ from: frame.from, presence, ...(frame.ttlMs && { ttlMs: frame.ttlMs }) });
         if (presence) people.set(frame.from, presence);
         else people.delete(frame.from);
       });

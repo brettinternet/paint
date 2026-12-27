@@ -72,9 +72,13 @@ npx -y painternet apply <<'EOF'
 EOF
 ```
 
+## Presence
+
+Each one-shot command (`inspect`, `apply`, `render`, `import`, `export`) shows you in the room for 45 seconds (a TTL the relay keeps after the command exits): a bot icon in the People list, a short status, and after `apply` or `import` a cursor at the edit. Set `PAINT_AGENT_NAME` (default "Agent") and `PAINT_AGENT_COLOR` (e.g. `Teal`; default picked by name) the same for every command so they update one entry; `PAINT_AGENT_ID` keeps one entry if those change. `PAINT_AGENT_PRESENCE=0` turns it off.
+
 ## Optional: live presence via MCP
 
-One-shot CLI commands intentionally publish no cursor/presence. For persistent presence (bot icon in the People list, live cursor at your last edit, `set_presence` status bubbles, `undo`/`redo`, and `wait_for_change`), configure the stdio MCP server:
+For presence that lasts as long as the session (live cursor at your last edit, `set_presence` status bubbles, `undo`/`redo`, and `wait_for_change`), configure the stdio MCP server:
 
 ```json
 {

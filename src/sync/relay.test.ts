@@ -31,9 +31,13 @@ class FakeRelay {
   sockets = new Set<FakeSocket>();
   /** Advertises the presence and parts capabilities; an older relay refuses those frames. */
   caps = true;
+  /** Advertises `presence-ttl` (with `caps`). */
+  ttlCap = true;
   /** Presence frames received, and each socket's latest blob. */
   presenceFrames = 0;
   presences = new Map<FakeSocket, string>();
+  /** Presence that outlives its socket, by `from` (never expired here). */
+  ttlPresences = new Map<string, { blob: string; ttlMs: number }>();
 
   connect = (_url: string): WebSocket => {
     const socket = new FakeSocket(this);
@@ -68,16 +72,26 @@ class FakeRelay {
       reply({
         type: "synced",
         head: this.head(),
-        ...(this.caps ? { caps: ["presence", "parts"] } : {}),
+        ...(this.caps
+          ? { caps: ["presence", "parts", ...(this.ttlCap ? ["presence-ttl"] : [])] }
+          : {}),
       });
       for (const [other, blob] of this.presences) {
         if (other !== from) reply({ type: "presence", from: other.id, blob });
+      }
+      for (const [id, { blob, ttlMs }] of this.ttlPresences) {
+        reply({ type: "presence", from: id, blob, ttlMs });
       }
       return;
     }
     if (frame.type === "presence") {
       if (!this.caps) return reply({ type: "error", code: "bad_request" });
       this.presenceFrames++;
+      if (frame.ttlMs !== undefined) {
+        const id = `ttl:${frame.actor ?? from.id}`;
+        this.ttlPresences.set(id, { blob: frame.blob, ttlMs: frame.ttlMs });
+        return this.broadcast(from, { type: "presence", from: id, ...this.ttlPresences.get(id) });
+      }
       this.presences.set(from, frame.blob);
       return this.broadcast(from, { type: "presence", from: from.id, blob: frame.blob });
     }
@@ -810,6 +824,40 @@ describe("relay presence", () => {
     await Bun.sleep(50);
     expect(relay.presenceFrames).toBe(0);
     expect(ids(await joiner(relay))).toEqual(["still-acked"]);
+  });
+
+  test("TTL presence outlives its sender, shares a slot per actor, and expires", async () => {
+    const relay = new FakeRelay();
+    const b = await watcher(relay);
+    const a = await client(relay);
+    await a.relay.setPresence(agent, { ttlMs: 300, actor: "bot" });
+    a.relay.close();
+    await until(() => b.seen.size === 1);
+    expect([...b.seen]).toEqual([["ttl:bot", agent]]);
+
+    // The same actor from a new socket replaces the entry and restarts its expiry.
+    await Bun.sleep(150);
+    const again = await client(relay);
+    await again.relay.setPresence({ ...agent, chat: "Rendered" }, { ttlMs: 300, actor: "bot" });
+    again.relay.close();
+    await until(() => b.seen.get("ttl:bot")?.chat === "Rendered");
+    await Bun.sleep(200);
+    expect(b.seen.size).toBe(1);
+    await until(() => b.seen.size === 0);
+    expect(b.events.map(([from, p]) => [from, p?.chat])).toEqual([
+      ["ttl:bot", undefined],
+      ["ttl:bot", "Rendered"],
+      ["ttl:bot", undefined],
+    ]);
+  });
+
+  test("TTL presence is never sent to a relay without presence-ttl", async () => {
+    const relay = new FakeRelay();
+    relay.ttlCap = false;
+    const a = await client(relay);
+    await a.relay.setPresence(agent, { ttlMs: 45_000, actor: "bot" });
+    await Bun.sleep(20);
+    expect(relay.presenceFrames).toBe(0);
   });
 
   test("payloads that fail to open or validate are ignored", async () => {
