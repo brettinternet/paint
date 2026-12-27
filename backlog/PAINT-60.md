@@ -1,11 +1,11 @@
 ---
 id: PAINT-60
 title: Select and sticky-note ergonomics (hover preview, two-pass hit test, return-to-Select, and note target feel)
-status: todo
+status: done
 labels: [tools, render, ui, input]
 blocked_by: [PAINT-58]
 created: 2026-12-27T03:22:30Z
-updated: 2026-12-27T03:24:28Z
+updated: 2026-12-27T04:20:05Z
 ---
 
 Eliminate blind grabs and awkward tool-switching when placing and rearranging sticky notes and shapes in Select.
@@ -48,12 +48,18 @@ Eliminate blind grabs and awkward tool-switching when placing and rearranging st
 
 ## Acceptance criteria
 
-- [ ] hitTest in src/tools/hit.ts checks exact pixel hits (radius = 0) across all candidates before falling back to tolerance slop, and plain text shapes hit-test by their bounding box (matching textTool.textAt). Verify: mise exec -- bun test src/tools/tools.test.ts
-- [ ] Hovering in Select tool (mouse/pen with no buttons pressed) displays a subtle preview outline around the exact shape under the cursor without dirtying raster tiles and sets the cursor to move over unlocked shapes (default over empty space or locked shapes). Verify: mise exec -- bun test src/render/ src/ui/ && mise exec -- task device:check -- api
-- [ ] Double-clicking text or a sticky note from Select always returns to Select (keeping that shape selected) after committing or cancelling; committing a newly created sticky note returns to Select with the new note selected unless Stay in text is toggled; sticky notes enforce a ~2-line minimum card height documented in SPEC.md, src/agent/tools.ts, and public/llms.txt so LLMs space notes accurately. Verify: mise exec -- bun test src/raster/ src/tools/ src/agent/ && mise exec -- task device:check -- api
+- [x] hitTest in src/tools/hit.ts checks exact pixel hits (radius = 0) across all candidates before falling back to tolerance slop, and plain text shapes hit-test by their bounding box (matching textTool.textAt). Verify: mise exec -- bun test src/tools/tools.test.ts
+  Evidence: ran b1f5fddae3bc: mise exec -- bun test src/tools/tools.test.ts
+- [x] Hovering in Select tool (mouse/pen with no buttons pressed) displays a subtle preview outline around the exact shape under the cursor without dirtying raster tiles and sets the cursor to move over unlocked shapes (default over empty space or locked shapes). Verify: mise exec -- bun test src/render/ src/ui/ && mise exec -- task device:check -- api
+  Evidence: ran b1f5fddae3bc: sh -c 'mise exec -- bun test src/render/ src/ui/ && mise exec -- task device:check -- api'
+- [x] Double-clicking text or a sticky note from Select always returns to Select (keeping that shape selected) after committing or cancelling; committing a newly created sticky note returns to Select with the new note selected unless Stay in text is toggled; sticky notes enforce a ~2-line minimum card height documented in SPEC.md, src/agent/tools.ts, and public/llms.txt so LLMs space notes accurately. Verify: mise exec -- bun test src/raster/ src/tools/ src/agent/ && mise exec -- task device:check -- api
+  Evidence: ran b1f5fddae3bc: sh -c 'mise exec -- bun test src/raster/ src/tools/ src/agent/ && mise exec -- task device:check -- api'
 
 ## Definition of done
 
-- [ ] task ci passes on the final commit
-- [ ] Every checked acceptance criterion has recorded verification evidence
-- [ ] No test was deleted, skipped, or weakened
+- [x] task ci passes on the final commit
+  Evidence: ran b1f5fddae3bc: mise exec -- task ci
+- [x] Every checked acceptance criterion has recorded verification evidence
+  Evidence: claimed e7b5fb49fc73: AC 1-3 each recorded with ran-command evidence on e7b5fb4
+- [x] No test was deleted, skipped, or weakened
+  Evidence: ran b1f5fddae3bc: sh -c 'test -z "$(git diff --numstat main...HEAD -- "*.test.ts" | awk "\$2 != 0")" && ! git diff main...HEAD -- "*.test.ts" | grep -E "^\+.*[.](skip|only|todo)[(]"'
