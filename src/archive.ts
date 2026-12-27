@@ -87,21 +87,24 @@ function escapeXml(text: string): string {
   return out;
 }
 
+/** One shape as an archive record: `type`, then every stored field but `z`, bytes in base64. */
+export function encodeArchiveShape(shape: Shape): Record<string, unknown> {
+  const out: Record<string, unknown> = { type: shape.type };
+  for (const key of SHAPE_KEYS) {
+    if (key === "z") continue;
+    const value = shape[key];
+    if (value === undefined) continue;
+    out[key] =
+      (key === "spans" || key === "image") && value instanceof Uint8Array
+        ? bytesToBase64(value)
+        : value;
+  }
+  return out;
+}
+
 /** Serializes `shapes` (in stacking order) into the lossless `{ v, bg?, shapes }` JSON string. */
 export function encodeArchiveJson(shapes: readonly Shape[], bg = DEFAULT_BACKGROUND): string {
-  const serialized = shapes.map((shape) => {
-    const out: Record<string, unknown> = { type: shape.type };
-    for (const key of SHAPE_KEYS) {
-      if (key === "z") continue;
-      const value = shape[key];
-      if (value === undefined) continue;
-      out[key] =
-        (key === "spans" || key === "image") && value instanceof Uint8Array
-          ? bytesToBase64(value)
-          : value;
-    }
-    return out;
-  });
+  const serialized = shapes.map(encodeArchiveShape);
   const payload =
     bg !== DEFAULT_BACKGROUND && hexOf(bg) !== undefined
       ? { v: SCHEMA_VERSION, bg, shapes: serialized }

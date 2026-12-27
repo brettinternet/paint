@@ -239,6 +239,15 @@ export class PaintDoc {
     });
   }
 
+  sendToBack(id: string): void {
+    const map = this.shapesMap.get(id);
+    if (!map || !this.read(id, map)) return;
+    this.batch(() => {
+      const bottom = this.minZ(id);
+      if ((map.get("z") as number) >= bottom) map.set("z", bottom - 1);
+    });
+  }
+
   remove(id: string): void {
     if (!this.shapesMap.has(id)) return;
     this.batch(() => this.shapesMap.delete(id));
@@ -302,6 +311,11 @@ export class PaintDoc {
     return isPaletteColor(bg) ? bg : DEFAULT_BACKGROUND;
   }
 
+  /** Whether the document enforces `Limits` (the public lobby). */
+  get bounded(): boolean {
+    return this.limits !== undefined;
+  }
+
   /** Whether this document allows changing the canvas background color. */
   canSetBackground(): boolean {
     return this.limits === undefined;
@@ -357,6 +371,15 @@ export class PaintDoc {
       if (id !== exclude && typeof z === "number" && z > max) max = z;
     }
     return max === Number.NEGATIVE_INFINITY ? 0 : max;
+  }
+
+  private minZ(exclude: string): number {
+    let min = Number.POSITIVE_INFINITY;
+    for (const [id, map] of this.shapesMap) {
+      const z = map instanceof Y.Map ? map.get("z") : undefined;
+      if (id !== exclude && typeof z === "number" && z < min) min = z;
+    }
+    return min === Number.POSITIVE_INFINITY ? 0 : min;
   }
 }
 
@@ -495,8 +518,13 @@ export function validateShape(raw: Record<string, unknown>): NewShape | undefine
         if (typeof value !== "string") return undefined;
         break;
       case "points": {
-        const pts = value as number[];
-        if (pts.length < 2 || pts.length % 2 !== 0 || !pts.every(Number.isInteger)) {
+        const pts = value;
+        if (
+          !Array.isArray(pts) ||
+          pts.length < 2 ||
+          pts.length % 2 !== 0 ||
+          !pts.every(Number.isInteger)
+        ) {
           return undefined;
         }
         break;

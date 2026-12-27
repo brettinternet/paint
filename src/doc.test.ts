@@ -202,6 +202,11 @@ describe("change events", () => {
   });
 });
 
+test("validateShape returns undefined for non-array points instead of throwing", () => {
+  expect(validateShape({ type: "line", x: 0, y: 0, points: "00" })).toBeUndefined();
+  expect(validateShape({ type: "path", x: 0, y: 0, points: { length: 2 } })).toBeUndefined();
+});
+
 describe("image shape validation and bounds", () => {
   test("accepts valid inline images and rejects malformed or oversized payloads without throwing", () => {
     const valid = validateShape({
