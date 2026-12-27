@@ -5,9 +5,9 @@ import { newRoomId } from "../../../src/room";
 import { serveMcp } from "./mcp";
 import { openSession, parseRoom, Refusal, roomUrl, runTool, type Session } from "./session";
 
-// `paint`: JSON on stdout, one-line errors on stderr, non-zero exit on failure.
+// `painternet`: JSON on stdout, one-line errors on stderr, non-zero exit on failure.
 
-const USAGE = `Usage: paint <command> [ROOM] [options]
+const USAGE = `Usage: painternet <command> [ROOM] [options]
 
 ROOM is a room link or id; it defaults to PAINT_ROOM.
 

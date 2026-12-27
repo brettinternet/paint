@@ -1,6 +1,6 @@
 {
-  "name": "@brettinternet/paint",
-  "version": "0.1.1",
+  "name": "painternet",
+  "version": "0.2.0",
   "description": "Headless CLI and MCP server for paint rooms over the encrypted relay",
   "license": "MIT",
   "repository": {
@@ -13,6 +13,7 @@
   },
   "type": "module",
   "bin": {
+    "painternet": "dist/paint.js",
     "paint": "dist/paint.js"
   },
   "files": [

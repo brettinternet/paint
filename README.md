@@ -62,17 +62,17 @@ await window.paint.call("undo"); // one apply_ops is one Ctrl+Z
 
 `window.paint.tools` lists every tool with its JSON Schema, including the session tools (`get_view`, `set_view`, `get_selection`, `set_selection`, `get_identity`, `set_identity`). An agent in its own browser can mark itself with `set_identity({ name, agent: true })`; others see a bot icon beside its name. Where Chrome exposes WebMCP (`document.modelContext`), the same tools are registered there. See SPEC.md "Agents".
 
-The `paint` CLI (`packages/agent/`, published as `@brettinternet/paint`; `npx -y @brettinternet/paint new`, or `task agent:build` from a checkout) lets an agent or a script join a private room through the relay, with no browser. Commands print JSON; `ROOM` is a link or an id and defaults to `PAINT_ROOM`.
+The `painternet` CLI (`packages/agent/`, published as `painternet`; `npx -y painternet new`, or `task agent:build` from a checkout) lets an agent or a script join a private room through the relay, with no browser. Commands print JSON; `ROOM` is a link or an id and defaults to `PAINT_ROOM`.
 
 ```sh
-paint new [--ops FILE|-]                     # new room, prints { url }
-paint inspect [ROOM] [--bounds x0,y0,x1,y1] [--detail summary|full] [--offset N] [--limit N]
-paint apply [ROOM] [--ops FILE|-]            # ops from a file or stdin
-paint render [ROOM] --out board.png [--bounds x0,y0,x1,y1] [--scale N]
-paint import [ROOM] board.paint.svg [--at x,y]
-paint export [ROOM] --out board.paint.svg    # .json for JSON
-paint watch [ROOM]                           # JSONL of other people's changes
-paint mcp                                    # MCP server over stdio
+painternet new [--ops FILE|-]                     # new room, prints { url }
+painternet inspect [ROOM] [--bounds x0,y0,x1,y1] [--detail summary|full] [--offset N] [--limit N]
+painternet apply [ROOM] [--ops FILE|-]            # ops from a file or stdin
+painternet render [ROOM] --out board.png [--bounds x0,y0,x1,y1] [--scale N]
+painternet import [ROOM] board.paint.svg [--at x,y]
+painternet export [ROOM] --out board.paint.svg    # .json for JSON
+painternet watch [ROOM]                           # JSONL of other people's changes
+painternet mcp                                    # MCP server over stdio
 ```
 
 As an MCP server, with the room in configuration rather than in the conversation:
@@ -82,7 +82,7 @@ As an MCP server, with the room in configuration rather than in the conversation
     "mcpServers": {
         "paint": {
             "command": "npx",
-            "args": ["-y", "@brettinternet/paint", "mcp"],
+            "args": ["-y", "painternet", "mcp"],
             "env": { "PAINT_ROOM": "https://brett.cloud/paint/#room=..." }
         }
     }
@@ -91,7 +91,7 @@ As an MCP server, with the room in configuration rather than in the conversation
 
 It serves `get_board`, `render_board`, `apply_ops`, `import_archive`, `export_archive`, `undo`, and `redo`, each with an optional `room`, plus `create_room`, `wait_for_change`, and `set_presence`. People in the room see the agent in their People list with a bot icon, and its cursor at its last edit; set `PAINT_AGENT_NAME` (default "Agent") and `PAINT_AGENT_COLOR` (a color name such as `Teal`, or its palette index; default random) in `env`, and call `set_presence({ name?, color?, cursor?, status? })` to point somewhere or show a status beside the cursor for 5 seconds. The link is the room's only key: giving it to an agent gives the room to the agent and to its model provider. The Public Canvas is peer to peer only and not reachable this way.
 
-To release the package, bump `version` in `packages/agent/package.json`, merge to `main`, then push a matching tag: `git tag agent-v0.1.0 && git push origin agent-v0.1.0`. The Agent workflow tests, builds, and publishes it with npm trusted publishing.
+To release the package, bump `version` in `packages/agent/package.json`, merge to `main`, then push a matching tag: `git tag agent-v0.2.0 && git push origin agent-v0.2.0`. The Agent workflow tests, builds, and publishes it with npm trusted publishing.
 
 ## Development
 
