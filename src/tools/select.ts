@@ -17,6 +17,8 @@ export type SelectHost = DrawHost & {
   setHidden(ids: ReadonlySet<string>): void;
   /** World rectangles to outline with the dashed marquee; locked shapes' drawn muted. */
   setOverlay(rects: readonly OverlayRect[]): void;
+  /** The hover preview: a world rectangle to outline, and whether the pointer can grab a shape. */
+  setHover(outline: Bounds | undefined, grab: boolean): void;
   /** The world point at the center of the viewport, where pastes land. */
   center(): Point;
   /** Optional OS clipboard image paste handler; returns whether an image was found and inserted. */
@@ -243,6 +245,51 @@ export function selectTool(
   let lastTap: { id: string; time: number } | undefined;
   /** Whether the overlay shows anything, so an empty one is not sent again. */
   let shown = false;
+  /** The last hover event, while a mouse or pen hovers the canvas with this tool active. */
+  let hoverAt: ToolEvent | undefined;
+  /** The hover preview last sent to the host. */
+  let hoverShown: { outline: Bounds | undefined; grab: boolean } = {
+    outline: undefined,
+    grab: false,
+  };
+
+  /** Hit tolerance in world px and the topmost shape under `event`'s pointer. */
+  const hitAt = (event: ToolEvent) => {
+    const radius = HIT_TOLERANCE[event.pointer] / host.zoom();
+    // The pointer is somewhere in pixel (x, y); its center is never more than half a pixel off.
+    const x = event.x + 0.5;
+    const y = event.y + 0.5;
+    const near = host.query({
+      x0: Math.floor(x - radius),
+      y0: Math.floor(y - radius),
+      x1: Math.floor(x + radius) + 1,
+      y1: Math.floor(y + radius) + 1,
+    });
+    return { radius, hit: hitTest(near, x, y, radius) };
+  };
+
+  /** Outlines the unlocked, unselected shape under the hover pointer; `move` over any unlocked one. */
+  const paintHover = () => {
+    const hit = hoverAt && !gesture ? hitAt(hoverAt).hit : undefined;
+    const grab = hit !== undefined && !hit.locked;
+    const outline = grab && !getState().selection.includes(hit.id) ? shapeBounds(hit) : undefined;
+    const last = hoverShown;
+    if (
+      last.grab === grab &&
+      last.outline?.x0 === outline?.x0 &&
+      last.outline?.y0 === outline?.y0 &&
+      last.outline?.x1 === outline?.x1 &&
+      last.outline?.y1 === outline?.y1
+    ) {
+      return;
+    }
+    hoverShown = { outline, grab };
+    host.setHover(outline, grab);
+  };
+  const endHover = () => {
+    hoverAt = undefined;
+    paintHover();
+  };
 
   const delta = (g: Gesture): Point => [g.end[0] - g.start[0], g.end[1] - g.start[1]];
 
@@ -345,27 +392,22 @@ export function selectTool(
       blank,
     ]),
     down(event) {
+      endHover();
       if (event.button === "eraser") return;
-      const radius = HIT_TOLERANCE[event.pointer] / host.zoom();
-      // The pointer is somewhere in pixel (x, y); its center is never more than half a pixel off.
-      const x = event.x + 0.5;
-      const y = event.y + 0.5;
-      const near = host.query({
-        x0: Math.floor(x - radius),
-        y0: Math.floor(y - radius),
-        x1: Math.floor(x + radius) + 1,
-        y1: Math.floor(y + radius) + 1,
-      });
       gesture = {
         start: [event.x, event.y],
         end: [event.x, event.y],
         shift: event.shift,
-        radius,
-        hit: hitTest(near, x, y, radius),
+        ...hitAt(event),
         mode: "press",
         moving: [],
       };
     },
+    hover(event) {
+      hoverAt = event;
+      paintHover();
+    },
+    hoverLeave: endHover,
     move: update,
     up(event) {
       const g = gesture;
@@ -414,8 +456,12 @@ export function selectTool(
   // The selection lasts while the tool does and never names a deleted shape.
   subscribe(() => {
     const { tool: active, selection } = getState();
+    if (active !== tool.id && hoverAt) endHover();
     if (active !== tool.id && selection.length) select([]);
-    else paintOverlay();
+    else {
+      paintOverlay();
+      paintHover();
+    }
   });
   const selected = () => !gesture && getState().selection.length > 0;
   const selectedShapes = () => {
@@ -523,6 +569,7 @@ export function selectTool(
           select(selection.filter((id) => !removed.includes(id)));
         } else {
           paintOverlay();
+          paintHover();
         }
         commandsChanged();
       });

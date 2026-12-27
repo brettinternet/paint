@@ -21,7 +21,9 @@
 //              Help → Connect agent carries the room link in its snippets, and on the Public
 //              Canvas a notice opens a new private room; Help → Keyboard shortcuts… and `?` on
 //              desktop and phone: sections, no repeated shortcut, scrolls without clipping,
-//              keys kept from the canvas, and Esc, OK, and backdrop close it
+//              keys kept from the canvas, and Esc, OK, and backdrop close it; Select hover
+//              outlines and `move` cursor, and a new sticky note drags straight from Select and
+//              returns there after a double-click edit
 //   headless   the `paint` CLI and a Chromium tab (`?p2p=off`) on one room through a local relay
 //              (`--var DEV:true`): shapes the CLI applies appear in the tab, and a stroke drawn
 //              in the tab appears in `paint inspect`; then `paint mcp` in the room counts as a
@@ -859,6 +861,123 @@ async function apiLockingCheck(browser: Browser, origin: string): Promise<string
     await drag([40, 40], [60, 40]);
     await until("the unlocked rect to move", async () => (await frameShape()).x === 20);
     return `drag on a locked rect marqueed the note; tap selected it with the Locked hint; Ctrl+Shift+L unlocked it and a drag moved it 20px; screenshot ${shot}`;
+  } finally {
+    await context.close();
+  }
+}
+
+/**
+ * Select and sticky-note ergonomics with a real mouse: hovering an unlocked shape outlines it and
+ * shows `move`, a locked one or empty canvas `default`; a new note commits into Select with it
+ * selected, drags at once, and a double-click edit ends back in Select ready for another drag.
+ */
+async function apiSelectNotesCheck(browser: Browser, origin: string): Promise<string> {
+  const context = await browser.newContext({ viewport: { width: 1024, height: 768 } });
+  try {
+    const { page, client } = await openClient(context, "select notes", roomUrl(origin).url());
+    const applied = await agentCall<{ results: { id: string }[]; error?: string }>(
+      client,
+      "apply_ops",
+      {
+        ops: [
+          { op: "add", shape: { type: "rect", x: 0, y: 0, w: 100, h: 100, fill: 9, locked: true } },
+          { op: "add", shape: { type: "rect", x: 120, y: 0, w: 40, h: 40, fill: 11 } },
+        ],
+      },
+    );
+    assert(!applied.error, `apply_ops: ${applied.error}`);
+    const box = applied.results[1]?.id as string;
+    await agentCall(client, "set_view", { center: [150, 80], zoom: 2 });
+    await page.keyboard.press("v");
+
+    const camera = await client.eval<{ x: number; y: number; zoom: number }>(
+      "window.paint.renderer.getCamera()",
+    );
+    const rect = await page.locator("canvas").first().boundingBox();
+    assert(rect, "canvas box");
+    const screen = (wx: number, wy: number) => ({
+      x: rect.x + (wx - camera.x) * camera.zoom,
+      y: rect.y + (wy - camera.y) * camera.zoom,
+    });
+    const hoverAt = async (wx: number, wy: number) => {
+      const p = screen(wx, wy);
+      await page.mouse.move(p.x, p.y, { steps: 2 });
+      return client.eval<{ cursor: string; outline: unknown }>(
+        "({ cursor: document.querySelector('canvas').style.cursor, outline: window.paint.renderer.hover })",
+      );
+    };
+    const drag = async (from: [number, number], to: [number, number]) => {
+      const a = screen(...from);
+      const b = screen(...to);
+      await page.mouse.move(a.x, a.y);
+      await page.mouse.down();
+      await page.mouse.move(b.x, b.y, { steps: 8 });
+      await page.mouse.up();
+    };
+    const state = () =>
+      client.eval<{ tool: string; selection: string[] }>(
+        "(({ tool, selection }) => ({ tool, selection }))(window.paint.getState())",
+      );
+    const shape = (id: string) =>
+      client.eval<{ x: number; y: number; text?: string }>(
+        `window.paint.doc.get(${JSON.stringify(id)})`,
+      );
+
+    const onBox = await hoverAt(140, 20);
+    assert(
+      onBox.cursor === "move" &&
+        JSON.stringify(onBox.outline) === JSON.stringify({ x0: 120, y0: 0, x1: 160, y1: 40 }),
+      `hover on a shape: ${JSON.stringify(onBox)}`,
+    );
+    const shot = join(tmpdir(), `paint-device-check-hover-${Date.now()}.png`);
+    await page.screenshot({ path: shot });
+    const onLocked = await hoverAt(50, 50);
+    assert(
+      onLocked.cursor === "default" && onLocked.outline === undefined,
+      `hover on a locked shape: ${JSON.stringify(onLocked)}`,
+    );
+    const onEmpty = await hoverAt(140, 120);
+    assert(
+      onEmpty.cursor === "default" && onEmpty.outline === undefined,
+      `hover on empty canvas: ${JSON.stringify(onEmpty)}`,
+    );
+
+    // A new note: Text with a card, type, commit; it lands selected in Select.
+    await page.keyboard.press("t");
+    await client.eval(
+      "(({ getState, setState }) => setState({ options: { ...getState().options, text: { ...getState().options.text, card: 11, w: 96 } } }))(window.paint)",
+    );
+    const place = screen(120, 100);
+    await page.mouse.click(place.x, place.y);
+    await until("the note editor", async () => page.locator("textarea:focus").count());
+    await page.keyboard.type("todo");
+    await page.keyboard.press("Control+Enter");
+    const created = await until("the new note selected in Select", async () => {
+      const s = await state();
+      return s.tool === "select" && s.selection.length === 1 ? s.selection[0] : undefined;
+    });
+    assert(created !== box, "selected the new note");
+    const note = await shape(created);
+    assert(note.text === "todo", `note text: ${note.text}`);
+
+    // A one-line note is two lines tall: grab it 20 px below its top and drag it 20 px right.
+    await drag([note.x + 10, note.y + 20], [note.x + 30, note.y + 20]);
+    await until("the note to move", async () => (await shape(created)).x === note.x + 20);
+
+    const dbl = screen(note.x + 30, note.y + 10);
+    await page.mouse.dblclick(dbl.x, dbl.y);
+    await until("the double-click editor", async () => (await state()).tool === "text");
+    await page.keyboard.press("End");
+    await page.keyboard.type("!");
+    await page.keyboard.press("Control+Enter");
+    await until("back in Select with the note selected", async () => {
+      const s = await state();
+      return s.tool === "select" && JSON.stringify(s.selection) === JSON.stringify([created]);
+    });
+    assert((await shape(created)).text === "todo!", "the edit committed");
+    await drag([note.x + 30, note.y + 20], [note.x + 30, note.y + 40]);
+    await until("the edited note to move", async () => (await shape(created)).y === note.y + 20);
+    return `hover outlined the rect with move, default over locked and empty; a new note landed selected in Select, dragged, double-click edited, and dragged again; screenshot ${shot}`;
   } finally {
     await context.close();
   }
@@ -1901,6 +2020,9 @@ try {
       );
       await run("api locking", async () =>
         apiLockingCheck(await launch("chromium"), server.origin),
+      );
+      await run("api select notes", async () =>
+        apiSelectNotesCheck(await launch("chromium"), server.origin),
       );
     }
     if (leg === "headless") await run(leg, async () => headlessLeg(await launch("chromium")));

@@ -241,6 +241,50 @@ describe("mouse", () => {
     expect(log).toEqual(["down 0,0 mouse secondary", "up 0,0"]);
     expect(view.camera).toEqual({ x: 10, y: 10, zoom: 1 });
   });
+
+  test("hover reaches the tool only while idle with no button, and ends when anything starts", () => {
+    const log: string[] = [];
+    const camera = { x: 0, y: 0, zoom: 2 };
+    const tool: Tool = {
+      id: "hover",
+      label: "Hover",
+      icon: "",
+      shortcut: "",
+      options: [],
+      down: () => log.push("down"),
+      up: () => log.push("up"),
+      hover: (e) => log.push(`hover ${e.x},${e.y} ${e.pointer}`),
+      hoverLeave: () => log.push("leave"),
+    };
+    const input = new Input({
+      view: { getCamera: () => camera, setCamera: () => {} },
+      tool: () => tool,
+      undo: () => {},
+      redo: () => {},
+    });
+    const idle = { buttons: 0 };
+    input.move(ptr(1, "mouse", 21, 41, 0, idle));
+    input.move(ptr(2, "touch", 30, 30, 5, idle));
+    input.down(ptr(1, "mouse", 21, 41, 10));
+    input.move(ptr(1, "mouse", 30, 41, 20));
+    input.up(ptr(1, "mouse", 30, 41, 30, idle));
+    input.move(ptr(3, "pen", 40, 40, 40, idle));
+    input.setSpace(true);
+    input.move(ptr(3, "pen", 42, 40, 50, idle));
+    input.setSpace(false);
+    input.move(ptr(1, "mouse", 50, 50, 60, idle));
+    input.leave();
+    expect(log).toEqual([
+      "hover 10,20 mouse",
+      "leave",
+      "down",
+      "up",
+      "hover 20,20 pen",
+      "leave",
+      "hover 25,25 mouse",
+      "leave",
+    ]);
+  });
 });
 
 describe("recovery from missed pointerup", () => {

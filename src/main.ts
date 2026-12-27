@@ -56,6 +56,10 @@ const tools = registerTools({
   query: (bounds) => renderer.query(bounds),
   setHidden: (ids) => renderer.setHidden(ids),
   setOverlay: (rects) => renderer.setOverlay(rects),
+  setHover: (outline, grab) => {
+    renderer.setHover(outline);
+    cursors.setGrab(grab);
+  },
   center: () => {
     const [w, h] = renderer.getSize();
     return screenToWorld(renderer.getCamera(), w / 2, h / 2);

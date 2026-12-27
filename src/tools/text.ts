@@ -9,7 +9,7 @@ import {
   MIN_SCALE,
 } from "../raster/text";
 import { pixelIcon } from "../ui/icon";
-import { getState, setState, setToolOption, subscribe } from "../ui/store";
+import { getState, type OptionValue, setState, setToolOption, subscribe } from "../ui/store";
 import { colors, draft, option } from "./draw";
 import { HIT_TOLERANCE } from "./hit";
 import type { Tool, ToolOption } from "./registry";
@@ -82,16 +82,54 @@ export const textCard: ToolOption = {
   ],
 };
 
+/** Whether the options make notes. */
+const onCard = (values: Readonly<Record<string, OptionValue>>) =>
+  values[textCard.key] !== undefined && values[textCard.key] !== PLAIN;
+
 /** A note's wrap width in world px. */
 export const textWidth: ToolOption = {
   key: "w",
   label: "Note width",
   default: 160,
-  shown: (values) => values[textCard.key] !== undefined && values[textCard.key] !== PLAIN,
+  shown: onCard,
   choices: [
     { value: 96, label: "S" },
     { value: 160, label: "M" },
     { value: 240, label: "L" },
+  ],
+};
+
+/** On, a new note's commit stays in Text instead of selecting the note in Select. */
+export const textKeep: ToolOption = {
+  key: "keep",
+  label: "Stay in text",
+  default: 0,
+  toggle: true,
+  shown: onCard,
+  choices: [
+    { value: 0, label: "Return to select" },
+    {
+      value: 1,
+      label: "Stay in text",
+      icon: pixelIcon([
+        blank,
+        ".....kkkkkk.....",
+        ".....krrrrk.....",
+        ".....krrrrk.....",
+        ".....krrrrk.....",
+        "....kkkkkkkk....",
+        "...krrrrrrrrk...",
+        "...kkkkkkkkkk...",
+        ".......kk.......",
+        ".......kk.......",
+        ".......kk.......",
+        ".......kk.......",
+        "........k.......",
+        "........k.......",
+        blank,
+        blank,
+      ]),
+    },
   ],
 };
 
@@ -122,7 +160,8 @@ const shapeOf = (e: TextEdit) => ({
  * Tap to place a text editor, or tap existing text to edit it. The editor (a DOM text field, see
  * ui/text-editor.ts) reports keystrokes with `input` while the rasterizer draws the text as a
  * draft; `commit` writes it in one transaction and `cancel` writes nothing. Empty text writes
- * nothing, and deletes the shape it was editing.
+ * nothing, and deletes the shape it was editing. Text opened from Select (`reopen`) goes back to
+ * Select with it selected when the edit ends, and so does a new note unless Stay in text is on.
  */
 export function textTool(host: TextHost) {
   let edit: TextEdit | undefined;
@@ -131,6 +170,8 @@ export function textTool(host: TextHost) {
   let pressed = false;
   /** Whether the press began while editing, so its release only commits. */
   let wasEditing = false;
+  /** Whether the edit was opened from Select, so it ends back there. */
+  let fromSelect = false;
   let primary = getState().primary;
 
   const show = () => {
@@ -148,11 +189,19 @@ export function textTool(host: TextHost) {
     Object.assign(e, card);
   };
 
-  const close = () => {
+  /** Ends the edit, then selects `id` in Select if the edit came from there or made a new note. */
+  const close = (id = original?.id) => {
+    const back =
+      fromSelect || (id !== undefined && !original && option<number>("text", textKeep) !== 1);
     edit = undefined;
     if (original) host.setHidden(new Set());
     original = undefined;
+    fromSelect = false;
     show();
+    // Not when the edit ended because another tool was chosen.
+    const { tool } = getState();
+    if (!back || (tool !== "text" && tool !== "select")) return;
+    setState({ tool: "select", selection: id !== undefined && host.doc.get(id) ? [id] : [] });
   };
 
   const open = (next: TextEdit, shape?: Shape) => {
@@ -198,13 +247,16 @@ export function textTool(host: TextHost) {
         doc.patch(o.id, { text: e.text, scale: e.scale, stroke: e.stroke, ...font, ...card });
       }
     } else if (!empty) {
-      doc.add(shapeOf(e));
+      const id = doc.add(shapeOf(e));
+      // Only a new note goes on to Select.
+      close(e.fill !== undefined ? id : undefined);
+      return;
     }
     close();
   };
 
   /** Opens `shape` for editing, committing any edit in progress. */
-  const reopen = (shape: Shape) => {
+  const openShape = (shape: Shape) => {
     commit();
     if (getState().tool !== "text") setState({ tool: "text" });
     open(
@@ -271,7 +323,8 @@ export function textTool(host: TextHost) {
     id: "text",
     label: "Text",
     shortcut: "T",
-    options: [textFont, textScale, textCard, textWidth],
+    options: [textFont, textScale, textCard, textWidth, textKeep],
+    lock: textKeep,
     icon: pixelIcon([
       blank,
       blank,
@@ -305,7 +358,7 @@ export function textTool(host: TextHost) {
       const radius = HIT_TOLERANCE[event.pointer] / host.zoom();
       const hit = textAt(event.x + 0.5, event.y + 0.5, radius);
       if (hit) {
-        reopen(hit);
+        openShape(hit);
         return;
       }
       open({
@@ -332,7 +385,13 @@ export function textTool(host: TextHost) {
       show();
     },
     commit,
-    cancel: close,
-    reopen,
+    cancel: () => {
+      if (edit) close();
+    },
+    /** Opens `shape` for editing from Select, which the edit returns to when it ends. */
+    reopen(shape: Shape) {
+      openShape(shape);
+      fromSelect = true;
+    },
   };
 }

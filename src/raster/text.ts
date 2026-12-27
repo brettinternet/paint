@@ -402,6 +402,9 @@ export function smoothIndexAt(
   return last < 0 ? start : (starts[last] as number) + (clusters[last] as string).length;
 }
 
+/** A note card is at least this many text lines tall, so a one-liner is an easy drag target. */
+export const NOTE_MIN_LINES = 2;
+
 /** A note's wrapped lines and card size in world px, the shadow excluded. */
 export function noteLayout(
   text: string,
@@ -416,7 +419,7 @@ export function noteLayout(
     return {
       lines: lines.map((l) => l.clusters),
       width: Math.max(Math.round(width), maxLineW + pad),
-      height: lines.length * GLYPH_HEIGHT * scale + pad,
+      height: Math.max(lines.length, NOTE_MIN_LINES) * GLYPH_HEIGHT * scale + pad,
     };
   }
   const columns = noteColumns(width, scale);
@@ -424,7 +427,7 @@ export function noteLayout(
   return {
     lines,
     width: Math.max(Math.round(width), columns * GLYPH_WIDTH * scale + pad),
-    height: lines.length * GLYPH_HEIGHT * scale + pad,
+    height: Math.max(lines.length, NOTE_MIN_LINES) * GLYPH_HEIGHT * scale + pad,
   };
 }
 

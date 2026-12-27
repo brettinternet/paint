@@ -58,6 +58,12 @@ export type Tool = {
   move?(event: ToolMoveEvent): void;
   up?(event: ToolEvent): void;
   cancel?(): void;
+  /** A mouse or pen moved over the canvas with no button held and no gesture or pan running. */
+  hover?(event: ToolEvent): void;
+  /** The hovering pointer left, a gesture or pan started, or input was reset. */
+  hoverLeave?(): void;
+  /** The toggle a double-click on the tool's button flips, like a tool lock. */
+  lock?: ToolOption;
 };
 
 const tools: Tool[] = [];

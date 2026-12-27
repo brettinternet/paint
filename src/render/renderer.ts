@@ -218,6 +218,7 @@ export class Renderer {
   private lasers: readonly Laser[] = [];
   private overlay: readonly OverlayRect[] = [];
   private highlights: Highlight[] = [];
+  private hover: Bounds | undefined;
   private reactions: ShownReaction[] = [];
   private readonly reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   /** Each sticker frame as a canvas of its own pixels, made on first use. */
@@ -368,6 +369,13 @@ export class Renderer {
       ...this.highlights.filter((h) => now - h.start < HIGHLIGHT_MS),
       { bounds, start: now },
     ].slice(-MAX_HIGHLIGHTS);
+    this.invalidate();
+  }
+
+  /** The world rectangle Select's hover preview outlines, finer than the marquee; never a tile. */
+  setHover(b: Bounds | undefined): void {
+    if (!b && !this.hover) return;
+    this.hover = b;
     this.invalidate();
   }
 
@@ -652,9 +660,10 @@ export class Renderer {
 
   /**
    * Each overlay rectangle as a black-on-white dashed line a little outside its pixels; a locked
-   * shape's as a finer gray one.
+   * shape's as a finer gray one, and Select's hover preview as a short navy dash beneath them.
    */
   private drawOverlay(dx: (wx: number) => number, dy: (wy: number) => number): void {
+    if (this.hover) this.strokeMarquee([this.hover], "#ffffff", "#000080", dx, dy, 2);
     if (this.overlay.length) this.strokeMarquee(this.overlay, "#ffffff", "#000000", dx, dy);
   }
 
@@ -681,8 +690,8 @@ export class Renderer {
   }
 
   /**
-   * Rectangles as `over` dashes on a solid `under` line a little outside their pixels; locked ones
-   * as finer gray dots on white.
+   * Rectangles as `over` dashes `dash` lines long on a solid `under` line a little outside their
+   * pixels; locked ones as finer gray dots on white.
    */
   private strokeMarquee(
     rects: readonly OverlayRect[],
@@ -690,6 +699,7 @@ export class Renderer {
     over: string,
     dx: (wx: number) => number,
     dy: (wy: number) => number,
+    dash = 4,
   ): void {
     const { ctx } = this;
     const line = Math.max(1, Math.round(this.dpr));
@@ -707,7 +717,7 @@ export class Renderer {
       ctx.setLineDash([]);
       ctx.strokeStyle = locked ? "#ffffff" : under;
       ctx.stroke();
-      ctx.setLineDash(locked ? [line, 2 * line] : [4 * line, 4 * line]);
+      ctx.setLineDash(locked ? [line, 2 * line] : [dash * line, dash * line]);
       ctx.strokeStyle = locked ? "#808080" : over;
       ctx.stroke();
     }

@@ -422,6 +422,7 @@ describe("select", () => {
   let zoom = 1;
   let index = new TileIndex();
   let detach = () => {};
+  let hover: { outline: Bounds | undefined; grab: boolean } = { outline: undefined, grab: false };
   const select = selectTool({
     get doc() {
       return current.doc;
@@ -431,6 +432,9 @@ describe("select", () => {
     query: (b) => index.query(b),
     setHidden: () => {},
     setOverlay: () => {},
+    setHover: (outline, grab) => {
+      hover = { outline, grab };
+    },
     center: () => [100, 100],
   });
   select.registerCommands();
@@ -481,6 +485,51 @@ describe("select", () => {
     expect(tap(3, 3, { shift: true })).toEqual([line]);
     expect(tap(50, 50, { shift: true })).toEqual([line]);
     expect(tap(50, 50)).toEqual([]);
+  });
+
+  test("a shape under the pointer beats a higher one merely within tolerance; text hits by box", () => {
+    const { doc, tap } = selectSetup();
+    const below = doc.add({ type: "rect", x: 0, y: 0, w: 40, h: 40, fill: 1 });
+    // Its left edge is 3 px from pixel 38, inside the 4 px mouse tolerance.
+    const above = doc.add({ type: "rect", x: 41, y: 0, w: 20, h: 40, stroke: 0 });
+    expect(tap(38, 20)).toEqual([below]);
+    expect(tap(40, 20)).toEqual([above]);
+    // Plain text is grabbed anywhere in its glyph box, not only on its 1 px strokes.
+    const label = doc.add({ type: "text", x: 100, y: 0, text: "H", scale: 1, stroke: 0 });
+    const shape = doc.get(label) as Shape;
+    expect(hitTest([shape], 103.5, 10.5, 0)).toBe(shape);
+    expect(tap(103, 10)).toEqual([label]);
+  });
+
+  test("hover outlines the unlocked, unselected shape under the pointer and grabs only unlocked ones", () => {
+    const { doc, select, tap } = selectSetup();
+    const rect = doc.add({ type: "rect", x: 0, y: 0, w: 20, h: 20, fill: 1 });
+    doc.add({ type: "rect", x: 50, y: 0, w: 20, h: 20, fill: 1, locked: true });
+    const box = { x0: 0, y0: 0, x1: 20, y1: 20 };
+    select.tool.hover?.(at(5, 5));
+    expect(hover).toEqual({ outline: box, grab: true });
+    select.tool.hover?.(at(55, 5));
+    expect(hover).toEqual({ outline: undefined, grab: false });
+    select.tool.hover?.(at(5, 5));
+    // Selecting it drops the preview, which the selection marquee replaces; it can still be grabbed.
+    expect(tap(5, 5)).toEqual([rect]);
+    select.tool.hover?.(at(6, 5));
+    expect(hover).toEqual({ outline: undefined, grab: true });
+    setState({ selection: [] });
+    expect(hover).toEqual({ outline: box, grab: true });
+    // Moving the shape away from the pointer drops the preview too.
+    doc.patch(rect, { x: 200 });
+    expect(hover).toEqual({ outline: undefined, grab: false });
+    doc.patch(rect, { x: 0 });
+    select.tool.hoverLeave?.();
+    expect(hover).toEqual({ outline: undefined, grab: false });
+    select.tool.hover?.(at(5, 5));
+    select.tool.down?.(at(5, 5));
+    expect(hover).toEqual({ outline: undefined, grab: false });
+    select.tool.cancel?.();
+    select.tool.hover?.(at(5, 5));
+    setState({ tool: "pencil" });
+    expect(hover).toEqual({ outline: undefined, grab: false });
   });
 
   test("a tap on an arrowhead selects its line", () => {
@@ -941,6 +990,7 @@ describe("text", () => {
         view.hidden = new Set(ids);
       },
       setOverlay: () => {},
+      setHover: () => {},
       center: (): Point => [0, 0],
       setEditor: (edit: Readonly<TextEdit> | undefined) => {
         view.editor = edit;
@@ -1033,6 +1083,50 @@ describe("text", () => {
     setState({ tool: "select" });
     expect(view.editor).toBeUndefined();
     expect(doc.get(id)?.text).toBe("H!");
+    expect(getState().selection).toEqual([id]);
+
+    // Commit and Esc both end back in Select with the text selected; another tool stays chosen.
+    for (const end of [text.commit, text.cancel]) {
+      tap(select.tool, 50, 50);
+      tap(select.tool, 0, 1);
+      tap(select.tool, 0, 1);
+      expect(getState().tool).toBe("text");
+      end();
+      expect(getState()).toMatchObject({ tool: "select", selection: [id] });
+    }
+    tap(select.tool, 0, 1);
+    tap(select.tool, 0, 1);
+    setState({ tool: "pencil" });
+    expect(getState()).toMatchObject({ tool: "pencil", selection: [] });
+  });
+
+  test("a new note ends in Select with it selected unless Stay in text is on", () => {
+    const { doc, text, tap } = textSetup();
+    setToolOption("text", "card", 11);
+    tap(text.tool, 10, 20);
+    text.input("todo");
+    tap(text.tool, 300, 300);
+    const [note] = doc.shapes().map((s) => s.id);
+    expect(getState()).toMatchObject({ tool: "select", selection: [note] });
+
+    // An empty note or plain text stays in Text.
+    setState({ tool: "text" });
+    tap(text.tool, 300, 300);
+    text.commit();
+    expect(getState().tool).toBe("text");
+    setToolOption("text", "card", -1);
+    tap(text.tool, 300, 300);
+    text.input("label");
+    text.commit();
+    expect(getState().tool).toBe("text");
+
+    setToolOption("text", "card", 11);
+    setToolOption("text", "keep", 1);
+    tap(text.tool, 500, 500);
+    text.input("another");
+    text.commit();
+    expect(getState()).toMatchObject({ tool: "text", selection: [] });
+    expect(doc.shapes()).toHaveLength(3);
   });
 
   test("a card color makes a note that takes card changes while editing; Plain undoes it", () => {

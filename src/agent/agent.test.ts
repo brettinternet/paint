@@ -191,6 +191,8 @@ describe("applyOps", () => {
     expect(doc.get(id(4))).toMatchObject({ x: 14, y: 4, stroke: 6, scale: 2 });
     expect(doc.get(id(4))).not.toHaveProperty("anchor");
     expect(doc.get(id(5))).toMatchObject({ fill: 11, w: 60, stroke: 0, scale: 1 });
+    // A one-line note's card is two lines tall: 2 × 12 + 8 px, plus the 2 px shadow.
+    expect(r.results[5]).toMatchObject({ bounds: { x0: 300, y0: 0, x1: 362, y1: 34 } });
     expect(doc.get(id(6))).toMatchObject({ sticker: STICKER, scale: 1 });
     // Diagonal: leaves the square at its corner and the ellipse on its outline.
     expect(doc.get(id(9))).toMatchObject({

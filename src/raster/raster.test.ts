@@ -728,6 +728,22 @@ describe("notes", () => {
     });
   }
 
+  test("a one-line note's card is two lines tall at any scale and font, so it is easy to grab", () => {
+    for (const scale of [1, 2]) {
+      const height = 2 * 12 * scale + 2 * 4 * scale;
+      for (const s of [
+        note("hi", scale, 96),
+        { ...note("hi", scale, 96), font: "sans" as const },
+      ]) {
+        expect(shapeBounds(s)).toEqual({ x0: 0, y0: 0, x1: 96 + 2, y1: height + 2 });
+      }
+      const r = createRaster(0, 0, 96, height);
+      drawShape(r, note("hi", scale, 96));
+      // The card's fill reaches the row above its bottom border.
+      expect(r.data[(height - 2) * 96 + 48]).toBe(11);
+    }
+  });
+
   test("an emoji is one unbreakable two-column word; a ZWJ sequence is never split", () => {
     const wrap = (text: string, columns: number) =>
       wrapLines(text, columns).map((line) => line.join(""));

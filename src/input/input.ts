@@ -91,6 +91,8 @@ export class Input {
   /** The current multi-touch sequence, a candidate for a tap until something moves. */
   private tap: { start: number; fingers: number; moved: boolean } | undefined;
   private restTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The tool last sent a hover, until it is told the hover ended. */
+  private hovered: Tool | undefined;
 
   constructor(private readonly host: InputHost) {}
 
@@ -114,11 +116,13 @@ export class Input {
 
   setSpace(held: boolean): void {
     this.space = held;
+    if (held) this.leave();
     this.emitPanState();
   }
 
   down(p: RawPointer): void {
     if (p.type === "pen") this.penSeen = true;
+    this.leave();
     // A fresh down for an already-tracked or mode-owning pointer means its previous up was missed.
     if (this.pointers.has(p.id) || this.ownsMode(p.id)) this.releaseStale(p.id, p);
     const t: Tracked = {
@@ -152,7 +156,10 @@ export class Input {
   move(p: RawPointer): void {
     if (p.type === "pen") this.penSeen = true;
     const t = this.pointers.get(p.id);
-    if (!t) return;
+    if (!t) {
+      this.hover(p);
+      return;
+    }
     // Mouse/pen moving with no buttons held means its pointerup was missed.
     if (p.type !== "touch" && p.buttons === 0) {
       this.releaseStale(p.id, p);
@@ -183,6 +190,13 @@ export class Input {
     this.end(p, false);
   }
 
+  /** Ends any hover: the pointer left the canvas, or something else took over. */
+  leave(): void {
+    const tool = this.hovered;
+    this.hovered = undefined;
+    tool?.hoverLeave?.();
+  }
+
   cancel(p: RawPointer): void {
     this.end(p, true);
   }
@@ -204,6 +218,7 @@ export class Input {
     this.pointers.clear();
     this.tap = undefined;
     this.space = false;
+    this.leave();
     try {
       if (mode.kind === "tool") mode.tool?.cancel?.();
       else if (mode.kind === "pan" || mode.kind === "nav") this.rest();
@@ -266,6 +281,16 @@ export class Input {
     } else {
       this.mode = this.navStart();
     }
+  }
+
+  /** Sends an idle mouse or pen move with no button held to the active tool's `hover`. */
+  private hover(p: RawPointer): void {
+    if (p.type === "touch" || p.buttons !== 0 || this.mode.kind !== "idle" || this.space) return;
+    const tool = this.host.tool("primary");
+    if (this.hovered !== tool) this.leave();
+    if (!tool?.hover) return;
+    this.hovered = tool;
+    tool.hover(this.toolEvent(p.type, "primary", p, p));
   }
 
   private ownsMode(id: number): boolean {
@@ -376,12 +401,21 @@ export class Input {
     at: { x: number; y: number },
     p: RawPointer,
   ): ToolEvent {
+    return this.toolEvent(mode.pointer, mode.button, at, p);
+  }
+
+  private toolEvent(
+    pointer: PointerKind,
+    button: ToolEvent["button"],
+    at: { x: number; y: number },
+    p: RawPointer,
+  ): ToolEvent {
     const [x, y] = this.worldPoint(at.x, at.y);
     return {
       x,
       y,
-      pointer: mode.pointer,
-      button: mode.button,
+      pointer,
+      button,
       shift: p.shift,
       ctrl: p.ctrl,
       alt: p.alt,

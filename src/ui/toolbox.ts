@@ -61,6 +61,15 @@ export function createToolbox(): { toolbox: HTMLElement; options: HTMLElement } 
         render();
       }
     });
+    const { lock } = tool;
+    if (lock) {
+      button.addEventListener("dblclick", () => {
+        const [off, on] = lock.choices;
+        if (!off || !on) return;
+        const value = getState().options[tool.id]?.[lock.key];
+        setToolOption(tool.id, lock.key, value === on.value ? off.value : on.value);
+      });
+    }
     toolbox.append(button);
     return { tool, button };
   });
