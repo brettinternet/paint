@@ -107,6 +107,14 @@ function rows(room: string): Promise<Row[]> {
   );
 }
 
+/** Staged snapshot parts, across the room's sockets. */
+function staged(room: string): Promise<number> {
+  return runInDurableObject(
+    stub(room),
+    (_, state) => state.storage.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM parts").one().n,
+  );
+}
+
 async function seqs(room: string): Promise<number[]> {
   return (await rows(room)).map((row) => row.seq);
 }
@@ -134,7 +142,7 @@ describe("log", () => {
     late.send({ type: "hello", after: 1 });
     expect(await late.take(3)).toEqual([
       ...expected.slice(1),
-      { type: "synced", head: 3, caps: ["presence"] },
+      { type: "synced", head: 3, caps: ["presence", "parts"] },
     ]);
     expect(a.frames).toEqual([]);
   });
@@ -204,6 +212,85 @@ describe("limits", () => {
     expect(stored.reduce((sum, row) => sum + row.blob.byteLength, 0)).toBe(MAX_ROOM);
   });
 
+  it("compacts a room past half the cap only with staged parts", async () => {
+    // A 5 MB document in a room whose log holds 5 MB: 9 parts, then the snapshot frame.
+    const fill = 10;
+    const parts = 9;
+    const filled = async () => {
+      const room = roomName();
+      const client = await connect(room);
+      for (let i = 0; i < fill; i++) await append(client, bytes(MAX_BLOB, i));
+      return { room, client };
+    };
+    const held = async (room: string) => {
+      const stored = await rows(room);
+      return [stored.length, stored.reduce((sum, row) => sum + row.blob.byteLength, 0)];
+    };
+
+    // Parts sent as appends sit beside the entries they replace: the 7th is refused, and the six
+    // before it stay behind, filling the room.
+    const legacy = await filled();
+    const replies: Frame[] = [];
+    while (replies.at(-1)?.type !== "error") {
+      legacy.client.send({ type: "append", blob: b64(bytes(MAX_BLOB, 100 + replies.length)) });
+      replies.push(await legacy.client.next());
+    }
+    expect(replies.map((f) => f.code ?? f.type)).toEqual([...Array(6).fill("ack"), "room_full"]);
+    expect(await held(legacy.room)).toEqual([fill + 6, MAX_ROOM]);
+
+    // Staged parts count only once the snapshot commits, replacing the entries.
+    const { room, client } = await filled();
+    const b = await connect(room);
+    for (let index = 0; index < parts; index++) {
+      client.send({ type: "part", index, blob: b64(bytes(MAX_BLOB, 100 + index)) });
+      expect(await client.next()).toEqual({ type: "staged" });
+    }
+    client.send({ type: "snapshot", upto: fill, parts, blob: b64(bytes(MAX_BLOB, 200)) });
+    expect(await client.next()).toEqual({ type: "ack", seq: fill + parts + 1 });
+    const stored = await rows(room);
+    expect(stored.map((row) => [row.seq, new Uint8Array(row.blob)[0]])).toEqual([
+      ...Array.from({ length: parts }, (_, i) => [fill + 1 + i, 100 + i]),
+      [fill + parts + 1, 200],
+    ]);
+    expect(await held(room)).toEqual([parts + 1, (parts + 1) * MAX_BLOB]);
+    expect(await staged(room)).toBe(0);
+    // Nothing was forwarded: anything forwarded would arrive before `synced`.
+    b.send({ type: "hello", after: fill + parts + 1 });
+    expect(await b.next()).toMatchObject({ type: "synced" });
+  });
+
+  it("drops staged parts on a refused snapshot and on close, and caps them", async () => {
+    const room = roomName();
+    const a = await connect(room);
+    await append(a, bytes(4));
+    for (let index = 0; index < 2; index++) {
+      a.send({ type: "part", index, blob: b64(bytes(4, index)) });
+      expect(await a.next()).toEqual({ type: "staged" });
+    }
+    a.send({ type: "part", index: 5, blob: b64(bytes(4)) });
+    expect(await a.next()).toEqual({ type: "error", code: "bad_request" });
+    // The count must match what was staged; a refusal drops them.
+    a.send({ type: "snapshot", upto: 1, parts: 3, blob: b64(bytes(4)) });
+    expect(await a.next()).toEqual({ type: "error", code: "bad_request" });
+    expect(await staged(room)).toBe(0);
+    expect(await seqs(room)).toEqual([1]);
+
+    // All sockets' staged parts together stay under the room cap.
+    const b = await connect(room);
+    for (let index = 0; index < MAX_ROOM / MAX_BLOB; index++) {
+      b.send({ type: "part", index, blob: b64(bytes(MAX_BLOB, index)) });
+      expect(await b.next()).toEqual({ type: "staged" });
+    }
+    a.send({ type: "part", index: 0, blob: b64(bytes(1)) });
+    expect(await a.next()).toEqual({ type: "error", code: "room_full" });
+
+    b.ws.close(1000);
+    await b.waitClosed();
+    expect(await staged(room)).toBe(0);
+    a.send({ type: "part", index: 0, blob: b64(bytes(1)) });
+    expect(await a.next()).toEqual({ type: "staged" });
+  });
+
   it("refuses sockets past the per-room limit with an error frame", async () => {
     const room = roomName();
     const clients = await Promise.all(Array.from({ length: MAX_SOCKETS }, () => connect(room)));
@@ -250,7 +337,7 @@ describe("lifecycle", () => {
 
     const b = await connect(room);
     b.send({ type: "hello", after: 2 });
-    expect(await b.take(1)).toEqual([{ type: "synced", head: 0, caps: ["presence"] }]);
+    expect(await b.take(1)).toEqual([{ type: "synced", head: 0, caps: ["presence", "parts"] }]);
     expect(await rows(room)).toEqual([]);
   });
 
@@ -296,7 +383,7 @@ describe("lifecycle", () => {
     expect((await a.waitClosed()).code).toBe(1000);
   });
 
-  it("stores only seq, timestamp, and the client's ciphertext", async () => {
+  it("stores only seq, timestamp, and the client's ciphertext, or staged parts by socket id", async () => {
     const room = roomName();
     const a = await connect(room);
     const blob = crypto.getRandomValues(new Uint8Array(64));
@@ -310,13 +397,22 @@ describe("lifecycle", () => {
         )
         .toArray()
         .map((row) => row.name),
-      columns: state.storage.sql
-        .exec<{ name: string }>("PRAGMA table_info(entries)")
-        .toArray()
-        .map((row) => row.name),
+      columns: ["entries", "parts"].map((table) =>
+        state.storage.sql
+          .exec<{ name: string }>(`PRAGMA table_info(${table})`)
+          .toArray()
+          .map((row) => row.name),
+      ),
       kv: (await state.storage.list()).size,
     }));
-    expect(schema).toEqual({ tables: ["entries"], columns: ["seq", "ts", "blob"], kv: 0 });
+    expect(schema).toEqual({
+      tables: ["entries", "parts"],
+      columns: [
+        ["seq", "ts", "blob"],
+        ["socket", "idx", "blob"],
+      ],
+      kv: 0,
+    });
 
     const [row] = await rows(room);
     expect(row?.seq).toBe(1);
@@ -352,7 +448,7 @@ describe("presence", () => {
     const late = await connect(room);
     late.send({ type: "hello", after: 0 });
     const [synced, ...replay] = await late.take(3);
-    expect(synced).toEqual({ type: "synced", head: 0, caps: ["presence"] });
+    expect(synced).toEqual({ type: "synced", head: 0, caps: ["presence", "parts"] });
     expect(new Map(replay.map((f) => [f.from, f.blob]))).toEqual(
       new Map([
         [from, b64(bytes(10, 2))],
@@ -381,7 +477,7 @@ describe("presence", () => {
     const late = await connect(room);
     late.send({ type: "hello", after: 0 });
     expect(await late.take(2)).toEqual([
-      { type: "synced", head: 0, caps: ["presence"] },
+      { type: "synced", head: 0, caps: ["presence", "parts"] },
       { type: "presence", from, blob: b64(bytes(16, 5)) },
     ]);
     const stored = await runInDurableObject(stub(room), async (_, state) => ({

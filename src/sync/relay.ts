@@ -10,8 +10,10 @@ import { identityOf, point, type RelayPresence } from "./presence";
 //
 // Each blob seals one message: kind, group (8 bytes), part index, part count, upto (float64),
 // then the data. A document update or snapshot too large for one blob travels as several parts
-// of one group. A snapshot's last part rides the `snapshot` frame, so the log only drops entries
-// once every part is stored; a `compacted` message then tells live clients the tail restarted.
+// of one group. A snapshot's other parts are staged on the relay outside the room's byte count
+// (`part` frames), and its last part rides the `snapshot` frame that commits them all and drops
+// the entries it replaces; a `compacted` message then tells live clients the tail restarted. A
+// relay without the `parts` capability stores those parts as plain appends.
 //
 // Presence (a headless agent's name, cursor, and status) is a separate frame the relay holds per
 // socket: one sealed JSON payload with its own additional data, so neither kind opens as the other.
@@ -232,6 +234,7 @@ type Frame =
   | { type: "entry"; seq: number; blob: string }
   | { type: "synced"; head: number; caps?: unknown }
   | { type: "ack"; seq: number }
+  | { type: "staged" }
   | { type: "error"; code: string }
   | { type: "presence"; from: unknown; blob?: unknown };
 
@@ -356,6 +359,8 @@ export async function openRelay(options: RelayOptions): Promise<Relay> {
   let presence: RelayPresence | undefined;
   /** This socket's relay understands presence frames. */
   let presenceCap = false;
+  /** This socket's relay stages snapshot parts. */
+  let partsCap = false;
   let presenceAt = Number.NEGATIVE_INFINITY;
   let presenceTimer: ReturnType<typeof setTimeout> | undefined;
   /** Sockets whose presence was reported, by `from`. */
@@ -448,15 +453,16 @@ export async function openRelay(options: RelayOptions): Promise<Relay> {
     });
   };
 
-  /** Sends one message and returns its sealed size. */
-  const send = async (message: Message, snapshotUpto?: number): Promise<number> => {
+  /** Sends one message in the frame `wrap` builds around its blob; returns its sealed size. */
+  const send = async (
+    message: Message,
+    wrap: (blob: string) => object = (blob) => ({ type: "append", blob }),
+  ): Promise<number> => {
     const wait = lastSend + SEND_GAP_MS - Date.now();
     if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
     lastSend = Date.now();
     const sealed = await seal(keys, encodeMessage(message));
-    const blob = toBase64(sealed);
-    if (snapshotUpto !== undefined) await request({ type: "snapshot", upto: snapshotUpto, blob });
-    else await request({ type: "append", blob });
+    await request(wrap(toBase64(sealed)));
     return sealed.length;
   };
 
@@ -483,8 +489,18 @@ export async function openRelay(options: RelayOptions): Promise<Relay> {
     tail = 0;
     tailBytes = 0;
     save();
-    for (const part of parts) await send(part);
-    await send(last, upto);
+    const staged = partsCap;
+    for (const [index, part] of parts.entries()) {
+      await send(part, (blob) =>
+        staged ? { type: "part", index, blob } : { type: "append", blob },
+      );
+    }
+    await send(last, (blob) => ({
+      type: "snapshot",
+      upto,
+      blob,
+      parts: staged ? parts.length : 0,
+    }));
     await send(messages(COMPACTED, upto, new Uint8Array())[0] as Message);
     save();
   };
@@ -504,11 +520,10 @@ export async function openRelay(options: RelayOptions): Promise<Relay> {
         } else if (needsCompaction()) {
           if (!covers(coverage, doc)) recheck = true;
           else {
-            // A snapshot needs room for its parts beside the entries it replaces. Not fitting
-            // says nothing about an edit, which may still fit: edits go on to append.
+            // A refused snapshot refuses no edit, which may still fit: edits go on to append,
+            // and compaction waits for the tail to grow again.
             await compact().catch((error) => {
               if (!(error instanceof RelayError && error.message === "room_full")) throw error;
-              options.onRoomFull?.();
             });
           }
         } else {
@@ -645,6 +660,8 @@ export async function openRelay(options: RelayOptions): Promise<Relay> {
       maxSeq = Math.max(maxSeq, frame.seq);
       advance();
       pending.shift()?.resolve(frame.seq);
+    } else if (frame.type === "staged") {
+      pending.shift()?.resolve(0);
     } else if (frame.type === "error") {
       pending.shift()?.reject(new RelayError(frame.code));
     } else if (frame.type === "synced") {
@@ -664,7 +681,9 @@ export async function openRelay(options: RelayOptions): Promise<Relay> {
       synced = true;
       retryMs = BACKOFF_MIN_MS;
       recheck = true;
-      presenceCap = Array.isArray(frame.caps) && frame.caps.includes("presence");
+      const caps = Array.isArray(frame.caps) ? frame.caps : [];
+      presenceCap = caps.includes("presence");
+      partsCap = caps.includes("parts");
       markReady();
       options.changed?.();
       void pump();
@@ -685,6 +704,7 @@ export async function openRelay(options: RelayOptions): Promise<Relay> {
     presenceTimer = undefined;
     presenceAt = Number.NEGATIVE_INFINITY;
     presenceCap = false;
+    partsCap = false;
     for (const from of present) options.onPresence?.(from, undefined);
     present.clear();
     for (const request of pending.splice(0)) request.reject(new Error("closed"));
