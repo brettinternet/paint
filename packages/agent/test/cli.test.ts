@@ -51,7 +51,7 @@ describe("paint CLI over the relay", () => {
 
     // A link, a bare id, and PAINT_ROOM all name the room.
     const opsFile = join(dir, "ops.json");
-    const locked = { op: "add", shape: { ...box(40).shape, locked: true } };
+    const locked = { op: "add", shape: { ...box(40).shape, locked: true, group: "g" } };
     writeFileSync(opsFile, JSON.stringify({ ops: [locked] }));
     const applied = await paint(relay, ["apply", url, "--ops", opsFile]);
     expect(applied.code).toBe(0);
@@ -68,6 +68,7 @@ describe("paint CLI over the relay", () => {
       json(await paint(relay, ["inspect", id, flag])).shapes.map((s: { x: number }) => s.x);
     expect([await xs("--locked"), await xs("--unlocked")]).toEqual([[40], [0]]);
     expect((await paint(relay, ["inspect", id, "--locked", "--unlocked"])).code).toBe(2);
+    expect([await xs("--group=g"), await xs("--group=none")]).toEqual([[40], []]);
 
     const png = join(dir, "board.png");
     const rendered = await paint(relay, ["render", id, "--out", png, "--scale", "1"]);

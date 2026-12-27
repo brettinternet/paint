@@ -1,6 +1,7 @@
 import {
   type NewShape,
   type PaintDoc,
+  regroup,
   SCHEMA_VERSION,
   SHAPE_KEYS,
   type Shape,
@@ -530,8 +531,8 @@ export function parseArchive(input: string | Uint8Array): ArchiveResult {
 }
 
 /**
- * Inserts archived `shapes` into `doc` in one undoable batch, with fresh IDs stacked above
- * existing shapes. When `center` is supplied, shifts the group so its bounding box centers on
+ * Inserts archived `shapes` into `doc` in one undoable batch, with fresh IDs and group IDs stacked
+ * above existing shapes. When `center` is supplied, shifts the group so its bounding box centers on
  * `center`; otherwise keeps original world coordinates. Returns the IDs that survived doc limits.
  */
 export function placeArchiveShapes(
@@ -551,7 +552,7 @@ export function placeArchiveShapes(
   }
   const ids: string[] = [];
   doc.batch(() => {
-    for (const shape of shapes) {
+    for (const shape of regroup(shapes)) {
       ids.push(doc.add(dx || dy ? { ...shape, x: shape.x + dx, y: shape.y + dy } : shape));
     }
   });

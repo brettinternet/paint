@@ -867,6 +867,187 @@ async function apiLockingCheck(browser: Browser, origin: string): Promise<string
 }
 
 /**
+ * Select power workflows with a real mouse and keyboard: right-click opens the classic context menu
+ * for a group (selecting it whole), a locked shape, or empty canvas, clamped inside the viewport and
+ * driven by arrow keys; Esc and the wheel close it; its Duplicate and Unlock entries run; Ctrl+G
+ * groups and Ctrl+Shift+G ungroups; Alt+drag moves copies and Shift keeps a move on one axis.
+ */
+async function apiContextMenuCheck(browser: Browser, origin: string): Promise<string> {
+  const context = await browser.newContext({ viewport: { width: 1024, height: 768 } });
+  try {
+    const { page, client } = await openClient(context, "context-menu", roomUrl(origin).url());
+    const applied = await agentCall<{ results: { id: string }[]; error?: string }>(
+      client,
+      "apply_ops",
+      {
+        ops: [
+          { op: "add", shape: { type: "rect", x: 0, y: 0, w: 80, h: 60, fill: 9, group: "card" } },
+          { op: "add", shape: { type: "rect", x: 0, y: 0, w: 80, h: 12, fill: 6, group: "card" } },
+          { op: "add", shape: { type: "rect", x: 120, y: 0, w: 60, h: 60, fill: 3, locked: true } },
+          { op: "add", shape: { type: "rect", x: 0, y: 100, w: 30, h: 30, fill: 11 } },
+        ],
+      },
+    );
+    assert(!applied.error, `apply_ops: ${applied.error}`);
+    const [border, header, frame, note] = applied.results.map((r) => r.id) as [
+      string,
+      string,
+      string,
+      string,
+    ];
+    await agentCall(client, "set_view", { center: [90, 60], zoom: 2 });
+    await page.keyboard.press("v");
+
+    const camera = await client.eval<{ x: number; y: number; zoom: number }>(
+      "window.paint.renderer.getCamera()",
+    );
+    const box = await page.locator("canvas").first().boundingBox();
+    assert(box, "canvas box");
+    const screen = (wx: number, wy: number) => ({
+      x: box.x + (wx - camera.x) * camera.zoom,
+      y: box.y + (wy - camera.y) * camera.zoom,
+    });
+    const menu = page.locator('.menu[aria-label="Context menu"]');
+    const items = async () =>
+      menu
+        .locator(".menu-item")
+        .evaluateAll((nodes) => nodes.map((n) => (n as HTMLElement).dataset.command));
+    const rightClick = async (x: number, y: number) => {
+      await page.mouse.click(x, y, { button: "right" });
+      await until("the context menu to open", async () => menu.isVisible());
+    };
+    const selection = async () =>
+      [...(await agentCall<{ ids: string[] }>(client, "get_selection")).ids].sort();
+    const same = (a: readonly string[], b: readonly string[]) =>
+      JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
+    const shape = (id: string) =>
+      client.eval<{ x: number; y: number; locked?: true; group?: string } | undefined>(
+        `window.paint.doc.get(${JSON.stringify(id)})`,
+      );
+    const count = () => client.eval<number>("window.paint.doc.shapes().length");
+
+    // Over a group: the whole group is selected, the menu opens at the pointer with its edits.
+    const onCard = screen(40, 40);
+    await rightClick(onCard.x, onCard.y);
+    assert(same(await selection(), [border, header]), `card selection ${await selection()}`);
+    const cardItems = await items();
+    assert(
+      JSON.stringify(cardItems) ===
+        JSON.stringify([
+          "edit.cut",
+          "edit.copy",
+          "edit.duplicate",
+          "edit.delete",
+          "edit.bring-to-front",
+          "edit.send-to-back",
+          "edit.ungroup",
+          "edit.lock",
+        ]),
+      `card menu ${JSON.stringify(cardItems)}`,
+    );
+    assert((await menu.locator(".menu-separator").count()) === 2, "card menu separators");
+    const at = await menu.boundingBox();
+    assert(
+      at && Math.abs(at.x - onCard.x) <= 2 && Math.abs(at.y - onCard.y) <= 2,
+      `menu at ${JSON.stringify(at)}, pointer ${JSON.stringify(onCard)}`,
+    );
+    const shot = join(tmpdir(), `paint-device-check-context-menu-${Date.now()}.png`);
+    await page.screenshot({ path: shot });
+
+    // Arrow keys move through the entries, wrapping; Esc closes without running anything.
+    const focused = () =>
+      page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.command);
+    await page.keyboard.press("ArrowDown");
+    assert((await focused()) === "edit.cut", `ArrowDown focus ${await focused()}`);
+    await page.keyboard.press("ArrowUp");
+    assert((await focused()) === "edit.lock", `ArrowUp focus ${await focused()}`);
+    await page.keyboard.press("Escape");
+    await until("Esc to close the menu", async () => !(await menu.isVisible()));
+    assert(same(await selection(), [border, header]), "Esc keeps the selection");
+
+    // Enter on Duplicate copies the group into a fresh group of its own.
+    await rightClick(onCard.x, onCard.y);
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await until("Duplicate to add two shapes", async () => (await count()) === 6);
+    const copies = await Promise.all((await selection()).map(shape));
+    assert(
+      copies.length === 2 &&
+        copies[0]?.group !== undefined &&
+        copies[0]?.group === copies[1]?.group &&
+        copies[0]?.group !== "card",
+      `duplicate groups ${JSON.stringify(copies.map((c) => c?.group))}`,
+    );
+
+    // Over a locked shape: just Unlock, which unlocks that shape.
+    const onFrame = screen(150, 30);
+    await rightClick(onFrame.x, onFrame.y);
+    assert(JSON.stringify(await items()) === '["edit.lock"]', `locked menu ${await items()}`);
+    await menu.getByText("Unlock", { exact: true }).click();
+    await until("Unlock to unlock the frame", async () => !(await shape(frame))?.locked);
+
+    // Over empty canvas near the corner: clamped inside the viewport; the wheel closes it.
+    const corner = { x: box.x + box.width - 4, y: box.y + box.height - 4 };
+    await rightClick(corner.x, corner.y);
+    assert(
+      JSON.stringify(await items()) === '["edit.paste","edit.select-all"]',
+      `empty menu ${await items()}`,
+    );
+    const clamped = await menu.boundingBox();
+    assert(
+      clamped && clamped.x + clamped.width <= 1024 && clamped.y + clamped.height <= 768,
+      `clamped menu ${JSON.stringify(clamped)}`,
+    );
+    await page.mouse.wheel(0, 40);
+    await until("the wheel to close the menu", async () => !(await menu.isVisible()));
+    await agentCall(client, "set_view", { center: [90, 60], zoom: 2 });
+
+    // Ctrl+G groups the selection and Ctrl+Shift+G ungroups it.
+    await agentCall(client, "set_selection", { ids: [note, frame] });
+    await page.keyboard.press("Control+g");
+    await until("Ctrl+G to group", async () => {
+      const [a, b] = await Promise.all([shape(note), shape(frame)]);
+      return a?.group !== undefined && a.group === b?.group;
+    });
+    await page.keyboard.press("Control+Shift+g");
+    await until("Ctrl+Shift+G to ungroup", async () => (await shape(note))?.group === undefined);
+
+    // Alt+drag moves copies of the note; Shift keeps a move of the original on one axis.
+    const drag = async (from: [number, number], to: [number, number], key?: string) => {
+      const a = screen(...from);
+      const b = screen(...to);
+      await page.mouse.move(a.x, a.y);
+      if (key === "Alt") await page.keyboard.down("Alt");
+      await page.mouse.down();
+      if (key === "Shift") await page.keyboard.down("Shift");
+      await page.mouse.move(b.x, b.y, { steps: 8 });
+      await page.mouse.up();
+      if (key) await page.keyboard.up(key);
+    };
+    await agentCall(client, "set_selection", { ids: [] });
+    await drag([15, 115], [55, 125], "Alt");
+    await until("Alt+drag to add a copy", async () => (await count()) === 7);
+    const [copy] = await selection();
+    const moved = copy ? await shape(copy) : undefined;
+    const original = await shape(note);
+    assert(
+      moved?.x === 40 && moved.y === 110 && original?.x === 0 && original.y === 100,
+      `Alt+drag copy ${JSON.stringify(moved)}, original ${JSON.stringify(original)}`,
+    );
+    await drag([15, 115], [45, 121], "Shift");
+    await until("Shift+drag to move along x only", async () => {
+      const s = await shape(note);
+      return s?.x === 30 && s.y === 100;
+    });
+    return `right-click menus for a group, a locked shape, and empty canvas (clamped), arrow keys and Esc, Duplicate regrouped, Unlock ran, wheel closed it; Ctrl+G/Ctrl+Shift+G; Alt+drag copied and Shift+drag kept to x; screenshot ${shot}`;
+  } finally {
+    await context.close();
+  }
+}
+
+/**
  * Select and sticky-note ergonomics with a real mouse: hovering an unlocked shape outlines it and
  * shows `move`, a locked one or empty canvas `default`; a new note commits into Select with it
  * selected, drags at once, and a double-click edit ends back in Select ready for another drag.
@@ -2106,6 +2287,9 @@ try {
         apiSelectNotesCheck(await launch("chromium"), server.origin),
       );
       await run("api eraser", async () => apiEraserCheck(await launch("chromium"), server.origin));
+      await run("api context menu", async () =>
+        apiContextMenuCheck(await launch("chromium"), server.origin),
+      );
     }
     if (leg === "headless") await run(leg, async () => headlessLeg(await launch("chromium")));
     if (leg === "simulator") {

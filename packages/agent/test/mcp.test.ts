@@ -124,11 +124,14 @@ describe("paint mcp", () => {
     const [first] = value(await mcp.call("get_board")).shapes as { id: string }[];
     value(
       await mcp.call("apply_ops", {
-        ops: [{ op: "patch", target: first?.id, set: { locked: true } }],
+        ops: [{ op: "patch", target: first?.id, set: { locked: true, group: "g" } }],
       }),
     );
     expect(value(await mcp.call("get_board", { locked: true })).shapes).toMatchObject([
       { id: first?.id, locked: true },
+    ]);
+    expect(value(await mcp.call("get_board", { group: "g" })).shapes).toMatchObject([
+      { id: first?.id, group: "g" },
     ]);
 
     const render = await mcp.call("render_board", { scale: 1 });

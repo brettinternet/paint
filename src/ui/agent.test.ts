@@ -175,6 +175,26 @@ describe("WebMCP", () => {
       JSON.parse((await byName.get("get_board")?.execute({ locked: true })) ?? ""),
     ).toMatchObject({ total: 1, shapes: [{ id: frame, locked: true }] });
     expect(await paint.call("set_selection", { ids: [frame] })).toEqual({ ids: [frame] });
+
+    // Grouping over WebMCP; set_selection takes ids exactly, never widening to the whole group.
+    const second = state.doc.shapes()[1]?.id as string;
+    await byName.get("apply_ops")?.execute({
+      ops: [
+        { op: "patch", target: frame, set: { locked: null, group: "g" } },
+        { op: "patch", target: second, set: { group: "g" } },
+      ],
+    });
+    expect(
+      JSON.parse((await byName.get("get_board")?.execute({ group: "g" })) ?? ""),
+    ).toMatchObject({
+      total: 2,
+      shapes: [
+        { id: frame, group: "g" },
+        { id: second, group: "g" },
+      ],
+    });
+    expect(await paint.call("set_selection", { ids: [second] })).toEqual({ ids: [second] });
+    expect(state.selection).toEqual([second]);
     await expect(byName.get("get_view")?.execute({ nope: 1 }) as Promise<string>).rejects.toThrow(
       'unknown field "nope"',
     );

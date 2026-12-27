@@ -9,8 +9,53 @@ import {
 } from "../commands/registry";
 import { iconImage } from "./icon";
 
-function wrap(index: number, length: number): number {
+export function wrap(index: number, length: number): number {
   return (index + length) % length;
+}
+
+/**
+ * One Win98 menu row for `command`: icon or swatch, label, shortcut, and enabled state as of now.
+ * Activating it calls `close`, then runs the command if it is still enabled.
+ */
+export function menuItem(command: Command, close: () => void): HTMLButtonElement {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "menu-item";
+  button.role = "menuitem";
+  button.tabIndex = -1;
+  button.dataset.command = command.id;
+  button.ariaDisabled = String(!isEnabled(command));
+  const label = document.createElement("span");
+  label.textContent = command.label;
+  if (command.icon) label.prepend(iconImage(command.icon));
+  if (command.swatch) {
+    const swatch = document.createElement("span");
+    swatch.className = "menu-swatch";
+    swatch.style.background = command.swatch;
+    label.prepend(swatch);
+  }
+  const shortcut = document.createElement("span");
+  shortcut.className = "menu-shortcut";
+  shortcut.textContent = shortcutText(command) ?? "";
+  button.append(label, shortcut);
+  button.addEventListener("pointerenter", (event) => {
+    if (event.pointerType === "mouse") button.focus({ preventScroll: true });
+  });
+  button.addEventListener("click", () => {
+    const current = getCommand(command.id);
+    if (!current || !isEnabled(current)) return;
+    close();
+    (document.activeElement as HTMLElement | null)?.blur();
+    current.run();
+  });
+  return button;
+}
+
+export function menuSeparator(): HTMLHRElement {
+  const sep = document.createElement("hr");
+  sep.className = "menu-separator";
+  sep.role = "separator";
+  return sep;
 }
 
 /**
@@ -58,40 +103,6 @@ export function createMenus(): HTMLElement {
   const items = () => [...popup.querySelectorAll<HTMLButtonElement>(".menu-item")];
   const empty = (index: number) => menuCommands(MENUS[index] ?? "File").length === 0;
 
-  function item(command: Command): HTMLButtonElement {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "menu-item";
-    button.role = "menuitem";
-    button.tabIndex = -1;
-    button.dataset.command = command.id;
-    button.ariaDisabled = String(!isEnabled(command));
-    const label = document.createElement("span");
-    label.textContent = command.label;
-    if (command.icon) label.prepend(iconImage(command.icon));
-    if (command.swatch) {
-      const swatch = document.createElement("span");
-      swatch.className = "menu-swatch";
-      swatch.style.background = command.swatch;
-      label.prepend(swatch);
-    }
-    const shortcut = document.createElement("span");
-    shortcut.className = "menu-shortcut";
-    shortcut.textContent = shortcutText(command) ?? "";
-    button.append(label, shortcut);
-    button.addEventListener("pointerenter", (event) => {
-      if (event.pointerType === "mouse") button.focus({ preventScroll: true });
-    });
-    button.addEventListener("click", () => {
-      const current = getCommand(command.id);
-      if (!current || !isEnabled(current)) return;
-      close();
-      (document.activeElement as HTMLElement | null)?.blur();
-      current.run();
-    });
-    return button;
-  }
-
   function open(index: number, focus?: "first" | "last"): void {
     const title = titles[index];
     if (!title || empty(index)) return;
@@ -101,13 +112,8 @@ export function createMenus(): HTMLElement {
     popup.setAttribute("aria-labelledby", title.id);
     const nodes: Node[] = [];
     menuCommands(MENUS[index] ?? "File").forEach((command, i) => {
-      if (i > 0 && command.separator) {
-        const sep = document.createElement("hr");
-        sep.className = "menu-separator";
-        sep.role = "separator";
-        nodes.push(sep);
-      }
-      nodes.push(item(command));
+      if (i > 0 && command.separator) nodes.push(menuSeparator());
+      nodes.push(menuItem(command, close));
     });
     popup.replaceChildren(...nodes);
     popup.hidden = false;

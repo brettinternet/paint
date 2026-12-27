@@ -423,6 +423,8 @@ describe("select", () => {
   let index = new TileIndex();
   let detach = () => {};
   let hover: { outline: Bounds | undefined; grab: boolean } = { outline: undefined, grab: false };
+  let menu: { at: Point; items: readonly string[] } | undefined;
+  const opened = () => menu;
   const select = selectTool({
     get doc() {
       return current.doc;
@@ -436,6 +438,9 @@ describe("select", () => {
       hover = { outline, grab };
     },
     center: () => [100, 100],
+    openMenu: (point, items) => {
+      menu = { at: point, items };
+    },
   });
   select.registerCommands();
 
@@ -603,6 +608,191 @@ describe("select", () => {
     expect(runCommand("edit.unlock-all")).toBe(true);
     expect(doc.shapes().some((s) => s.locked)).toBe(false);
     expect(runCommand("edit.unlock-all")).toBe(false);
+  });
+
+  test("Alt+drag copies, Shift keeps a move to one axis, Ctrl/Cmd+drag marquees, Alt+tap cycles", () => {
+    const { doc, host, select, tap } = selectSetup();
+    const base = doc.add({ type: "rect", x: 0, y: 0, w: 20, h: 20, fill: 1 });
+    const top = doc.add({ type: "rect", x: 10, y: 10, w: 20, h: 20, fill: 2 });
+    const press = (x: number, y: number, extra: Partial<ToolEvent> = {}) =>
+      select.tool.down?.(at(x, y, extra));
+    const move = (x: number, y: number, extra: Partial<ToolEvent> = {}) =>
+      select.tool.move?.({ ...at(x, y, extra), points: [[x, y]] });
+
+    // Alt+drag: the original stays put while a copy follows, then one undo step adds and selects it.
+    const steps = doc.undoManager.undoStack.length;
+    press(3, 3, { alt: true });
+    move(13, 23);
+    expect(host.drafts).toMatchObject([{ x: 10, y: 20, fill: 1 }]);
+    select.tool.up?.(at(13, 23));
+    const [copy] = getState().selection as [string];
+    expect(copy).not.toBe(base);
+    expect(doc.get(base)).toMatchObject({ x: 0, y: 0 });
+    expect(doc.get(copy)).toMatchObject({ x: 10, y: 20, w: 20, h: 20, fill: 1 });
+    expect(doc.undoManager.undoStack).toHaveLength(steps + 1);
+    doc.undo();
+    expect(doc.shapes().map((s) => s.id)).toEqual([base, top]);
+
+    // Shift held while moving (not at the press) keeps to the longer axis, and can change mid-drag.
+    press(3, 3);
+    move(23, 10, { shift: true });
+    expect(host.drafts).toMatchObject([{ x: 20, y: 0 }]);
+    move(8, 30, { shift: true });
+    expect(host.drafts).toMatchObject([{ x: 0, y: 27 }]);
+    select.tool.up?.(at(8, 30, { shift: true }));
+    expect(doc.get(base)).toMatchObject({ x: 0, y: 27 });
+    doc.undo();
+
+    // Ctrl or Cmd at the press marquees even from an unlocked filled shape, moving nothing.
+    const before = doc.shapes();
+    for (const mod of [{ ctrl: true }, { meta: true }]) {
+      setState({ selection: [] });
+      drag(
+        select.tool,
+        [
+          [3, 3],
+          [15, 15],
+        ],
+        mod,
+      );
+      expect(getState().selection).toEqual([base, top]);
+      expect(doc.shapes()).toEqual(before);
+    }
+
+    // Alt+tap walks down the shapes under the pointer, wrapping to the top; elsewhere it is a tap.
+    setState({ selection: [] });
+    expect(tap(15, 15, { alt: true })).toEqual([top]);
+    expect(tap(15, 15, { alt: true })).toEqual([base]);
+    expect(tap(15, 15, { alt: true })).toEqual([top]);
+    expect(tap(5, 5, { alt: true })).toEqual([base]);
+    expect(tap(60, 60, { alt: true })).toEqual([]);
+  });
+
+  test("groups select, move, and copy as one; a double-tap drills in; Ungroup splits them", () => {
+    const { doc, select, tap } = selectSetup();
+    const box = doc.add({ type: "rect", x: 0, y: 0, w: 40, h: 40, fill: 1 });
+    const title = doc.add({ type: "text", x: 100, y: 0, text: "Hi", stroke: 0 });
+    const other = doc.add({ type: "rect", x: 200, y: 0, w: 20, h: 20, fill: 2 });
+    expect(getCommand("edit.group")?.shortcut).toBe("Ctrl+G");
+    expect(getCommand("edit.ungroup")?.shortcut).toBe("Ctrl+Shift+G");
+    expect(tap(5, 5)).toEqual([box]);
+    expect(runCommand("edit.group")).toBe(false);
+    expect(tap(103, 5, { shift: true })).toEqual([box, title]);
+
+    const steps = doc.undoManager.undoStack.length;
+    expect(runCommand("edit.group")).toBe(true);
+    expect(doc.undoManager.undoStack).toHaveLength(steps + 1);
+    const group = doc.get(box)?.group as string;
+    expect(group).toBeString();
+    expect(doc.get(title)?.group).toBe(group);
+    expect(doc.get(other)?.group).toBeUndefined();
+    expect(runCommand("edit.group")).toBe(false);
+
+    // A tap, a marquee, or a drag that reaches one member takes the whole group.
+    expect(tap(300, 300)).toEqual([]);
+    expect(tap(103, 5)).toEqual([title, box]);
+    setState({ selection: [] });
+    drag(select.tool, [
+      [90, 5],
+      [101, 8],
+    ]);
+    expect(getState().selection).toEqual([title, box]);
+    setState({ selection: [] });
+    drag(select.tool, [
+      [5, 5],
+      [15, 5],
+    ]);
+    expect([doc.get(box)?.x, doc.get(title)?.x, doc.get(other)?.x]).toEqual([10, 110, 200]);
+
+    // A double-tap selects just the member, which then drags alone; the next tap regroups.
+    setState({ selection: [] });
+    tap(15, 5);
+    expect(tap(15, 5)).toEqual([box]);
+    drag(select.tool, [
+      [15, 5],
+      [20, 5],
+    ]);
+    expect([doc.get(box)?.x, doc.get(title)?.x]).toEqual([15, 110]);
+    expect(tap(20, 5)).toEqual([box, title]);
+
+    // Copies form their own group rather than joining the original one.
+    expect(runCommand("edit.duplicate")).toBe(true);
+    const copies = getState().selection.map((id) => doc.get(id)?.group);
+    expect(copies).toHaveLength(2);
+    expect(copies[0]).toBeString();
+    expect(copies[0]).toBe(copies[1]);
+    expect(copies[0]).not.toBe(group);
+    expect(runCommand("edit.copy")).toBe(true);
+    expect(select.pasteShapes()).toBe(true);
+    const pasted = getState().selection.map((id) => doc.get(id)?.group);
+    expect(pasted[0]).toBe(pasted[1]);
+    expect(new Set([group, copies[0], pasted[0]]).size).toBe(3);
+
+    // Ungroup clears the selection's groups in one step and leaves other groups alone.
+    expect(runCommand("edit.ungroup")).toBe(true);
+    expect(getState().selection.map((id) => doc.get(id)?.group)).toEqual([undefined, undefined]);
+    expect(runCommand("edit.ungroup")).toBe(false);
+    expect(doc.get(box)?.group).toBe(group);
+  });
+
+  test("right-click opens the context menu for what it presses instead of starting a gesture", () => {
+    const { doc, select, tap } = selectSetup();
+    const a = doc.add({ type: "rect", x: 0, y: 0, w: 20, h: 20, fill: 1 });
+    const b = doc.add({ type: "rect", x: 40, y: 0, w: 20, h: 20, fill: 2 });
+    const frame = doc.add({ type: "rect", x: 100, y: 0, w: 20, h: 20, fill: 3, locked: true });
+    const before = doc.shapes();
+    const right = (path: Point[]) => {
+      menu = undefined;
+      drag(select.tool, path, { button: "secondary" });
+      return opened()?.items;
+    };
+    const shapeItems = (group: string[]) => [
+      "edit.cut",
+      "edit.copy",
+      "edit.duplicate",
+      "edit.delete",
+      "-",
+      "edit.bring-to-front",
+      "edit.send-to-back",
+      "-",
+      ...group,
+      "edit.lock",
+    ];
+
+    // Over an unlocked shape: select it (a drag never moves it) and offer its edits.
+    expect(
+      right([
+        [5, 5],
+        [15, 15],
+      ]),
+    ).toEqual(shapeItems([]));
+    expect(menu?.at).toEqual([5, 5]);
+    expect(getState().selection).toEqual([a]);
+    expect(doc.shapes()).toEqual(before);
+
+    // A shape already in the selection keeps it, offering Group, then Ungroup once grouped.
+    tap(45, 5, { shift: true });
+    expect(right([[45, 5]])).toEqual(shapeItems(["edit.group"]));
+    expect(getState().selection).toEqual([a, b]);
+    expect(runCommand("edit.group")).toBe(true);
+    setState({ selection: [] });
+    expect(right([[5, 5]])).toEqual(shapeItems(["edit.ungroup"]));
+    expect(getState().selection).toEqual([a, b]);
+
+    // Over a locked shape: select it alone and offer Unlock, with Unlock all once two are locked.
+    expect(right([[105, 5]])).toEqual(["edit.lock"]);
+    expect(getState().selection).toEqual([frame]);
+    expect(getCommand("edit.lock")?.label).toBe("Unlock");
+    doc.patch(b, { locked: true });
+    expect(right([[105, 5]])).toEqual(["edit.lock", "edit.unlock-all"]);
+    expect(runCommand("edit.lock")).toBe(true);
+    expect([doc.get(frame)?.locked, doc.get(b)?.locked]).toEqual([undefined, true]);
+
+    // Over empty canvas: clear the selection and offer Paste and Select all, plus Unlock all.
+    expect(right([[70, 70]])).toEqual(["edit.paste", "edit.select-all", "-", "edit.unlock-all"]);
+    expect(getState().selection).toEqual([]);
+    doc.patch(b, { locked: false });
+    expect(right([[70, 70]])).toEqual(["edit.paste", "edit.select-all"]);
   });
 
   test("dragging a selection moves it as a draft, then commits one step that one undo reverts", () => {

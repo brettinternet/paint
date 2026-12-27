@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import * as Y from "yjs";
-import { PaintDoc, type Shape, type ShapeChange, validateShape } from "./doc";
+import { PaintDoc, regroup, type Shape, type ShapeChange, validateShape } from "./doc";
 import { MAX_IMAGE_BYTES, MAX_IMAGE_WORLD_SIDE } from "./raster/image";
 import { shapeBounds } from "./raster/shape";
 
@@ -219,6 +219,34 @@ describe("locking", () => {
     expect(doc.get("b")).toEqual({ ...rect("b"), z: 2 });
     expect(validateShape({ ...rect(""), locked: 1 })?.locked).toBeUndefined();
     expect(validateShape({ ...rect(""), locked: true })?.locked).toBe(true);
+  });
+});
+
+describe("grouping", () => {
+  test("group is a 1-64 character id; a malformed one is dropped, never the shape", () => {
+    const doc = new PaintDoc();
+    doc.add({ ...rect("a"), group: "g" });
+    expect(doc.get("a")?.group).toBe("g");
+    doc.patch("a", { group: undefined });
+    expect(doc.get("a")).toEqual({ ...rect("a"), z: 1 });
+
+    // A peer's malformed value reads as ungrouped; archives drop it without dropping the shape.
+    for (const bad of ["", "x".repeat(65), 7]) {
+      doc.ydoc.getMap<Y.Map<unknown>>("shapes").get("a")?.set("group", bad);
+      expect(doc.get("a")).toEqual({ ...rect("a"), z: 1 });
+      expect(validateShape({ ...rect(""), group: bad })).toEqual(validateShape(rect("")));
+    }
+    expect(validateShape({ ...rect(""), group: "x".repeat(64) })?.group).toHaveLength(64);
+
+    // Copies get one fresh id per group, shared by its members; a lone member and ungrouped
+    // shapes come out ungrouped.
+    const copies = regroup([{ group: "p" }, { group: "q" }, { group: "p" }, {}] as {
+      group?: string;
+    }[]);
+    expect(copies[0]?.group).toBeString();
+    expect(copies[0]?.group).not.toBe("p");
+    expect(copies[2]?.group).toBe(copies[0]?.group);
+    expect([copies[1]?.group, copies[3]?.group]).toEqual([undefined, undefined]);
   });
 });
 

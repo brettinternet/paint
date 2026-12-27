@@ -1,4 +1,4 @@
-import type { Author, PaintDoc } from "../doc";
+import { type Author, MAX_GROUP, type PaintDoc } from "../doc";
 import { PALETTE } from "../palette";
 import { exportArchive, importArchive, MAX_RESULT_IDS } from "./archive";
 import { type Args, type Fail, fail, isFail, parseArgs } from "./common";
@@ -80,6 +80,34 @@ export const EXAMPLES: readonly { title: string; args: Args }[] = [
     },
   },
   {
+    title:
+      "A grouped card (border, header bar, and title share a group, so people select and move them as one)",
+    args: {
+      ops: [
+        {
+          op: "add",
+          shape: { type: "rect", x: 300, y: 300, w: 160, h: 120, stroke: "Navy", group: "card-1" },
+        },
+        {
+          op: "add",
+          shape: { type: "rect", x: 300, y: 300, w: 160, h: 24, fill: "Navy", group: "card-1" },
+        },
+        {
+          op: "add",
+          shape: {
+            type: "text",
+            x: 380,
+            y: 312,
+            text: "Backlog",
+            stroke: "White",
+            anchor: "center",
+            group: "card-1",
+          },
+        },
+      ],
+    },
+  },
+  {
     title: "A line",
     args: {
       ops: [
@@ -142,6 +170,12 @@ const locked = {
   type: "boolean",
   description: "true protects the shape from canvas drags, the marquee, and the eraser",
 };
+const group = {
+  type: "string",
+  minLength: 1,
+  maxLength: MAX_GROUP,
+  description: "shapes sharing a group id select and move together on the canvas",
+};
 const op = (name: string, properties: Record<string, unknown>, required: string[]) => ({
   type: "object",
   properties: { op: { const: name }, ...properties },
@@ -159,7 +193,7 @@ export const TOOLS: readonly Tool[] = [
       "Read the board: background, palette legend, sticker ids, union bounds of the matched shapes, and shapes in stacking order (z ascending), each with its bounds and color names.",
       `Filter with bounds and/or ids; page with offset and limit (default ${DEFAULT_LIMIT}, max ${MAX_LIMIT}), using total and nextOffset.`,
       'detail "summary" (default) omits a path\'s points (reporting pointCount), fill spans, and image bytes; "full" omits nothing.',
-      "by { name, agent? } is who added a shape, when known: agent marks an agent. locked: true marks a shape people cannot drag, marquee-select, or erase; filter with locked true or false.",
+      "by { name, agent? } is who added a shape, when known: agent marks an agent. locked: true marks a shape people cannot drag, marquee-select, or erase; filter with locked true or false. group is the id of a group of shapes that select and move together; filter with group to list one group's members.",
       'To copy a shape, pass it to apply_ops add without id, z, bounds, pointCount, and by. Copying a path needs detail "full"; fill and image shapes copy only through export_archive and import_archive.',
       MANUAL,
     ].join("\n"),
@@ -169,6 +203,7 @@ export const TOOLS: readonly Tool[] = [
         bounds,
         ids,
         locked: { type: "boolean" },
+        group: { type: "string" },
         detail: { enum: ["summary", "full"] },
         offset: { type: "integer", minimum: 0 },
         limit: { type: "integer", minimum: 1, maximum: MAX_LIMIT },
@@ -199,8 +234,9 @@ export const TOOLS: readonly Tool[] = [
       'add { shape, ref? }: shape is { type, x, y, ...fields }. path: points, stroke, brush pencil|brush|spray, tip, size 1-3, seed. line: points exactly [x0, y0, x1, y1], stroke, width, arrow none|end|both. rect and ellipse: w, h, stroke, fill (interior), width. text: text, stroke, scale, font classic|sans|serif|mono; fill (card color) plus w (wrap width) make a sticky note, its card at least two text lines tall; anchor "center" makes (x, y) the center of its box. sticker: sticker (an id from get_board), scale.',
       "Defaults: stroke Black (a rect or ellipse with only a fill has no outline), width 1, brush pencil, scale 1. The board assigns id and z (new shapes stack on top). fill and image shapes enter only through import_archive.",
       "Any shape takes locked: true, so people cannot drag, marquee-select, or erase it by accident; lock template scaffolding (columns, frames, headers). Locking never limits apply_ops. Omit fill on a frame whose interior matches the background.",
-      "connect { from, to, arrow? (default end), stroke?, width?, locked?, ref? }: a line between where the segment joining the two centers leaves each shape. It is static: after moving a shape, remove the line and connect again.",
-      "patch { target, set?, order? front|back }: set may change x, y, w, h, stroke, fill, width, arrow, brush, tip, size, seed, text, scale, font, sticker, locked; null (or locked false) removes an optional field. type, points, spans, and image are written once.",
+      `Any shape takes group: an id (1-${MAX_GROUP} characters) shared by the parts of one component (a card's border, header bar, icon, and title), so people click, drag, and copy them as one. Pick a new id per component; import_archive and canvas copies give copied groups fresh ids.`,
+      "connect { from, to, arrow? (default end), stroke?, width?, locked?, group?, ref? }: a line between where the segment joining the two centers leaves each shape. It is static: after moving a shape, remove the line and connect again.",
+      "patch { target, set?, order? front|back }: set may change x, y, w, h, stroke, fill, width, arrow, brush, tip, size, seed, text, scale, font, sticker, locked, group; null (or locked false) removes an optional field. type, points, spans, and image are written once.",
       "remove { targets }. set_background { color } (locked on the public board).",
       "A target is a ref from earlier in the batch, else a shape id. Every shape must visibly draw.",
       "Result: one entry per op ({ id, ref?, bounds } for add, connect, and patch; { removed } for remove; {} for set_background) and affectedBounds, the union of new and previous bounds: render it to check the result.",
@@ -226,6 +262,7 @@ export const TOOLS: readonly Tool[] = [
                       points: { type: "array", items: integer },
                       anchor: { const: "center" },
                       locked,
+                      group,
                     },
                     required: ["type", "x", "y"],
                     additionalProperties: false,
@@ -243,6 +280,7 @@ export const TOOLS: readonly Tool[] = [
                   stroke: color,
                   width: shapeFields.width,
                   locked,
+                  group,
                   ref,
                 },
                 ["from", "to"],
@@ -256,6 +294,7 @@ export const TOOLS: readonly Tool[] = [
                     properties: {
                       ...shapeFields,
                       locked: { ...locked, type: ["boolean", "null"] },
+                      group: { ...group, type: ["string", "null"] },
                     },
                     additionalProperties: false,
                   },

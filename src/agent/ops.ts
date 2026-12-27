@@ -1,5 +1,6 @@
 import {
   type Author,
+  MAX_GROUP,
   MAX_POINTS,
   type NewShape,
   type PaintDoc,
@@ -27,25 +28,25 @@ export const MAX_OPS = 500;
 
 /** Fields `add` accepts after `type`, `x`, and `y`. `fill` and `image` shapes enter by archive. */
 const ADD_FIELDS = {
-  path: ["points", "stroke", "brush", "tip", "size", "seed", "locked"],
-  line: ["points", "stroke", "width", "arrow", "locked"],
-  rect: ["w", "h", "stroke", "fill", "width", "locked"],
-  ellipse: ["w", "h", "stroke", "fill", "width", "locked"],
-  text: ["text", "stroke", "fill", "w", "scale", "font", "anchor", "locked"],
-  sticker: ["sticker", "scale", "locked"],
+  path: ["points", "stroke", "brush", "tip", "size", "seed", "locked", "group"],
+  line: ["points", "stroke", "width", "arrow", "locked", "group"],
+  rect: ["w", "h", "stroke", "fill", "width", "locked", "group"],
+  ellipse: ["w", "h", "stroke", "fill", "width", "locked", "group"],
+  text: ["text", "stroke", "fill", "w", "scale", "font", "anchor", "locked", "group"],
+  sticker: ["sticker", "scale", "locked", "group"],
 } as const satisfies Partial<Record<ShapeType, readonly string[]>>;
 type AddType = keyof typeof ADD_FIELDS;
 
 /** Fields `patch` may set per type; `type`, `points`, `spans`, and `image` are written once. */
 const PATCH_FIELDS: Record<ShapeType, readonly string[]> = {
-  path: ["x", "y", "stroke", "brush", "tip", "size", "seed", "locked"],
-  line: ["x", "y", "stroke", "width", "arrow", "locked"],
-  rect: ["x", "y", "w", "h", "stroke", "fill", "width", "locked"],
-  ellipse: ["x", "y", "w", "h", "stroke", "fill", "width", "locked"],
-  text: ["x", "y", "text", "stroke", "fill", "w", "scale", "font", "locked"],
-  sticker: ["x", "y", "sticker", "scale", "locked"],
-  fill: ["x", "y", "fill", "locked"],
-  image: ["x", "y", "w", "h", "locked"],
+  path: ["x", "y", "stroke", "brush", "tip", "size", "seed", "locked", "group"],
+  line: ["x", "y", "stroke", "width", "arrow", "locked", "group"],
+  rect: ["x", "y", "w", "h", "stroke", "fill", "width", "locked", "group"],
+  ellipse: ["x", "y", "w", "h", "stroke", "fill", "width", "locked", "group"],
+  text: ["x", "y", "text", "stroke", "fill", "w", "scale", "font", "locked", "group"],
+  sticker: ["x", "y", "sticker", "scale", "locked", "group"],
+  fill: ["x", "y", "fill", "locked", "group"],
+  image: ["x", "y", "w", "h", "locked", "group"],
 };
 const WRITE_ONCE: ReadonlySet<string> = new Set(["id", "type", "z", "points", "spans", "image"]);
 
@@ -106,6 +107,10 @@ function parseField(key: string, value: unknown): { value: unknown } | string {
     case "locked":
       if (value === false) return { value: undefined };
       return value === true ? { value } : "must be true or false";
+    case "group":
+      return typeof value === "string" && value.length > 0 && value.length <= MAX_GROUP
+        ? { value }
+        : `must be a non-empty string of at most ${MAX_GROUP} characters`;
     case "points":
       return Array.isArray(value) && value.every(isInt)
         ? { value }
@@ -214,7 +219,7 @@ export function applyOps(doc: PaintDoc, ops: unknown, author?: Author): ApplyRes
       case "connect": {
         const error = unknownField(
           op,
-          ["op", "from", "to", "arrow", "stroke", "width", "locked", "ref"],
+          ["op", "from", "to", "arrow", "stroke", "width", "locked", "group", "ref"],
           "connect",
         );
         if (error) return error;
@@ -223,7 +228,7 @@ export function applyOps(doc: PaintDoc, ops: unknown, author?: Author): ApplyRes
         const to = resolve(op.to);
         if (typeof to === "string") return `connect: to: ${to}`;
         const record: Args = { type: "line", stroke: 0, width: 1, arrow: "end" };
-        for (const key of ["stroke", "width", "arrow", "locked"] as const) {
+        for (const key of ["stroke", "width", "arrow", "locked", "group"] as const) {
           if (op[key] === undefined) continue;
           const parsed = parseField(key, op[key]);
           if (typeof parsed === "string") return `connect: ${key} ${parsed}`;
