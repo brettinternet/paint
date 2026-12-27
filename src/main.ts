@@ -60,6 +60,7 @@ const tools = registerTools({
     renderer.setHover(outline);
     cursors.setGrab(grab);
   },
+  setErasePreview: (rects, pending) => renderer.setErasePreview(rects, pending),
   center: () => {
     const [w, h] = renderer.getSize();
     return screenToWorld(renderer.getCamera(), w / 2, h / 2);
@@ -135,6 +136,7 @@ subscribe(() => {
   if (next === activeTool) return;
   activeTool = next;
   input.cancelGesture();
+  input.leave();
 });
 onRoomClose(() => input.reset());
 

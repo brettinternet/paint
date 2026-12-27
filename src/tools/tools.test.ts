@@ -3,7 +3,7 @@ import * as Y from "yjs";
 import { getCommand, runCommand } from "../commands/registry";
 import { MAX_POINTS, type NewShape, PaintDoc, type Shape } from "../doc";
 import { Input, type RawPointer } from "../input/input";
-import type { Bounds } from "../raster/shape";
+import { type Bounds, shapeBounds } from "../raster/shape";
 import { TileIndex } from "../render/tiles";
 import { getState, setState, setToolOption } from "../ui/store";
 import { brushTool } from "./brush";
@@ -684,7 +684,7 @@ describe("select", () => {
       doc,
       zoom: () => 1,
       query: (b) => index.query(b),
-      setHidden: () => {},
+      setErasePreview: () => {},
     });
     drag(eraser, [[40, 10]]);
     expect(doc.get(f.id)).toBeUndefined();
@@ -728,7 +728,7 @@ describe("select", () => {
       doc,
       zoom: () => 1,
       query: (b) => index.query(b),
-      setHidden: () => {},
+      setErasePreview: () => {},
     });
     drag(eraser, [[90, 15]]);
     expect(doc.shapes()).toEqual([]);
@@ -851,19 +851,23 @@ describe("eraser", () => {
     const { doc, host } = setup();
     const index = new TileIndex();
     index.attach(doc);
-    const hidden: { ids: ReadonlySet<string> } = { ids: new Set() };
+    const preview: { rects: readonly Bounds[]; pending: boolean } = { rects: [], pending: false };
     const tool = eraserTool({
       ...host,
       zoom: () => 1,
       query: (b) => index.query(b),
-      setHidden: (ids) => {
-        hidden.ids = new Set(ids);
-      },
+      setErasePreview: (rects, pending) => Object.assign(preview, { rects: [...rects], pending }),
     });
     setToolOption("eraser", "size", 1);
     const ids = () => doc.shapes().map((s) => s.id);
+    /** The shapes whose bounds the preview outlines. */
+    const previewed = () =>
+      doc
+        .shapes()
+        .filter((s) => preview.rects.some((r) => Bun.deepEquals(r, shapeBounds(s))))
+        .map((s) => s.id);
     const view = { getCamera: () => ({ x: 0, y: 0, zoom: 1 }), setCamera: () => {} };
-    return { doc, tool, hidden, ids, view };
+    return { doc, tool, preview, previewed, ids, view };
   }
 
   const raw = (id: number, type: RawPointer["type"], x: number, extra: Partial<RawPointer> = {}) =>
@@ -882,8 +886,8 @@ describe("eraser", () => {
       ...extra,
     }) satisfies RawPointer;
 
-  test("a drag hides touched shapes, then removes them in one step that one undo restores", () => {
-    const { doc, tool, hidden, ids } = eraserSetup();
+  test("a drag ghosts touched shapes, then removes them in one step that one undo restores", () => {
+    const { doc, tool, preview, previewed, ids } = eraserSetup();
     const [a, b, c, d] = [0, 20, 40, 60].map((x) =>
       doc.add({ type: "line", x, y: 0, points: [0, 0, 0, 10], stroke: 0 }),
     ) as [string, string, string, string];
@@ -892,33 +896,34 @@ describe("eraser", () => {
     // Mouse reach is 4 + 1 world px, so the path from x = -3 to x = 45 touches a, b, and c only.
     tool.down?.(at(-3, 5));
     tool.move?.({ ...at(45, 5), points: [[45, 5]] });
-    expect([...hidden.ids]).toEqual([a, b, c]);
+    expect(previewed()).toEqual([a, b, c]);
+    expect(preview.pending).toBe(true);
     expect(ids()).toEqual([a, b, c, d]);
     tool.up?.(at(45, 5));
-    expect(hidden.ids.size).toBe(0);
+    expect(preview.rects).toEqual([]);
     expect(ids()).toEqual([d]);
     expect(doc.undoManager.undoStack).toHaveLength(steps + 1);
     doc.undo();
     expect(doc.shapes()).toEqual(before);
   });
 
-  test("cancel and an early second finger show the shapes again and write nothing", () => {
-    const { doc, tool, hidden, ids, view } = eraserSetup();
+  test("cancel and an early second finger clear the preview and write nothing", () => {
+    const { doc, tool, preview, previewed, ids, view } = eraserSetup();
     const a = doc.add({ type: "rect", x: 0, y: 0, w: 10, h: 10, fill: 1 });
     tool.down?.(at(5, 5));
     tool.move?.({ ...at(30, 5), points: [[30, 5]] });
-    expect([...hidden.ids]).toEqual([a]);
+    expect(previewed()).toEqual([a]);
     tool.cancel?.();
-    expect(hidden.ids.size).toBe(0);
+    expect(preview.rects).toEqual([]);
 
     const input = new Input({ view, tool: () => tool, undo: () => {}, redo: () => {} });
     input.down(raw(1, "touch", 5));
     input.move(raw(1, "touch", 8, { time: 30 }));
-    expect([...hidden.ids]).toEqual([a]);
+    expect(previewed()).toEqual([a]);
     input.down(raw(2, "touch", 60, { time: 100 }));
     input.up(raw(1, "touch", 8, { time: 300 }));
     input.up(raw(2, "touch", 60, { time: 300 }));
-    expect(hidden.ids.size).toBe(0);
+    expect(preview.rects).toEqual([]);
     expect(ids()).toEqual([a]);
     expect(doc.undoManager.undoStack).toHaveLength(1);
   });
@@ -944,6 +949,69 @@ describe("eraser", () => {
     expect(ids()).toEqual([outline]);
     drag(tool, [[30, 30]]);
     expect(ids()).toEqual([outline]);
+  });
+
+  test("jitter under the hit tolerance is still a tap: only the topmost shape goes", () => {
+    const { doc, tool, ids } = eraserSetup();
+    const box = doc.add({ type: "rect", x: 0, y: 0, w: 100, h: 60, fill: 1 });
+    doc.add({ type: "rect", x: 20, y: 20, w: 20, h: 20, fill: 2 });
+    drag(tool, [
+      [30, 30],
+      [31, 30],
+      [33, 31],
+    ]);
+    expect(ids()).toEqual([box]);
+  });
+
+  test("a drag never punches through what it takes, and spares what lay under the press", () => {
+    const { doc, tool, ids } = eraserSetup();
+    // A note over a line: scrubbing the note at y = 30 crosses the line only beneath the note.
+    const line = doc.add({ type: "line", x: 35, y: 0, points: [0, 0, 0, 60], stroke: 0 });
+    doc.add({ type: "rect", x: 20, y: 20, w: 20, h: 20, fill: 2 });
+    drag(tool, [
+      [22, 30],
+      [38, 30],
+      [22, 30],
+      [38, 30],
+    ]);
+    expect(ids()).toEqual([line]);
+
+    // Two notes on a filled column; the 20 px gap between them shows the column.
+    const { doc: board, tool: eraser, ids: left } = eraserSetup();
+    const column = board.add({ type: "rect", x: 0, y: 0, w: 100, h: 40, fill: 1 });
+    const one = board.add({ type: "rect", x: 10, y: 10, w: 20, h: 20, fill: 2 });
+    const two = board.add({ type: "rect", x: 50, y: 10, w: 20, h: 20, fill: 3 });
+    drag(eraser, [
+      [20, 20],
+      [60, 20],
+      [20, 20],
+    ]);
+    expect(left()).toEqual([column]);
+    board.undo();
+
+    // Pressing on the column's exposed part takes it, and the note the drag reaches.
+    drag(eraser, [
+      [40, 20],
+      [60, 20],
+    ]);
+    expect(left()).toEqual([one]);
+    board.undo();
+    drag(eraser, [[40, 20]]);
+    expect(left()).toEqual([one, two]);
+  });
+
+  test("hovering a mouse outlines the topmost unlocked shape a tap would erase", () => {
+    const { doc, tool, preview, previewed, view } = eraserSetup();
+    doc.add({ type: "rect", x: 0, y: 0, w: 60, h: 60, fill: 1, locked: true });
+    const dot = doc.add({ type: "rect", x: 20, y: 0, w: 10, h: 10, fill: 2 });
+    const input = new Input({ view, tool: () => tool, undo: () => {}, redo: () => {} });
+    input.move(raw(1, "mouse", 10, { buttons: 0 }));
+    expect(preview.rects).toEqual([]);
+    input.move(raw(1, "mouse", 25, { buttons: 0 }));
+    expect(previewed()).toEqual([dot]);
+    expect(preview.pending).toBe(false);
+    input.leave();
+    expect(preview.rects).toEqual([]);
   });
 
   test("locked shapes survive taps and drags", () => {
@@ -1184,7 +1252,7 @@ describe("text", () => {
       doc,
       zoom: () => 1,
       query: (b) => index.query(b),
-      setHidden: () => {},
+      setErasePreview: () => {},
     });
     drag(eraser, [[10, 23]]);
     expect(doc.shapes()).toEqual([]);

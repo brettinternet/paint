@@ -1,6 +1,6 @@
 import { setState } from "../ui/store";
 import { brushTool } from "./brush";
-import { eraserTool } from "./eraser";
+import { type EraserHost, eraserTool } from "./eraser";
 import { type FillHost, fillTool } from "./fill";
 import { type LaserHost, laserTool } from "./laser";
 import { lineTool } from "./line";
@@ -17,7 +17,9 @@ import { type TextHost, textTool } from "./text";
  * returned: `attach` it to each document, and call `registerCommands` after the history commands so
  * the Edit menu lists them in order. The text tool is returned for its editor.
  */
-export function registerTools(host: SelectHost & TextHost & FillHost & StampHost & LaserHost): {
+export function registerTools(
+  host: SelectHost & TextHost & FillHost & StampHost & LaserHost & EraserHost,
+): {
   select: ReturnType<typeof selectTool>;
   text: ReturnType<typeof textTool>;
   fill: ReturnType<typeof fillTool>;

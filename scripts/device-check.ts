@@ -984,6 +984,87 @@ async function apiSelectNotesCheck(browser: Browser, origin: string): Promise<st
 }
 
 /**
+ * Eraser intent with a real mouse over two notes on an unlocked filled column: hover outlines the
+ * note, a drag across both ghosts them (not the column) until Esc cancels it, the same drag
+ * released erases only the notes, and a tap on the exposed column erases it.
+ */
+async function apiEraserCheck(browser: Browser, origin: string): Promise<string> {
+  const context = await browser.newContext({ viewport: { width: 1024, height: 768 } });
+  try {
+    const { page, client } = await openClient(context, "eraser", roomUrl(origin).url());
+    const applied = await agentCall<{ results: { id: string }[]; error?: string }>(
+      client,
+      "apply_ops",
+      {
+        ops: [
+          { op: "add", shape: { type: "rect", x: 0, y: 0, w: 200, h: 200, fill: 9 } },
+          { op: "add", shape: { type: "rect", x: 20, y: 80, w: 40, h: 40, fill: 11 } },
+          { op: "add", shape: { type: "rect", x: 100, y: 80, w: 40, h: 40, fill: 11 } },
+        ],
+      },
+    );
+    assert(!applied.error, `apply_ops: ${applied.error}`);
+    const [column] = applied.results.map((r) => r.id) as [string];
+    await agentCall(client, "set_view", { center: [100, 100], zoom: 2 });
+    await page.keyboard.press("e");
+
+    const camera = await client.eval<{ x: number; y: number; zoom: number }>(
+      "window.paint.renderer.getCamera()",
+    );
+    const box = await page.locator("canvas").first().boundingBox();
+    assert(box, "canvas box");
+    const screen = (wx: number, wy: number) => ({
+      x: box.x + (wx - camera.x) * camera.zoom,
+      y: box.y + (wy - camera.y) * camera.zoom,
+    });
+    const preview = () =>
+      client.eval<{ rects: unknown[]; pending: boolean }>("window.paint.renderer.erase");
+    const press = async (from: [number, number], to: [number, number]) => {
+      const a = screen(...from);
+      const b = screen(...to);
+      await page.mouse.move(a.x, a.y);
+      await page.mouse.down();
+      await page.mouse.move(b.x, b.y, { steps: 12 });
+    };
+
+    const over = screen(40, 100);
+    await page.mouse.move(over.x, over.y);
+    await until("hover to outline the note", async () => {
+      const p = await preview();
+      return p.rects.length === 1 && !p.pending;
+    });
+
+    await press([40, 100], [120, 100]);
+    const ghosted = await preview();
+    assert(
+      ghosted.pending && ghosted.rects.length === 2 && (await shapeCount(client)) === 3,
+      `mid-drag: ${JSON.stringify(ghosted)}, ${await shapeCount(client)} shapes`,
+    );
+    const shot = join(tmpdir(), `paint-device-check-eraser-${Date.now()}.png`);
+    await page.screenshot({ path: shot });
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    assert((await preview()).rects.length === 0, "Esc left the preview");
+    assert((await shapeCount(client)) === 3, "Esc erased shapes");
+
+    await press([40, 100], [120, 100]);
+    await page.mouse.up();
+    await until(
+      "the drag to erase only the notes",
+      async () => JSON.stringify(await shapeIds(client)) === JSON.stringify([column]),
+    );
+    const exposed = screen(80, 40);
+    await page.mouse.click(exposed.x, exposed.y);
+    await until(
+      "a tap on the exposed column to erase it",
+      async () => (await shapeCount(client)) === 0,
+    );
+    return `hover outlined the note; a drag ghosted both notes and Esc kept them; released it erased only the notes; a tap erased the column; screenshot ${shot}`;
+  } finally {
+    await context.close();
+  }
+}
+/**
  * Help → Connect agent: the room link in both snippets and on the clipboard, fresh after a room
  * switch; on the Public Canvas a notice whose button opens a new private room.
  */
@@ -2024,6 +2105,7 @@ try {
       await run("api select notes", async () =>
         apiSelectNotesCheck(await launch("chromium"), server.origin),
       );
+      await run("api eraser", async () => apiEraserCheck(await launch("chromium"), server.origin));
     }
     if (leg === "headless") await run(leg, async () => headlessLeg(await launch("chromium")));
     if (leg === "simulator") {
