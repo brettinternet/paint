@@ -2,6 +2,7 @@ import { registerCommand } from "../commands/registry";
 import { createDialog } from "./dialog";
 
 const REPO_URL = "https://github.com/brettinternet/paint";
+const APP_VERSION = import.meta.env.VITE_APP_VERSION ?? "dev";
 
 let dialog: HTMLDialogElement | undefined;
 let okButton: HTMLButtonElement;
@@ -22,6 +23,10 @@ function buildDialog(): HTMLDialogElement {
   title.className = "about-title";
   title.textContent = "Paint";
 
+  const version = document.createElement("p");
+  version.className = "about-version";
+  version.textContent = `Version ${APP_VERSION}`;
+
   const link = document.createElement("a");
   link.className = "about-link";
   link.href = REPO_URL;
@@ -31,7 +36,7 @@ function buildDialog(): HTMLDialogElement {
 
   const info = document.createElement("div");
   info.className = "about-info";
-  info.append(title, link);
+  info.append(title, version, link);
 
   const header = document.createElement("div");
   header.className = "about-header";

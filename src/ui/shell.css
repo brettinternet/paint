@@ -336,6 +336,12 @@ button[aria-disabled="true"] .icon {
   font-weight: 700;
 }
 
+.about-version {
+  margin: 0;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
 .about-link {
   align-self: flex-start;
   color: #000080;

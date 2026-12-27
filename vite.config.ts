@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
@@ -40,8 +41,22 @@ function serviceWorker(): Plugin {
   };
 }
 
+function gitShortSha(): string {
+  try {
+    return execFileSync("git", ["rev-parse", "--short", "HEAD"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    return process.env.GITHUB_SHA?.slice(0, 7) ?? "dev";
+  }
+}
+
 export default defineConfig({
   base: "/paint/",
+  define: {
+    "import.meta.env.VITE_APP_VERSION": JSON.stringify(gitShortSha()),
+  },
   plugins: [serviceWorker()],
   // Module workers, so the fill worker loads the emoji table as a lazy chunk too.
   worker: { format: "es" },
