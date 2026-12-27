@@ -41,6 +41,7 @@ tasks:
     cmds:
       - mise exec -- bun run typecheck
       - mise exec -- bun run --cwd relay typecheck
+      - mise exec -- bun run --cwd packages/agent typecheck
 
   test:
     desc: Run unit tests
@@ -56,10 +57,22 @@ tasks:
     dir: relay
     cmd: mise exec -- bun run test
 
+  agent:build:
+    desc: Build the headless agent CLI to packages/agent/dist/paint.js
+    dir: packages/agent
+    cmd: mise exec -- bun run build
+
+  agent:test:
+    desc: Run the agent CLI and MCP server against a locally run relay Worker
+    deps: [agent:build]
+    dir: packages/agent
+    cmd: mise exec -- bun test --timeout 120000 test {{.CLI_ARGS}}
+
   device:check:
     desc: Scripted device pass (Chromium touch, WebKit, iOS Simulator, blocked P2P); local only
     cmds:
       - mise exec node -- node node_modules/playwright/cli.js install chromium webkit
+      - task: agent:build
       - mise exec node -- node scripts/device-check.ts {{.CLI_ARGS}}
 
   demo:
@@ -110,4 +123,5 @@ tasks:
       - task: typecheck
       - task: test
       - task: relay:test
+      - task: agent:test
       - task: build

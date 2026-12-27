@@ -4,9 +4,9 @@
 //   bun scripts/relay-smoke.ts wss://brett.cloud/paint-relay
 //   bun scripts/relay-smoke.ts ws://localhost:8787/paint-relay http://localhost:5173
 //
-// The relay refuses other origins. The default Origin is the relay URL's own origin, which is
-// the site's in production (same zone). Against `task relay:dev`, pass the Vite dev origin:
-// wrangler dev rewrites an Origin of http://localhost:8787, which the relay then refuses.
+// Like any non-browser client it sends no Origin, which the relay accepts. Pass an origin to
+// check the browser path instead: the relay refuses any but the site's (and, under
+// `task relay:dev`, localhost ones).
 import { relayKeys, seal, unseal } from "../src/sync/relay";
 
 const TIMEOUT_MS = 15_000;
@@ -16,15 +16,17 @@ if (!base) {
   console.error("usage: bun scripts/relay-smoke.ts <relay-url> [origin]");
   process.exit(2);
 }
-const origin = originArg ?? new URL(base.replace(/^ws/, "http")).origin;
+const origin = originArg;
 
 type Frame = { type: string; seq?: number; blob?: string; head?: number; code?: string };
 
 /** Opens a socket, sends `request`, and resolves with the frames up to the one `done` accepts. */
 function exchange(url: string, request: object, done: (frame: Frame) => boolean): Promise<Frame[]> {
   return new Promise((resolve, reject) => {
-    // Bun's WebSocket accepts headers; the relay checks Origin.
-    const ws = new WebSocket(url, { headers: { Origin: origin } } as unknown as string[]);
+    // Bun's WebSocket accepts headers; the relay checks Origin when one is sent.
+    const ws = origin
+      ? new WebSocket(url, { headers: { Origin: origin } } as unknown as string[])
+      : new WebSocket(url);
     const frames: Frame[] = [];
     ws.onopen = () => ws.send(JSON.stringify(request));
     ws.onmessage = (event) => {
@@ -40,7 +42,8 @@ function exchange(url: string, request: object, done: (frame: Frame) => boolean)
         resolve(frames);
       }
     };
-    ws.onerror = () => reject(new Error(`cannot connect to ${url} with Origin ${origin}`));
+    ws.onerror = () =>
+      reject(new Error(`cannot connect to ${url}${origin ? ` with Origin ${origin}` : ""}`));
     ws.onclose = (event) => reject(new Error(`closed: ${event.code} ${event.reason}`));
   });
 }

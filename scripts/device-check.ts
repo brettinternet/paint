@@ -1,7 +1,7 @@
 // Agent device pass (`task device:check`): one scripted flow against the local dev server in the
 // closest stand-ins for real phones that an agent can drive. Local only, not part of `task ci`.
 //
-//   node scripts/device-check.ts [chromium] [webkit] [simulator] [p2p] [api]
+//   node scripts/device-check.ts [chromium] [webkit] [simulator] [p2p] [api] [headless]
 //
 // Legs (all by default):
 //   chromium   phone profile over CDP: core flow plus pinch, two-finger pan, two-finger-tap undo,
@@ -17,6 +17,9 @@
 //              and call, one undo step per apply_ops, the exact renderer, the lobby's locked
 //              background; then two dev clients: the agent marker reaches the other's People list
 //              and Room menu, and Set name plus a reload restores no agent flag
+//   headless   the `paint` CLI and a Chromium tab (`?p2p=off`) on one room through a local relay
+//              (`--var DEV:true`): shapes the CLI applies appear in the tab, and a stroke drawn
+//              in the tab appears in `paint inspect`. Needs `task agent:build` and no internet.
 //
 // The core flow: open a room, draw a stroke, undo, redo, open a second client on the same link,
 // and confirm both count two people and hold the same shapes. Runs against the dev server because
@@ -27,9 +30,9 @@
 // leg needs remote automation enabled once: `safaridriver --enable`, or Safari → Settings →
 // Developer → "Allow remote automation".
 
-import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
+import { type ChildProcess, execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync } from "node:fs";
 import { createConnection, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -43,7 +46,7 @@ import {
   webkit,
 } from "playwright";
 
-const LEGS = ["chromium", "webkit", "simulator", "p2p", "api"] as const;
+const LEGS = ["chromium", "webkit", "simulator", "p2p", "api", "headless"] as const;
 type Leg = (typeof LEGS)[number];
 
 /** Peers find each other over public relays; WebRTC setup and failure take tens of seconds. */
@@ -112,7 +115,10 @@ function freePort(): Promise<number> {
   });
 }
 
-async function startDevServer(): Promise<{ origin: string; stop(): void }> {
+/** A Vite dev server; with `env`, a second one beside the shared server, so past Vite's lock. */
+async function startDevServer(
+  env?: Record<string, string>,
+): Promise<{ origin: string; stop(): void }> {
   const port = await freePort();
   const child = spawn(
     process.execPath,
@@ -123,9 +129,10 @@ async function startDevServer(): Promise<{ origin: string; stop(): void }> {
       "--port",
       String(port),
       "--strictPort",
+      ...(env ? ["--bypass-lock"] : []),
     ],
     // Vite echoes browser console output; the legs read the console themselves.
-    { stdio: "ignore" },
+    { stdio: "ignore", env: { ...process.env, ...env } },
   );
   const origin = `http://127.0.0.1:${port}`;
   await until("the dev server", async () => (await fetch(`${origin}/paint/`)).ok, 30_000);
@@ -1279,6 +1286,82 @@ async function simulatorLeg(browser: Browser, origin: string): Promise<void> {
   }
 }
 
+// ---- Headless agent over a local relay ----
+
+/** The relay Worker under `wrangler dev`, accepting the dev server's localhost origin. */
+async function startLocalRelay(): Promise<{ url: string; stop(): void }> {
+  const port = await freePort();
+  const child = spawn(
+    join(process.cwd(), "relay/node_modules/.bin/wrangler"),
+    ["dev", "--var", "DEV:true", "--ip", "127.0.0.1", "--port", String(port)]
+      .concat(["--inspector-port", "0", "--persist-to", mkdtempSync(join(tmpdir(), "relay-"))])
+      .concat(["--log-level", "error"]),
+    // Its own process group: wrangler runs workerd in children that a plain kill leaves behind.
+    {
+      cwd: "relay",
+      detached: true,
+      stdio: "ignore",
+      env: { ...process.env, WRANGLER_SEND_METRICS: "false" },
+    },
+  );
+  const stop = () => {
+    try {
+      process.kill(-(child.pid as number), "SIGTERM");
+    } catch {}
+  };
+  const probe = `http://127.0.0.1:${port}/paint-relay/room/${"x".repeat(16)}`;
+  try {
+    await until("the local relay", async () => (await fetch(probe)).status === 426, 60_000);
+  } catch (error) {
+    stop();
+    throw error;
+  }
+  return { url: `ws://127.0.0.1:${port}/paint-relay`, stop };
+}
+
+async function headlessLeg(browser: Browser): Promise<string> {
+  const relay = await startLocalRelay();
+  let dev: { origin: string; stop(): void };
+  try {
+    dev = await startDevServer({ VITE_RELAY_URL: relay.url });
+  } catch (error) {
+    relay.stop();
+    throw error;
+  }
+  const paint = (args: string[], input?: string) =>
+    new Promise<string>((resolve, reject) => {
+      const child = execFile(
+        process.execPath,
+        ["packages/agent/dist/paint.js", ...args],
+        { env: { ...process.env, PAINT_RELAY_URL: relay.url } },
+        (error, stdout, stderr) => (error ? reject(new Check(stderr.trim())) : resolve(stdout)),
+      );
+      child.stdin?.end(input ?? "");
+    });
+  const context = await browser.newContext();
+  try {
+    const { url } = roomUrl(dev.origin, "&p2p=off");
+    const tab = await openClient(context, "chromium tab", url());
+    const room = url();
+
+    const box = (x: number) => ({ op: "add", shape: { type: "rect", x, y: 0, w: 40, h: 40 } });
+    await paint(["apply", room], JSON.stringify([box(0), box(60)]));
+    await expectShapes(tab.client, 2, "shapes applied by the CLI");
+
+    await mouseStroke(tab.page);
+    await expectShapes(tab.client, 3, "a stroke in the tab");
+    await until("the stroke to reach paint inspect", async () => {
+      const board = JSON.parse(await paint(["inspect", room]));
+      return board.shapes.some((shape: { type: string }) => shape.type === "path");
+    });
+    return "CLI shapes reach the tab and the tab's stroke reaches paint inspect";
+  } finally {
+    await context.close();
+    dev.stop();
+    relay.stop();
+  }
+}
+
 // ---- Main ----
 
 const args = process.argv.slice(2);
@@ -1289,7 +1372,10 @@ if (unknown.length) {
 }
 const selected: Leg[] = args.length ? (args as Leg[]) : [...LEGS];
 
-const server = await startDevServer();
+// The headless leg serves its own build, pointed at its local relay.
+const server = selected.some((leg) => leg !== "headless")
+  ? await startDevServer()
+  : { origin: "", stop() {} };
 const browsers: Partial<Record<"chromium" | "webkit", Browser>> = {};
 const launch = async (engine: "chromium" | "webkit") => {
   browsers[engine] ??= await (engine === "chromium" ? chromium : webkit).launch();
@@ -1319,6 +1405,7 @@ try {
         apiIdentityCheck(await launch("chromium"), server.origin),
       );
     }
+    if (leg === "headless") await run(leg, async () => headlessLeg(await launch("chromium")));
     if (leg === "simulator") {
       try {
         await simulatorLeg(await launch("chromium"), server.origin);

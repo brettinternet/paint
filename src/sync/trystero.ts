@@ -295,7 +295,7 @@ export function startSync(
   refresh();
 
   if (RELAY_URL) {
-    import("./relay")
+    import("./relay-room")
       .then(({ startRelay }) => {
         relay = startRelay(RELAY_URL, refresh, onRoomFull);
       })

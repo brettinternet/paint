@@ -44,7 +44,10 @@ export default {
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
       return new Response("Expected WebSocket", { status: 426 });
     }
-    if (!allowedOrigin(request.headers.get("Origin"), env)) {
+    // Browsers set Origin and pages cannot forge it, so the check keeps other sites off the relay.
+    // A non-browser client could send any Origin, so an absent one is accepted.
+    const origin = request.headers.get("Origin");
+    if (origin !== null && !allowedOrigin(origin, env)) {
       return new Response("Forbidden", { status: 403 });
     }
     return env.ROOM.getByName(name).fetch(request);
@@ -121,6 +124,14 @@ export class Room extends DurableObject<Cloudflare.Env> {
   override webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): void {
     const error = this.#handle(ws, message);
     if (error !== undefined) send(ws, { type: "error", code: error });
+  }
+
+  // Completes the closing handshake: without a reply, a client waits out its close timeout
+  // (10 s in Node and Bun) before its process can exit.
+  override webSocketClose(ws: WebSocket, code: number): void {
+    try {
+      ws.close(code === 1005 || code === 1006 ? 1000 : code);
+    } catch {}
   }
 
   override async alarm(): Promise<void> {

@@ -1,0 +1,25 @@
+{
+  "name": "@brettinternet/paint",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Headless CLI and MCP server for paint rooms over the encrypted relay",
+  "type": "module",
+  "bin": {
+    "paint": "dist/paint.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "bun build src/cli.ts --target=node --format=esm --packages external --define import.meta.env.DEV=false --outfile dist/paint.js && cp ../../src/raster/font/LICENSE dist/LICENSE.spleen",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test test"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "2.6.0",
+    "yjs": "^13.6.33"
+  }
+}

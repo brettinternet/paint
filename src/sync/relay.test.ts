@@ -19,6 +19,9 @@ class FakeRelay {
   /** Snapshot frames stored: the seq each got and the last seq it covers. */
   snapshots: { seq: number; upto: number }[] = [];
   up = true;
+  /** Refuses appends with `room_full`. */
+  full = false;
+  hellos = 0;
   sockets = new Set<FakeSocket>();
 
   connect = (_url: string): WebSocket => {
@@ -46,6 +49,7 @@ class FakeRelay {
     const frame = JSON.parse(data);
     const reply = (value: object) => from.deliver(JSON.stringify(value));
     if (frame.type === "hello") {
+      this.hellos++;
       for (const { seq, blob } of this.log.filter((e) => e.seq > frame.after)) {
         this.served++;
         reply({ type: "entry", seq, blob });
@@ -53,6 +57,7 @@ class FakeRelay {
       return reply({ type: "synced", head: this.head() });
     }
     if (atob(frame.blob).length > MAX_BLOB) return reply({ type: "error", code: "blob_too_large" });
+    if (this.full) return reply({ type: "error", code: "room_full" });
     if (frame.type === "snapshot" && frame.upto > this.head()) {
       return reply({ type: "error", code: "bad_request" });
     }
@@ -135,7 +140,13 @@ afterEach(() => {
 let keys: RelayKeys;
 async function client(
   relay: FakeRelay,
-  options: { doc?: PaintDoc; store?: RoomStore; recheckMs?: number; compactAt?: number } = {},
+  options: {
+    doc?: PaintDoc;
+    store?: RoomStore;
+    recheckMs?: number;
+    compactAt?: number;
+    readOnly?: boolean;
+  } = {},
 ) {
   keys ??= await relayKeys("room-under-test");
   const doc = options.doc ?? new PaintDoc();
@@ -147,6 +158,7 @@ async function client(
     connect: relay.connect,
     recheckMs: options.recheckMs ?? 60_000,
     compactAt: { entries: options.compactAt ?? 1e9, bytes: 1e12 },
+    readOnly: options.readOnly ?? false,
   });
   relays.push(handle);
   await until(() => handle.up);
@@ -460,5 +472,163 @@ describe("relay compaction", () => {
     await until(() => full > 0);
     expect(full).toBe(1);
     fullRelay.close();
+  });
+});
+
+describe("relay read-only mode", () => {
+  /** Opens a read-only reader, checks it appends nothing, then that enableWrites appends. */
+  async function readThenWrite(relay: FakeRelay, doc: PaintDoc) {
+    const entries = relay.log.length;
+    const reader = await client(relay, { doc, readOnly: true, recheckMs: 100 });
+    await settle();
+    expect(relay.log.length).toBe(entries);
+    reader.relay.enableWrites();
+    await settle();
+    expect(relay.log.length).toBeGreaterThan(entries);
+  }
+
+  test("a populated log: reads it, appends nothing until enableWrites", async () => {
+    const relay = new FakeRelay();
+    const author = await client(relay);
+    author.doc.add(rect("one"));
+    await settle();
+    author.relay.close();
+
+    const doc = new PaintDoc();
+    const entries = relay.log.length;
+    const reader = await client(relay, { doc, readOnly: true, recheckMs: 100 });
+    await settle();
+    expect(ids(doc)).toEqual(["one"]);
+    doc.add(rect("local"));
+    await settle();
+    expect(relay.log.length).toBe(entries);
+
+    reader.relay.enableWrites();
+    await settle();
+    expect(ids(await joiner(relay))).toEqual(["local", "one"]);
+  });
+
+  test("an empty log: a document with edits of its own appends nothing", async () => {
+    const relay = new FakeRelay();
+    const doc = new PaintDoc();
+    doc.add(rect("mine"));
+    await readThenWrite(relay, doc);
+    expect(ids(await joiner(relay))).toEqual(["mine"]);
+  });
+
+  test("an expired log: ready waits for the second synced, and nothing is re-seeded", async () => {
+    const relay = new FakeRelay();
+    const store = memoryStore();
+    const a = await client(relay, { store });
+    for (const id of ["a1", "a2"]) {
+      a.doc.add(rect(id));
+      await Bun.sleep(110);
+    }
+    await settle();
+    a.relay.close();
+    relay.log = [];
+    relay.last = 0;
+
+    // Saved seq above the head: the first synced reports the reset and triggers a second hello.
+    const replica = new Y.Doc();
+    Y.applyUpdate(replica, Y.encodeStateAsUpdate(a.doc.ydoc));
+    const hellos = relay.hellos;
+    const reader = await openRelay({
+      url: "ws://relay.test/room/x",
+      keys,
+      doc: replica,
+      store,
+      connect: relay.connect,
+      readOnly: true,
+      recheckMs: 100,
+    });
+    relays.push(reader);
+    await reader.ready;
+    expect(relay.hellos - hellos).toBe(2);
+    expect(reader.up).toBe(true);
+    await settle();
+    expect(relay.log.length).toBe(0);
+
+    reader.enableWrites();
+    await settle();
+    expect(ids(await joiner(relay))).toEqual(["a1", "a2"]);
+  });
+
+  test("a log holding two concurrent meta.v writes: the derived delete is not appended", async () => {
+    // Two authors who never saw each other, each writing meta.v on its first edit.
+    const relay = new FakeRelay();
+    const other = new FakeRelay();
+    const a = await client(relay);
+    a.doc.add(rect("a"));
+    const b = await client(other);
+    b.doc.add(rect("b"));
+    await settle();
+    a.relay.close();
+    b.relay.close();
+    for (const { blob } of other.log) relay.log.push({ seq: ++relay.last, blob });
+
+    // Applying both deletes the losing meta.v, a delete no entry holds.
+    const doc = new PaintDoc();
+    await readThenWrite(relay, doc);
+    expect(ids(doc)).toEqual(["a", "b"]);
+  });
+
+  test("closing before the first sync rejects ready", async () => {
+    const relay = new FakeRelay();
+    relay.up = false;
+    keys ??= await relayKeys("room-under-test");
+    const handle = await openRelay({
+      url: "ws://relay.test/room/x",
+      keys,
+      doc: new Y.Doc(),
+      connect: relay.connect,
+    });
+    handle.close();
+    expect(handle.ready).rejects.toThrow("closed");
+  });
+});
+
+describe("relay flush", () => {
+  test("resolves once the relay acknowledged the edits; idle waits out compaction", async () => {
+    const relay = new FakeRelay();
+    const a = await client(relay, { compactAt: 3 });
+    for (const id of ["f1", "f2", "f3"]) a.doc.add(rect(id));
+    await a.relay.flush();
+    expect(ids(await joiner(relay))).toEqual(["f1", "f2", "f3"]);
+
+    a.doc.add(rect("f4"));
+    a.doc.add(rect("f5"));
+    await a.relay.flush();
+    await a.relay.idle(5000);
+    expect(relay.snapshots).toHaveLength(1);
+  });
+
+  test("rejects with room_full, and with timeout while the relay is unreachable", async () => {
+    const relay = new FakeRelay();
+    const a = await client(relay);
+    relay.full = true;
+    a.doc.add(rect("too-much"));
+    expect(a.relay.flush()).rejects.toThrow("room_full");
+    await settle();
+
+    relay.full = false;
+    relay.down();
+    await until(() => !a.relay.up);
+    a.doc.add(rect("offline"));
+    expect(a.relay.flush(200)).rejects.toThrow("timeout");
+    await Bun.sleep(300);
+  });
+
+  test("rides through a reconnect", async () => {
+    const relay = new FakeRelay();
+    const a = await client(relay);
+    relay.down();
+    await until(() => !a.relay.up);
+    a.doc.add(rect("later"));
+    const flushed = a.relay.flush(5000);
+    relay.up = true;
+    a.relay.resume();
+    await flushed;
+    expect(ids(await joiner(relay))).toEqual(["later"]);
   });
 });

@@ -43,6 +43,7 @@ The published site syncs through a relay at `wss://brett.cloud/paint-relay`, alo
 - **What it sees.** Each room's updates are encrypted on your device with AES-256-GCM under a key derived from the room id, which never leaves the link. The relay stores ciphertext under a separately derived room name. It sees that name, IP addresses, sizes, and timing, never a room id or a drawing.
 - **Limits.** 8 MB and 32 connections per room, a per-connection rate limit, and storage deleted 30 days after the last edit. It runs on Cloudflare's free plan, whose daily request and write quotas are shared by every room; past them the relay is down until 00:00 UTC and rooms fall back to peer to peer. The public lobby never uses it.
 - **Running a fork without it.** Leave the repository variables `RELAY_URL` and `CLOUDFLARE_ACCOUNT_ID` unset. The build is then pure peer to peer, and the Relay workflow only runs the tests.
+- **Browsers and other clients.** A connection from a browser must come from the site; one with no `Origin` header (a script, the `paint` CLI) is accepted, since a non-browser client could send any origin anyway.
 - **Running your own.** Set the secrets `CLOUDFLARE_API_TOKEN`, `TURN_KEY_ID`, and `TURN_KEY_API_TOKEN`, the variables `CLOUDFLARE_ACCOUNT_ID`, `PAGES_ORIGIN` (your site's origin), and `RELAY_URL`, and the route in `relay/wrangler.toml`. `bun scripts/relay-smoke.ts <relay-url>` checks a deployed relay.
 
 ## Agents
@@ -61,6 +62,35 @@ await window.paint.call("undo"); // one apply_ops is one Ctrl+Z
 
 `window.paint.tools` lists every tool with its JSON Schema, including the session tools (`get_view`, `set_view`, `get_selection`, `set_selection`, `get_identity`, `set_identity`). An agent in its own browser can mark itself with `set_identity({ name, agent: true })`; others see a bot icon beside its name. Where Chrome exposes WebMCP (`document.modelContext`), the same tools are registered there. See SPEC.md "Agents".
 
+The `paint` CLI (`packages/agent/`, built with `task agent:build`) lets an agent or a script join a private room through the relay, with no browser. Commands print JSON; `ROOM` is a link or an id and defaults to `PAINT_ROOM`.
+
+```sh
+paint new [--ops FILE|-]                     # new room, prints { url }
+paint inspect [ROOM] [--bounds x0,y0,x1,y1] [--detail summary|full] [--offset N] [--limit N]
+paint apply [ROOM] [--ops FILE|-]            # ops from a file or stdin
+paint render [ROOM] --out board.png [--bounds x0,y0,x1,y1] [--scale N]
+paint import [ROOM] board.paint.svg [--at x,y]
+paint export [ROOM] --out board.paint.svg    # .json for JSON
+paint watch [ROOM]                           # JSONL of other people's changes
+paint mcp                                    # MCP server over stdio
+```
+
+As an MCP server, with the room in configuration rather than in the conversation:
+
+```json
+{
+    "mcpServers": {
+        "paint": {
+            "command": "paint",
+            "args": ["mcp"],
+            "env": { "PAINT_ROOM": "https://brett.cloud/paint/#room=..." }
+        }
+    }
+}
+```
+
+It serves `get_board`, `render_board`, `apply_ops`, `import_archive`, `export_archive`, `undo`, and `redo`, each with an optional `room`, plus `create_room` and `wait_for_change`. The link is the room's only key: giving it to an agent gives the room to the agent and to its model provider. The Public Canvas is peer to peer only and not reachable this way.
+
 ## Development
 
 ```sh
@@ -68,11 +98,12 @@ task init        # tools, dependencies, git hooks
 bun run dev      # local dev server
 bun run build    # static build to dist/
 task relay:dev   # relay Worker on wrangler dev
+task agent:test  # paint CLI and MCP server against a local relay
 task demo        # regenerate docs/demo.gif
 task ci          # full gate
 ```
 
-To sync through the local relay, start the dev server with `VITE_RELAY_URL=ws://localhost:8787/paint-relay`; add `?p2p=off` to the page URL to make the relay the only path between tabs. `bun scripts/relay-smoke.ts ws://localhost:8787/paint-relay http://localhost:5173` checks the local relay. For TURN, put `TURN_KEY_ID` and `TURN_KEY_API_TOKEN` in `relay/.dev.vars`; `?ice=relay` forces peer connections through it.
+To sync through the local relay, start the dev server with `VITE_RELAY_URL=ws://localhost:8787/paint-relay`; add `?p2p=off` to the page URL to make the relay the only path between tabs. `bun scripts/relay-smoke.ts ws://localhost:8787/paint-relay` checks the local relay. For TURN, put `TURN_KEY_ID` and `TURN_KEY_API_TOKEN` in `relay/.dev.vars`; `?ice=relay` forces peer connections through it.
 
 In the dev server, `?seed=5000` loads a reproducible 5,000-shape board, and `paint.renderer.stats` in the console reports draws, rasterized tiles, and cached tile bytes.
 
