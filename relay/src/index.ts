@@ -3,17 +3,25 @@
 // Protocol: JSON text frames over one hibernating WebSocket per client. Blobs are base64.
 //   client → relay   {type: "hello", after}       entries with seq > after, then synced
 //                    {type: "append", blob}       store, ack, forward to the room's other sockets
-//                    {type: "snapshot", upto, blob}  store, delete entries with seq <= upto, ack
+//                    {type: "part", index, blob}  stage one part of a snapshot for this socket
+//                    {type: "snapshot", upto, blob, parts?}  store the `parts` staged parts and
+//                                                 the blob, delete entries with seq <= upto, ack
 //                    {type: "presence", blob}     set this socket's presence; never answered
 //   relay → client   {type: "entry", seq, blob}
 //                    {type: "synced", head, caps}  head < after means the log was reset (expired)
 //                    {type: "ack", seq}
+//                    {type: "staged"}             a part is staged
 //                    {type: "error", code}
 //                    {type: "presence", from, blob?}  a socket's presence; no blob: it is gone
-// Every request gets exactly one ack, synced, or error, in request order. Presence is not a
+// Every request gets exactly one ack, synced, staged, or error, in request order. Presence is not a
 // request: the relay holds each socket's latest blob in its hibernation attachment (no storage),
 // forwards it, replays the others' to a joiner after `synced`, and announces a closed socket.
 // The text frame "ping" is answered with "pong" without waking a hibernating room.
+//
+// A snapshot too large for one blob is staged part by part (index 0 starts over), outside the
+// room's byte count, so compacting needs room only for the result, not for the result beside
+// the entries it replaces. Staged parts are never forwarded, and are dropped when the snapshot
+// is refused or the socket closes. All sockets' staged parts together are capped at MAX_ROOM.
 //
 // GET /turn mints short-lived Cloudflare TURN credentials: {iceServers}.
 
@@ -50,7 +58,8 @@ type Bucket = { tokens: number; at: number };
 type ClientFrame =
   | { type: "hello"; after: number }
   | { type: "append"; blob: string }
-  | { type: "snapshot"; upto: number; blob: string };
+  | { type: "part"; index: number; blob: string }
+  | { type: "snapshot"; upto: number; blob: string; parts: number };
 
 export default {
   async fetch(request, env) {
@@ -150,6 +159,7 @@ export class Room extends DurableObject<Cloudflare.Env> {
   // (10 s in Node and Bun) before its process can exit.
   override webSocketClose(ws: WebSocket, code: number): void {
     this.#gone(ws);
+    this.#unstage(ws);
     try {
       ws.close(code === 1005 || code === 1006 ? 1000 : code);
     } catch {}
@@ -157,6 +167,7 @@ export class Room extends DurableObject<Cloudflare.Env> {
 
   override webSocketError(ws: WebSocket): void {
     this.#gone(ws);
+    this.#unstage(ws);
   }
 
   override async alarm(): Promise<void> {
@@ -189,7 +200,10 @@ export class Room extends DurableObject<Cloudflare.Env> {
     if (blob === undefined) return "bad_request";
     if (blob.byteLength > MAX_BLOB) return "blob_too_large";
     if (request.type === "append") return this.#append(ws, blob, request.blob);
-    return this.#snapshot(ws, request.upto, blob);
+    if (request.type === "part") return this.#stage(ws, request.index, blob);
+    const error = this.#snapshot(ws, request.upto, request.parts, blob);
+    this.#unstage(ws);
+    return error;
   }
 
   #hello(ws: WebSocket, after: number): undefined {
@@ -198,7 +212,7 @@ export class Room extends DurableObject<Cloudflare.Env> {
       after,
     );
     for (const { seq, blob } of rows) send(ws, { type: "entry", seq, blob: encode(blob) });
-    send(ws, { type: "synced", head: this.#head(), caps: ["presence"] });
+    send(ws, { type: "synced", head: this.#head(), caps: ["presence", "parts"] });
     for (const other of this.ctx.getWebSockets()) {
       if (other === ws) continue;
       const { id, presence } = attachment(other);
@@ -242,19 +256,61 @@ export class Room extends DurableObject<Cloudflare.Env> {
     this.#broadcast(ws, JSON.stringify({ type: "entry", seq, blob: base64 }));
   }
 
-  #snapshot(ws: WebSocket, upto: number, blob: Uint8Array): ErrorCode | undefined {
+  /** Stages part `index` of this socket's snapshot; index 0 drops any it staged before. */
+  #stage(ws: WebSocket, index: number, blob: Uint8Array): ErrorCode | undefined {
+    const { id } = attachment(ws);
+    const sql = this.ctx.storage.sql;
+    if (index === 0) {
+      // Also drops parts of sockets whose close went unseen, such as across a restart.
+      const live = this.ctx.getWebSockets().map((other) => attachment(other).id);
+      sql.exec(`DELETE FROM parts WHERE socket NOT IN (${live.map(() => "?").join(",")})`, ...live);
+      sql.exec("DELETE FROM parts WHERE socket = ?", id);
+    }
+    const { count, total } = sql
+      .exec<{ count: number; total: number }>(
+        "SELECT COUNT(*) FILTER (WHERE socket = ?) AS count, COALESCE(SUM(length(blob)), 0) AS total FROM parts",
+        id,
+      )
+      .one();
+    if (index !== count) return "bad_request";
+    if (total + blob.byteLength > MAX_ROOM) {
+      this.#unstage(ws);
+      return "room_full";
+    }
+    sql.exec("INSERT INTO parts (socket, idx, blob) VALUES (?, ?, ?)", id, index, blob.buffer);
+    send(ws, { type: "staged" });
+  }
+
+  #unstage(ws: WebSocket): void {
+    try {
+      this.ctx.storage.sql.exec("DELETE FROM parts WHERE socket = ?", attachment(ws).id);
+    } catch {}
+  }
+
+  #snapshot(ws: WebSocket, upto: number, parts: number, blob: Uint8Array): ErrorCode | undefined {
     if (upto > this.#head()) return "bad_request";
-    const freed = this.ctx.storage.sql
+    const sql = this.ctx.storage.sql;
+    const staged = sql
+      .exec<{ blob: ArrayBuffer }>(
+        "SELECT blob FROM parts WHERE socket = ? ORDER BY idx",
+        attachment(ws).id,
+      )
+      .toArray()
+      .map((row) => row.blob);
+    if (staged.length !== parts) return "bad_request";
+    const freed = sql
       .exec<{ n: number }>(
         "SELECT COALESCE(SUM(length(blob)), 0) AS n FROM entries WHERE seq <= ?",
         upto,
       )
       .one().n;
-    const size = this.#size() - freed + blob.byteLength;
+    const added = staged.reduce((n, part) => n + part.byteLength, blob.byteLength);
+    const size = this.#size() - freed + added;
     if (size > MAX_ROOM) return "room_full";
     const seq = this.ctx.storage.transactionSync(() => {
+      for (const part of staged) this.#insert(new Uint8Array(part));
       const seq = this.#insert(blob);
-      this.ctx.storage.sql.exec("DELETE FROM entries WHERE seq <= ?", upto);
+      sql.exec("DELETE FROM entries WHERE seq <= ?", upto);
       return seq;
     });
     this.#bytes = size;
@@ -277,6 +333,9 @@ export class Room extends DurableObject<Cloudflare.Env> {
   #createSchema(): void {
     this.ctx.storage.sql.exec(
       "CREATE TABLE IF NOT EXISTS entries (seq INTEGER PRIMARY KEY, ts INTEGER NOT NULL, blob BLOB NOT NULL)",
+    );
+    this.ctx.storage.sql.exec(
+      "CREATE TABLE IF NOT EXISTS parts (socket TEXT NOT NULL, idx INTEGER NOT NULL, blob BLOB NOT NULL, PRIMARY KEY (socket, idx))",
     );
   }
 
@@ -319,10 +378,14 @@ function parse(message: string): ClientFrame | undefined {
     return undefined;
   }
   if (typeof value !== "object" || value === null) return undefined;
-  const { type, after, upto, blob } = value as Record<string, unknown>;
+  const { type, after, upto, blob, index, parts } = value as Record<string, unknown>;
   if (type === "hello" && isSeq(after)) return { type, after };
   if (type === "append" && typeof blob === "string") return { type, blob };
-  if (type === "snapshot" && isSeq(upto) && typeof blob === "string") return { type, upto, blob };
+  if (type === "part" && isSeq(index) && typeof blob === "string") return { type, index, blob };
+  if (type === "snapshot" && isSeq(upto) && typeof blob === "string") {
+    if (parts !== undefined && !isSeq(parts)) return undefined;
+    return { type, upto, blob, parts: parts ?? 0 };
+  }
   return undefined;
 }
 

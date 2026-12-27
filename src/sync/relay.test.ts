@@ -22,9 +22,14 @@ class FakeRelay {
   up = true;
   /** Refuses appends with `room_full`. */
   full = false;
+  /** Refuses snapshots with `room_full`, counting them. */
+  fullSnapshots = false;
+  refusedSnapshots = 0;
+  /** Each socket's staged snapshot parts. */
+  staged = new Map<FakeSocket, string[]>();
   hellos = 0;
   sockets = new Set<FakeSocket>();
-  /** Advertises the presence capability; an older relay refuses presence frames. */
+  /** Advertises the presence and parts capabilities; an older relay refuses those frames. */
   caps = true;
   /** Presence frames received, and each socket's latest blob. */
   presenceFrames = 0;
@@ -60,7 +65,11 @@ class FakeRelay {
         this.served++;
         reply({ type: "entry", seq, blob });
       }
-      reply({ type: "synced", head: this.head(), ...(this.caps ? { caps: ["presence"] } : {}) });
+      reply({
+        type: "synced",
+        head: this.head(),
+        ...(this.caps ? { caps: ["presence", "parts"] } : {}),
+      });
       for (const [other, blob] of this.presences) {
         if (other !== from) reply({ type: "presence", from: other.id, blob });
       }
@@ -73,10 +82,26 @@ class FakeRelay {
       return this.broadcast(from, { type: "presence", from: from.id, blob: frame.blob });
     }
     if (atob(frame.blob).length > MAX_BLOB) return reply({ type: "error", code: "blob_too_large" });
-    if (this.full) return reply({ type: "error", code: "room_full" });
-    if (frame.type === "snapshot" && frame.upto > this.head()) {
-      return reply({ type: "error", code: "bad_request" });
+    if (frame.type === "part") {
+      if (!this.caps) return reply({ type: "error", code: "bad_request" });
+      const parts = frame.index === 0 ? [] : (this.staged.get(from) ?? []);
+      if (frame.index !== parts.length) return reply({ type: "error", code: "bad_request" });
+      this.staged.set(from, [...parts, frame.blob]);
+      return reply({ type: "staged" });
     }
+    if (frame.type === "snapshot") {
+      const parts = this.staged.get(from) ?? [];
+      this.staged.delete(from);
+      if (frame.upto > this.head() || parts.length !== (frame.parts ?? 0)) {
+        return reply({ type: "error", code: "bad_request" });
+      }
+      if (this.full || this.fullSnapshots) {
+        this.refusedSnapshots++;
+        return reply({ type: "error", code: "room_full" });
+      }
+      for (const blob of parts) this.log.push({ seq: ++this.last, blob });
+    }
+    if (this.full) return reply({ type: "error", code: "room_full" });
     const seq = ++this.last;
     this.log.push({ seq, blob: frame.blob });
     if (frame.type === "snapshot") {
@@ -95,6 +120,7 @@ class FakeRelay {
 
   closed(socket: FakeSocket) {
     this.sockets.delete(socket);
+    this.staged.delete(socket);
     if (this.presences.delete(socket))
       this.broadcast(socket, { type: "presence", from: socket.id });
   }
@@ -174,6 +200,7 @@ async function client(
     compactAt?: number;
     readOnly?: boolean;
     onPresence?: (from: string, presence: RelayPresence | undefined) => void;
+    onRoomFull?: () => void;
   } = {},
 ) {
   keys ??= await relayKeys("room-under-test");
@@ -188,6 +215,7 @@ async function client(
     compactAt: { entries: options.compactAt ?? 1e9, bytes: 1e12 },
     readOnly: options.readOnly ?? false,
     onPresence: options.onPresence,
+    onRoomFull: options.onRoomFull,
   });
   relays.push(handle);
   await until(() => handle.up);
@@ -431,6 +459,30 @@ describe("relay compaction", () => {
     const b = await joiner(relay);
     expect(ids(b)).toEqual(["big"]);
     expect(b.get("big")?.text).toHaveLength(MAX_BLOB * 2);
+  });
+
+  test("a refused compaction leaves no parts, refuses no edit, and is not reported", async () => {
+    const relay = new FakeRelay();
+    relay.fullSnapshots = true;
+    let full = 0;
+    const a = await client(relay, { compactAt: 2, onRoomFull: () => full++ });
+    a.doc.add({ ...rect("big"), type: "text", text: "x".repeat(MAX_BLOB * 2) });
+    await until(() => relay.refusedSnapshots === 1, 5000);
+    const entries = relay.log.length;
+    a.doc.add(rect("next"));
+    await a.relay.flush(5000);
+    await a.relay.idle(5000);
+
+    // The next edit reached the log; no snapshot part (kind 1) did.
+    expect(relay.log).toHaveLength(entries + 1);
+    const kinds = await Promise.all(
+      relay.log.map(async (e) => (await unseal(keys, Uint8Array.fromBase64(e.blob)))[0]),
+    );
+    expect(kinds).not.toContain(1);
+    expect(relay.refusedSnapshots).toBe(1);
+    expect(relay.staged.size).toBe(0);
+    expect(full).toBe(0);
+    expect(ids(await joiner(relay))).toEqual(["big", "next"]);
   });
 
   test("entries from other clients after a compaction count toward the next", async () => {
