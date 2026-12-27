@@ -1,10 +1,10 @@
 ---
 id: PAINT-48
 title: Stop writing meta.v on every page load
-status: todo
+status: done
 labels: [sync, relay, perf]
 created: 2026-12-26T22:47:36Z
-updated: 2026-12-26T23:02:51Z
+updated: 2026-12-27T00:30:49Z
 ---
 
 `new PaintDoc()` writes `meta.v` whenever the Y.Doc has none (`src/doc.ts`, constructor). The app constructs the document before IndexedDB or any peer has delivered state, on a fresh Y.Doc with a new random client id, so every page load of every room makes one local edit.
@@ -24,11 +24,16 @@ PAINT-44 keeps headless sessions from sending it (they sync before constructing 
 
 ## Acceptance criteria
 
-- [ ] Constructing a PaintDoc over an empty or a populated Y.Doc produces no Yjs update; the first local edit writes meta.v once, outside the undo stack, so undoing that edit leaves meta.v set. Verify: mise exec -- bun test src/doc.test.ts
-- [ ] A relay client whose document was opened and never edited appends nothing after synced. Verify: mise exec -- bun test src/sync/relay.test.ts
+- [x] Constructing a PaintDoc over an empty or a populated Y.Doc produces no Yjs update; the first local edit writes meta.v once, outside the undo stack, so undoing that edit leaves meta.v set. Verify: mise exec -- bun test src/doc.test.ts
+  Evidence: ran e2aebf202125: mise exec -- bun test src/doc.test.ts
+- [x] A relay client whose document was opened and never edited appends nothing after synced. Verify: mise exec -- bun test src/sync/relay.test.ts
+  Evidence: ran e2aebf202125: mise exec -- bun test src/sync/relay.test.ts
 
 ## Definition of done
 
-- [ ] task ci passes on the final commit
-- [ ] Every checked acceptance criterion has recorded verification evidence
-- [ ] No test was deleted, skipped, or weakened
+- [x] task ci passes on the final commit
+  Evidence: ran f1b90ee90853: mise exec -- task ci
+- [x] Every checked acceptance criterion has recorded verification evidence
+  Evidence: ran e2aebf202125: sh -c 'mise exec backlog -- bl proof PAINT-48 --json | jq -e '\''[.data.entries[] | select(.list=="criteria")] | length > 0 and all(.checked and .proof.kind=="ran" and .proof.state=="current")'\'''
+- [x] No test was deleted, skipped, or weakened
+  Evidence: ran e2aebf202125: sh -c '! git diff main...HEAD -- '\''*.test.ts'\'' | grep -nE '\''^-[^-]|\.(skip|only|todo)\('\'''
