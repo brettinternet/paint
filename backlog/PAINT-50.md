@@ -6,7 +6,7 @@ labels: [deploy, tooling, docs]
 milestone: m-8
 blocked_by: [PAINT-44]
 created: 2026-12-26T23:02:46Z
-updated: 2026-12-26T23:02:46Z
+updated: 2026-12-27T00:12:40Z
 ---
 
 Make the headless agent package (PAINT-44, `packages/agent/`) publishable: a license, the public package metadata, and a release workflow. The first publication itself needs the owner's npm account and is PAINT-51.
@@ -22,7 +22,7 @@ The first checklist entry is a decision only the owner can make, so this item wa
 
 ## Acceptance criteria
 
-- [ ] Human: Choose the license for this repository and the published package (there is no LICENSE file today) and confirm the npm name. Options: MIT (recommended: permissive, and it matches Yjs and the BSD-2-Clause font), Apache-2.0, or keep the package unpublished (then cancel this item and PAINT-51). Record the license and the name (default @brettinternet/paint) as the evidence of this entry. Expected: this entry is checked with both recorded.
+- [ ] Human: Confirm the npm name @brettinternet/paint (or give another), or decide to keep the package unpublished (then cancel this item and PAINT-51). The license is decided: MIT (owner, 2026-12-26). Record the name as the evidence of this entry. Expected: this entry is checked with the name recorded.
 - [ ] LICENSE exists at the repository root and in packages/agent, both package.json files carry the license field, and the package is no longer private, with publishConfig.access public and the exact repository URL. Verify: sh -c "test -f LICENSE && cd packages/agent && npm pack --dry-run"
 - [ ] .github/workflows/agent.yml publishes packages/agent on agent-v* tags with npm trusted publishing (id-token: write, no token secret), only after task agent:test and task agent:build pass and the tag matches the package version, with actions pinned by SHA. Verify: sh -c "rg -n \"id-token: write\" .github/workflows/agent.yml && mise exec -- task ci"
 - [ ] README.md documents the npx form of the CLI and MCP configuration and how to cut a release. Verify: rg -n "npx -y" README.md
