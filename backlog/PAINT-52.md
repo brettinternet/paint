@@ -1,10 +1,10 @@
 ---
 id: PAINT-52
 title: Check whether rooms past half the byte cap can still compact
-status: draft
+status: todo
 labels: [relay, sync]
 created: 2026-12-26T23:02:46Z
-updated: 2026-12-26T23:02:46Z
+updated: 2026-12-27T03:14:12Z
 ---
 
 Derived from reading the code while refining PAINT-44 and PAINT-49; not reproduced. Reproduce it first, and cancel this item if it does not hold.
