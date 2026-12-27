@@ -1,12 +1,12 @@
 ---
 id: PAINT-45
 title: Relay presence for headless agents
-status: todo
+status: done
 labels: [relay, sync, ui]
 milestone: m-8
 blocked_by: [PAINT-44, PAINT-43]
 created: 2026-12-26T22:19:56Z
-updated: 2026-12-26T23:02:46Z
+updated: 2026-12-27T02:01:22Z
 ---
 
 Make a headless agent (PAINT-44) a visible participant: it appears in the People list with its name, color, and agent marker (PAINT-43), with a cursor where it is working and an optional status bubble. Without this an independent actor is a ghost: shapes appear from nobody, and a person alone with an agent is told "Only you are here".
@@ -68,16 +68,26 @@ Browsers publishing their own presence to the relay so a headless agent can see 
 
 ## Acceptance criteria
 
-- [ ] The relay stores a socket's presence blob only in its hibernation attachment (no SQLite row, seq, or room-byte change), forwards it to the other sockets with from, replays every stored presence to a joiner after synced, sends gone when the socket closes, keeps it across hibernation, and advertises caps: ["presence"] in synced. Verify: mise exec -- task relay:test
-- [ ] A presence frame never produces ack, error, or rate_limited: oversized, invalid, and over-rate frames are dropped silently, appends sent around presence frames are still acknowledged in order, presence does not spend the shared rate bucket, and an exhausted shared bucket does not block presence. Verify: mise exec -- task relay:test
-- [ ] The client seals presence under the room key with its own additional data (a log blob does not open as presence, nor presence as a log entry), sends it only to a relay that advertised the capability, resends it after a reconnect, reports peers gone when its socket drops, and ignores payloads that fail validation. Verify: mise exec -- bun test src/sync/relay.test.ts
-- [ ] In the browser a relay participant appears in people() with name, color, the agent flag, cursor, view, and chat, is counted in the title count and the connection state (connected, not alone), and disappears on gone; a status shows once, is not refreshed by a later cursor-only payload, and expires after CHAT_MS. Verify: mise exec -- bun test src/sync/presence.test.ts src/sync/connection.test.ts
-- [ ] paint mcp publishes agent: true presence with the configured name and color for each open room; its cursor moves to the center of an apply_ops or import_archive result and stays put after a background-only batch, undo, or an out-of-range center; set_presence works, and a status leaves the relay's stored payload after CHAT_MS; one-shot CLI commands send no presence frame. Verify: mise exec -- task agent:test
-- [ ] In a live Chromium tab, a connected paint mcp session shows as a second person with the bot icon in the People list and a cursor at its last edit, and is removed when the process ends. Verify: mise exec -- task device:check -- headless
-- [ ] SPEC.md documents the presence frames, their free-plan cost, and the Networking exception; README.md documents the agent identity settings. Verify: rg -n "presence" SPEC.md README.md
+- [x] The relay stores a socket's presence blob only in its hibernation attachment (no SQLite row, seq, or room-byte change), forwards it to the other sockets with from, replays every stored presence to a joiner after synced, sends gone when the socket closes, keeps it across hibernation, and advertises caps: ["presence"] in synced. Verify: mise exec -- task relay:test
+  Evidence: ran a0b00ddeebd6: mise exec -- task relay:test
+- [x] A presence frame never produces ack, error, or rate_limited: oversized, invalid, and over-rate frames are dropped silently, appends sent around presence frames are still acknowledged in order, presence does not spend the shared rate bucket, and an exhausted shared bucket does not block presence. Verify: mise exec -- task relay:test
+  Evidence: ran a0b00ddeebd6: mise exec -- task relay:test
+- [x] The client seals presence under the room key with its own additional data (a log blob does not open as presence, nor presence as a log entry), sends it only to a relay that advertised the capability, resends it after a reconnect, reports peers gone when its socket drops, and ignores payloads that fail validation. Verify: mise exec -- bun test src/sync/relay.test.ts
+  Evidence: ran a0b00ddeebd6: mise exec -- bun test src/sync/relay.test.ts
+- [x] In the browser a relay participant appears in people() with name, color, the agent flag, cursor, view, and chat, is counted in the title count and the connection state (connected, not alone), and disappears on gone; a status shows once, is not refreshed by a later cursor-only payload, and expires after CHAT_MS. Verify: mise exec -- bun test src/sync/presence.test.ts src/sync/connection.test.ts
+  Evidence: ran a0b00ddeebd6: mise exec -- bun test src/sync/presence.test.ts src/sync/connection.test.ts
+- [x] paint mcp publishes agent: true presence with the configured name and color for each open room; its cursor moves to the center of an apply_ops or import_archive result and stays put after a background-only batch, undo, or an out-of-range center; set_presence works, and a status leaves the relay's stored payload after CHAT_MS; one-shot CLI commands send no presence frame. Verify: mise exec -- task agent:test
+  Evidence: ran a0b00ddeebd6: mise exec -- task agent:test
+- [x] In a live Chromium tab, a connected paint mcp session shows as a second person with the bot icon in the People list and a cursor at its last edit, and is removed when the process ends. Verify: mise exec -- task device:check -- headless
+  Evidence: ran a0b00ddeebd6: mise exec -- task device:check -- headless
+- [x] SPEC.md documents the presence frames, their free-plan cost, and the Networking exception; README.md documents the agent identity settings. Verify: rg -n "presence" SPEC.md README.md
+  Evidence: ran a0b00ddeebd6: rg -n presence SPEC.md README.md
 
 ## Definition of done
 
-- [ ] task ci passes on the final commit
-- [ ] Every checked acceptance criterion has recorded verification evidence
-- [ ] No test was deleted, skipped, or weakened
+- [x] task ci passes on the final commit
+  Evidence: ran a0b00ddeebd6: mise exec -- task ci
+- [x] Every checked acceptance criterion has recorded verification evidence
+  Evidence: ran a0b00ddeebd6: sh -c 'bl proof PAINT-45 --json | jq -e "[.data.entries[] | select(.list==\"criteria\")] | length > 0 and all(.checked and .proof.kind==\"ran\" and .proof.state==\"current\")"'
+- [x] No test was deleted, skipped, or weakened
+  Evidence: claimed a0b00ddeebd6: Verify: PASS @ 3c5f827; rebased unchanged to a0b00dd (all replaced test assertions are equal or stricter; no deletions, skips, or .only)
