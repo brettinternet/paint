@@ -1,9 +1,18 @@
+import { hostname } from "node:os";
 import * as Y from "yjs";
+import { colorName, parseColor } from "../../../src/agent/common";
 import { callTool, TOOLS, type ToolResult } from "../../../src/agent/tools";
 import { type Author, PaintDoc, parseAuthor } from "../../../src/doc";
+import type { Bounds } from "../../../src/raster/shape";
 import { formatHash, isLobby, isRoomId, parseHash } from "../../../src/room";
-import type { RelayPresence } from "../../../src/sync/presence";
-import { openRelay, RelayError, relayKeys } from "../../../src/sync/relay";
+import { identityOf, PERSON_COLORS, point, type RelayPresence } from "../../../src/sync/presence";
+import {
+  openRelay,
+  type PresenceTtl,
+  RelayError,
+  relayKeys,
+  toBase64,
+} from "../../../src/sync/relay";
 
 // One room over the encrypted relay, as an independent actor. A session is read-only until its
 // first mutation, and reports a mutation only once the relay stored it.
@@ -91,7 +100,7 @@ export type Session = {
   readonly closed: boolean;
   readonly wrote: boolean;
   /** Publishes this actor's presence in the room (see `Relay.setPresence`). */
-  setPresence(presence: RelayPresence): void;
+  setPresence(presence: RelayPresence, ttl?: PresenceTtl): Promise<void>;
   /** Calls `fn` for each change another actor makes. */
   onChange(fn: (change: Change) => void): () => void;
   /**
@@ -108,6 +117,58 @@ export const AGENT_AUTHOR: Author = parseAuthor({
   name: process.env.PAINT_AGENT_NAME,
   agent: true,
 }) ?? { name: "Agent", agent: true };
+
+export const PERSON_COLOR_NAMES = PERSON_COLORS.map((c) => colorName(c) as string);
+
+/** A palette color name or index a person can be, else undefined. */
+export function personColor(value: unknown): number | undefined {
+  const index = parseColor(typeof value === "string" && /^\d+$/.test(value) ? +value : value);
+  return index !== undefined && PERSON_COLORS.includes(index) ? index : undefined;
+}
+
+/**
+ * How people in a room see this process: PAINT_AGENT_NAME, else "Agent", and PAINT_AGENT_COLOR,
+ * else a color picked by name so each of its commands looks the same.
+ */
+export function agentIdentity(): { name: string; color: number } {
+  const name =
+    identityOf({ name: process.env.PAINT_AGENT_NAME, color: PERSON_COLORS[0] })?.name ?? "Agent";
+  const configured = process.env.PAINT_AGENT_COLOR;
+  const color = personColor(configured);
+  if (configured && color === undefined) {
+    process.stderr.write(
+      `painternet: PAINT_AGENT_COLOR must be one of ${PERSON_COLOR_NAMES.join(", ")}\n`,
+    );
+  }
+  // FNV-1a: stable across processes and hosts.
+  let hash = 0x811c9dc5;
+  for (const char of name) hash = Math.imul(hash ^ (char.codePointAt(0) as number), 0x01000193);
+  return { name, color: color ?? (PERSON_COLORS[(hash >>> 0) % PERSON_COLORS.length] as number) };
+}
+
+/**
+ * The presence slot this agent takes in room `id`, the same across its one-shot commands:
+ * PAINT_AGENT_ID, else its host, name, and color. Hashed with the room id, so the relay can
+ * neither read it nor link the agent across rooms.
+ */
+export async function actorKey(id: string, identity: { name: string; color: number }) {
+  const agent = process.env.PAINT_AGENT_ID || `${hostname()}\0${identity.name}\0${identity.color}`;
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${id}\0${agent}`));
+  return toBase64(new Uint8Array(digest)).replaceAll("+", "-").replaceAll("/", "_").slice(0, 22);
+}
+
+/** The center of `bounds`, if a cursor can show there. */
+function center(bounds: Bounds | null | undefined): [number, number] | undefined {
+  return bounds ? point([(bounds.x0 + bounds.x1) / 2, (bounds.y0 + bounds.y1) / 2]) : undefined;
+}
+
+/** Where mutating tool `name` worked, by its result `value`: a cursor shows there. */
+export function workedAt(name: string, value: unknown): [number, number] | undefined {
+  const result = value as { affectedBounds?: Bounds | null; bounds?: Bounds | null };
+  if (name === "apply_ops") return center(result.affectedBounds);
+  if (name === "import_archive") return center(result.bounds);
+  return undefined;
+}
 
 /** Runs canonical tool `name`; a mutating one through `write`, so success means stored. */
 export function runTool(
@@ -171,8 +232,8 @@ export async function openSession(id: string): Promise<Session> {
     get wrote() {
       return wrote;
     },
-    setPresence(presence) {
-      if (!closed) relay.setPresence(presence);
+    async setPresence(presence, ttl) {
+      if (!closed) await relay.setPresence(presence, ttl);
     },
     onChange(fn) {
       const offShapes = doc.subscribe(({ added, changed, removed, local }) => {

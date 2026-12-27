@@ -6,10 +6,9 @@ import {
   type Tool,
 } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
-import { colorName, parseColor } from "../../../src/agent/common";
+import { colorName } from "../../../src/agent/common";
 import { TOOLS } from "../../../src/agent/tools";
 import { type Author, MAX_NAME } from "../../../src/doc";
-import type { Bounds } from "../../../src/raster/shape";
 import { newRoomId } from "../../../src/room";
 import {
   CHAT_MS,
@@ -24,14 +23,18 @@ import {
 import { toBase64 } from "../../../src/sync/relay";
 import pkg from "../package.json" with { type: "json" };
 import {
+  agentIdentity,
   type Change,
   Changes,
   openSession,
+  PERSON_COLOR_NAMES,
   parseRoom,
+  personColor,
   Refusal,
   roomUrl,
   runTool,
   type Session,
+  workedAt,
 } from "./session";
 
 // `paint mcp`: the canonical tools over stdio, each with an optional room, plus create_room,
@@ -48,28 +51,6 @@ const room = {
   type: "string",
   description: "room link or id; defaults to PAINT_ROOM",
 };
-
-const PERSON_COLOR_NAMES = PERSON_COLORS.map((c) => colorName(c) as string);
-
-/** A palette color name or index a person can be, else undefined. */
-function personColor(value: unknown): number | undefined {
-  const index = parseColor(typeof value === "string" && /^\d+$/.test(value) ? +value : value);
-  return index !== undefined && PERSON_COLORS.includes(index) ? index : undefined;
-}
-
-/** This process's name and color: PAINT_AGENT_NAME and PAINT_AGENT_COLOR, else defaults. */
-function agentIdentity(): { name: string; color: number } {
-  const name = identityOf({ name: process.env.PAINT_AGENT_NAME, color: PERSON_COLORS[0] })?.name;
-  const configured = process.env.PAINT_AGENT_COLOR;
-  let color = personColor(configured);
-  if (configured && color === undefined) {
-    process.stderr.write(
-      `paint mcp: PAINT_AGENT_COLOR must be one of ${PERSON_COLOR_NAMES.join(", ")}\n`,
-    );
-  }
-  color ??= PERSON_COLORS[Math.floor(Math.random() * PERSON_COLORS.length)] as number;
-  return { name: name ?? "Agent", color };
-}
 
 const schemaOf = (name: string) =>
   TOOLS.find((t) => t.name === name)?.inputSchema as unknown as { properties: JSONObject };
@@ -138,11 +119,6 @@ type Timeout = ReturnType<typeof setTimeout>;
 /** How this agent appears in one room; kept across that room's sessions. */
 type Look = RelayPresence & { chatTimer?: Timeout };
 
-/** The center of `bounds`, if a cursor can show there. */
-function center(bounds: Bounds | null | undefined): [number, number] | undefined {
-  return bounds ? point([(bounds.x0 + bounds.x1) / 2, (bounds.y0 + bounds.y1) / 2]) : undefined;
-}
-
 const text = (value: unknown): CallToolResult => ({
   content: [{ type: "text", text: JSON.stringify(value) }],
 });
@@ -190,7 +166,7 @@ export async function serveMcp(): Promise<void> {
   const open = async (id: string): Promise<Entry> => {
     const session = await openSession(id);
     const { chatTimer: _, ...presence } = lookOf(id);
-    session.setPresence(presence);
+    void session.setPresence(presence);
     const entry: Entry = { session, changes: new Changes(), wake: new Set() };
     session.onChange((change: Change) => {
       entry.changes.add(change);
@@ -292,13 +268,7 @@ export async function serveMcp(): Promise<void> {
 
   /** Moves the cursor and view to where a mutation worked; they stay put when it has no center. */
   const moveTo = (id: string, tool: string, value: unknown) => {
-    const result = value as { affectedBounds?: Bounds | null; bounds?: Bounds | null };
-    const at =
-      tool === "apply_ops"
-        ? center(result.affectedBounds)
-        : tool === "import_archive"
-          ? center(result.bounds)
-          : undefined;
+    const at = workedAt(tool, value);
     if (!at) return;
     const look = lookOf(id);
     look.cursor = at;

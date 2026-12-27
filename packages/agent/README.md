@@ -30,7 +30,7 @@ MCP client configuration:
 }
 ```
 
-`painternet mcp` shows itself to people in the room with a bot icon and a cursor at its last edit. `PAINT_AGENT_NAME` (default "Agent") and `PAINT_AGENT_COLOR` (a color name such as `Teal`, or its palette index; default random) set how it appears; the `set_presence` tool changes its name, color, cursor, or a status shown beside the cursor for 5 seconds.
+The agent shows itself to people in the room with a bot icon. `PAINT_AGENT_NAME` (default "Agent") and `PAINT_AGENT_COLOR` (a color name such as `Teal`, or its palette index; default picked by name) set how it appears. `painternet mcp` stays while its session is open, with a cursor at its last edit; the `set_presence` tool changes its name, color, cursor, or a status shown beside the cursor for 5 seconds. Each one-shot command shows it for 45 seconds after it exits, with a short status and, after `apply` or `import`, a cursor at the edit; consecutive commands with the same name and color (or `PAINT_AGENT_ID`) update one entry. `PAINT_AGENT_PRESENCE=0` turns that off.
 
 The link is the room's only key: giving it to an agent gives the room to the agent and to its model provider.
 

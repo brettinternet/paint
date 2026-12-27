@@ -1,5 +1,5 @@
 import * as Y from "yjs";
-import { MAX_BLOB, MAX_PRESENCE, MAX_ROOM } from "../../relay/src/limits";
+import { MAX_BLOB, MAX_PRESENCE, MAX_PRESENCE_TTL, MAX_ROOM } from "../../relay/src/limits";
 import type { RoomStore } from "../persist";
 import { deriveBits, deriveName } from "../room";
 import { identityOf, point, type RelayPresence } from "./presence";
@@ -17,6 +17,8 @@ import { identityOf, point, type RelayPresence } from "./presence";
 //
 // Presence (a headless agent's name, cursor, and status) is a separate frame the relay holds per
 // socket: one sealed JSON payload with its own additional data, so neither kind opens as the other.
+// Presence with a TTL (relay capability `presence-ttl`) outlives its socket, so a one-shot client
+// shows briefly after it exits; receivers drop it when its ttlMs runs out.
 
 const UPDATE = 0;
 const SNAPSHOT = 1;
@@ -236,7 +238,10 @@ type Frame =
   | { type: "ack"; seq: number }
   | { type: "staged" }
   | { type: "error"; code: string }
-  | { type: "presence"; from: unknown; blob?: unknown };
+  | { type: "presence"; from: unknown; blob?: unknown; ttlMs?: unknown };
+
+/** Presence that outlives its socket for `ttlMs`, in the slot `actor` names across sockets. */
+export type PresenceTtl = { ttlMs: number; actor?: string };
 
 /** `value` as a presence payload, or undefined when any field is invalid. */
 export function presenceOf(value: unknown): RelayPresence | undefined {
@@ -297,10 +302,11 @@ export type Relay = {
   /** Lifts `readOnly` and re-checks the log at once. */
   enableWrites(): void;
   /**
-   * Publishes this client's presence once synced, if the relay advertised the capability: at
-   * most once a second (the latest wins), and again on every new socket.
+   * Publishes this client's presence once synced, if the relay advertised the capability (with
+   * `ttl`, `presence-ttl`): at most once a second (the latest wins), and again on every new
+   * socket. Resolves once it went out, or will not go out on this socket.
    */
-  setPresence(presence: RelayPresence): void;
+  setPresence(presence: RelayPresence, ttl?: PresenceTtl): Promise<void>;
   /**
    * Resolves once the relay acknowledged appends covering what the document holds now, riding
    * through reconnects. Does not wait for compaction. Rejects with `RelayError("room_full")`,
@@ -357,14 +363,20 @@ export async function openRelay(options: RelayOptions): Promise<Relay> {
   let pingTimer: ReturnType<typeof setTimeout> | undefined;
   let writable = !options.readOnly;
   let presence: RelayPresence | undefined;
-  /** This socket's relay understands presence frames. */
+  let presenceTtl: PresenceTtl | undefined;
+  /** `setPresence` calls waiting for the next publish. */
+  let presenceWaiters: (() => void)[] = [];
+  /** This socket's relay understands presence frames, and ones with a TTL. */
   let presenceCap = false;
+  let presenceTtlCap = false;
   /** This socket's relay stages snapshot parts. */
   let partsCap = false;
   let presenceAt = Number.NEGATIVE_INFINITY;
   let presenceTimer: ReturnType<typeof setTimeout> | undefined;
   /** Sockets whose presence was reported, by `from`. */
   const present = new Set<string>();
+  /** Expiry of reported presence that came with a TTL, by `from`. */
+  const expiries = new Map<string, ReturnType<typeof setTimeout>>();
   let markReady = ignore;
   let failReady: (error: Error) => void = ignore;
   const ready = new Promise<void>((resolve, reject) => {
@@ -598,9 +610,15 @@ export async function openRelay(options: RelayOptions): Promise<Relay> {
     apply(concat(group.parts));
   };
 
+  const settlePresence = () => {
+    for (const resolve of presenceWaiters.splice(0)) resolve();
+  };
+
   const publish = () => {
     const socket = ws;
-    if (!presence || !synced || !presenceCap || !socket || presenceTimer) return;
+    if (presenceTimer) return;
+    const able = presenceTtl ? presenceTtlCap : presenceCap;
+    if (!presence || !synced || !able || !socket) return settlePresence();
     const wait = presenceAt + PRESENCE_GAP_MS - Date.now();
     if (wait > 0) {
       presenceTimer = setTimeout(() => {
@@ -610,22 +628,32 @@ export async function openRelay(options: RelayOptions): Promise<Relay> {
       return;
     }
     presenceAt = Date.now();
+    const waiters = presenceWaiters;
+    presenceWaiters = [];
+    const ttl = presenceTtl;
     const plaintext = new TextEncoder().encode(JSON.stringify(presence));
     seal(keys, plaintext, "presence")
       .then((sealed) => {
         // The relay would drop a larger blob, or take its longer frame for a request and answer it.
         if (ws !== socket || socket.readyState !== OPEN || sealed.length > MAX_PRESENCE) return;
-        socket.send(JSON.stringify({ type: "presence", blob: toBase64(sealed) }));
+        socket.send(JSON.stringify({ type: "presence", blob: toBase64(sealed), ...ttl }));
       })
-      .catch(ignore);
+      .catch(ignore)
+      .finally(() => {
+        for (const resolve of waiters) resolve();
+      });
   };
 
-  const receivePresence = async (from: unknown, blob: unknown) => {
+  const forget = (from: string) => {
+    clearTimeout(expiries.get(from));
+    expiries.delete(from);
+    if (present.delete(from)) options.onPresence?.(from, undefined);
+  };
+
+  const receivePresence = async (from: unknown, blob: unknown, ttlMs: unknown) => {
+    const socket = ws;
     if (typeof from !== "string") return;
-    if (blob === undefined) {
-      if (present.delete(from)) options.onPresence?.(from, undefined);
-      return;
-    }
+    if (blob === undefined) return forget(from);
     if (typeof blob !== "string") return;
     let value: RelayPresence | undefined;
     try {
@@ -634,7 +662,16 @@ export async function openRelay(options: RelayOptions): Promise<Relay> {
     } catch {
       // Not ours, tampered with, or not JSON: ignore it.
     }
-    if (!value) return;
+    // The socket dropped while this opened: its drop reported everyone gone.
+    if (!value || ws !== socket) return;
+    clearTimeout(expiries.get(from));
+    expiries.delete(from);
+    if (typeof ttlMs === "number" && ttlMs > 0) {
+      expiries.set(
+        from,
+        setTimeout(() => forget(from), Math.min(ttlMs, MAX_PRESENCE_TTL)),
+      );
+    }
     present.add(from);
     options.onPresence?.(from, value);
   };
@@ -652,7 +689,7 @@ export async function openRelay(options: RelayOptions): Promise<Relay> {
       return;
     }
     if (frame.type === "presence") {
-      await receivePresence(frame.from, frame.blob);
+      await receivePresence(frame.from, frame.blob, frame.ttlMs);
     } else if (frame.type === "entry") {
       await entry(frame.seq, frame.blob);
       if (synced) void pump();
@@ -683,6 +720,7 @@ export async function openRelay(options: RelayOptions): Promise<Relay> {
       recheck = true;
       const caps = Array.isArray(frame.caps) ? frame.caps : [];
       presenceCap = caps.includes("presence");
+      presenceTtlCap = caps.includes("presence-ttl");
       partsCap = caps.includes("parts");
       markReady();
       options.changed?.();
@@ -704,7 +742,11 @@ export async function openRelay(options: RelayOptions): Promise<Relay> {
     presenceTimer = undefined;
     presenceAt = Number.NEGATIVE_INFINITY;
     presenceCap = false;
+    presenceTtlCap = false;
     partsCap = false;
+    settlePresence();
+    for (const timer of expiries.values()) clearTimeout(timer);
+    expiries.clear();
     for (const from of present) options.onPresence?.(from, undefined);
     present.clear();
     for (const request of pending.splice(0)) request.reject(new Error("closed"));
@@ -790,9 +832,12 @@ export async function openRelay(options: RelayOptions): Promise<Relay> {
       return synced;
     },
     ready,
-    setPresence(next) {
+    setPresence(next, ttl) {
       presence = next;
+      presenceTtl = ttl;
+      const sent = new Promise<void>((resolve) => presenceWaiters.push(resolve));
       publish();
+      return sent;
     },
     enableWrites() {
       if (writable) return;
@@ -831,6 +876,7 @@ export async function openRelay(options: RelayOptions): Promise<Relay> {
       clearTimeout(retryTimer);
       doc.off("update", onUpdate);
       if (ws) drop(ws);
+      settlePresence();
       const error = new Error("closed");
       failReady(error);
       for (const waiter of [...flushes, ...idles]) waiter.reject(error);

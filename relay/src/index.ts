@@ -6,16 +6,21 @@
 //                    {type: "part", index, blob}  stage one part of a snapshot for this socket
 //                    {type: "snapshot", upto, blob, parts?}  store the `parts` staged parts and
 //                                                 the blob, delete entries with seq <= upto, ack
-//                    {type: "presence", blob}     set this socket's presence; never answered
+//                    {type: "presence", blob, ttlMs?, actor?}  set presence; never answered
 //   relay → client   {type: "entry", seq, blob}
 //                    {type: "synced", head, caps}  head < after means the log was reset (expired)
 //                    {type: "ack", seq}
 //                    {type: "staged"}             a part is staged
 //                    {type: "error", code}
-//                    {type: "presence", from, blob?}  a socket's presence; no blob: it is gone
+//                    {type: "presence", from, blob?, ttlMs?}  presence; no blob: it is gone
 // Every request gets exactly one ack, synced, staged, or error, in request order. Presence is not a
 // request: the relay holds each socket's latest blob in its hibernation attachment (no storage),
 // forwards it, replays the others' to a joiner after `synced`, and announces a closed socket.
+// With `ttlMs` (capability `presence-ttl`) presence outlives its socket instead: a one-shot
+// client shows for ttlMs, clamped to 1-60 s, in the slot its `actor` key names (else its own),
+// so its next socket replaces it. The relay holds those in memory only, never announces their
+// end, and replays each with its remaining ttlMs: clients expire them, so a room that hibernates
+// meanwhile need not wake (and forgets them).
 // The text frame "ping" is answered with "pong" without waking a hibernating room.
 //
 // A snapshot too large for one blob is staged part by part (index 0 starts over), outside the
@@ -31,8 +36,11 @@ import {
   MAX_BLOB,
   MAX_PRESENCE,
   MAX_PRESENCE_FRAME,
+  MAX_PRESENCE_TTL,
   MAX_ROOM,
   MAX_SOCKETS,
+  MAX_TTL_PRESENCE,
+  MIN_PRESENCE_TTL,
   PRESENCE_BURST,
   PRESENCE_PER_SECOND,
   RATE_PER_SECOND,
@@ -41,6 +49,8 @@ import {
 // Base64 of a maximal blob plus the JSON envelope; longer frames are rejected before parsing.
 const MAX_FRAME = Math.ceil(MAX_BLOB / 3) * 4 + 256;
 const ROOM_NAME = /^[A-Za-z0-9_-]{16,128}$/;
+const ACTOR = /^[A-Za-z0-9_-]{1,32}$/;
+const CAPS = ["presence", "parts", "presence-ttl"];
 const TURN_TTL_SECONDS = 24 * 60 * 60;
 const TURN_API = "https://rtc.live.cloudflare.com/v1/turn/keys";
 // Browsers block port 53, so those URLs only stall ICE gathering.
@@ -54,6 +64,8 @@ type IceServer = { urls: string | string[]; username?: string; credential?: stri
 /** What a socket keeps across hibernation: a random id and its latest presence blob (base64). */
 type Attachment = { id: string; presence?: string };
 type Bucket = { tokens: number; at: number };
+/** A presence frame's fields, validated later. */
+type PresenceFrame = { blob: unknown; ttlMs: unknown; actor: unknown };
 
 type ClientFrame =
   | { type: "hello"; after: number }
@@ -130,6 +142,8 @@ export class Room extends DurableObject<Cloudflare.Env> {
   #bytes: number | undefined;
   #buckets = new WeakMap<WebSocket, Bucket>();
   #presenceBuckets = new WeakMap<WebSocket, Bucket>();
+  /** Presence that outlives its socket, by `from`. */
+  #ttl = new Map<string, { blob: string; expiresAt: number }>();
 
   constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
     super(ctx, env);
@@ -184,7 +198,7 @@ export class Room extends DurableObject<Cloudflare.Env> {
       const presence = parsePresence(message);
       if (presence !== undefined) {
         try {
-          this.#presence(ws, presence.blob);
+          this.#presence(ws, presence);
         } catch {}
         return undefined;
       }
@@ -212,23 +226,48 @@ export class Room extends DurableObject<Cloudflare.Env> {
       after,
     );
     for (const { seq, blob } of rows) send(ws, { type: "entry", seq, blob: encode(blob) });
-    send(ws, { type: "synced", head: this.#head(), caps: ["presence", "parts"] });
+    send(ws, { type: "synced", head: this.#head(), caps: CAPS });
     for (const other of this.ctx.getWebSockets()) {
       if (other === ws) continue;
       const { id, presence } = attachment(other);
       if (presence !== undefined) send(ws, { type: "presence", from: id, blob: presence });
     }
+    const now = Date.now();
+    this.#prune(now);
+    for (const [from, { blob, expiresAt }] of this.#ttl) {
+      send(ws, { type: "presence", from, blob, ttlMs: expiresAt - now });
+    }
   }
 
-  /** Stores and forwards a presence blob; drops one over its rate, not base64, or too large. */
-  #presence(ws: WebSocket, blob: unknown): void {
+  /**
+   * Stores and forwards a presence blob; drops one over its rate, not base64, too large, with an
+   * invalid ttlMs or actor, or for a new slot when the room holds MAX_TTL_PRESENCE.
+   */
+  #presence(ws: WebSocket, { blob, ttlMs, actor }: PresenceFrame): void {
     if (!this.#take(this.#presenceBuckets, ws, PRESENCE_PER_SECOND, PRESENCE_BURST)) return;
     if (typeof blob !== "string") return;
     const bytes = decode(blob);
     if (bytes === undefined || bytes.byteLength > MAX_PRESENCE) return;
     const { id } = attachment(ws);
-    ws.serializeAttachment({ id, presence: blob } satisfies Attachment);
-    this.#broadcast(ws, JSON.stringify({ type: "presence", from: id, blob }));
+    if (ttlMs === undefined) {
+      ws.serializeAttachment({ id, presence: blob } satisfies Attachment);
+      this.#broadcast(ws, JSON.stringify({ type: "presence", from: id, blob }));
+      return;
+    }
+    if (typeof ttlMs !== "number" || !Number.isFinite(ttlMs)) return;
+    if (actor !== undefined && !(typeof actor === "string" && ACTOR.test(actor))) return;
+    const ttl = Math.min(MAX_PRESENCE_TTL, Math.max(MIN_PRESENCE_TTL, Math.round(ttlMs)));
+    // Prefixed so a slot never takes a socket's id; an actor is too short to be one anyway.
+    const from = `ttl:${actor ?? id}`;
+    const now = Date.now();
+    this.#prune(now);
+    if (!this.#ttl.has(from) && this.#ttl.size >= MAX_TTL_PRESENCE) return;
+    this.#ttl.set(from, { blob, expiresAt: now + ttl });
+    this.#broadcast(ws, JSON.stringify({ type: "presence", from, blob, ttlMs: ttl }));
+  }
+
+  #prune(now: number): void {
+    for (const [from, { expiresAt }] of this.#ttl) if (expiresAt <= now) this.#ttl.delete(from);
   }
 
   /** Tells the others a socket with presence is gone; the socket is the liveness signal. */
@@ -389,13 +428,13 @@ function parse(message: string): ClientFrame | undefined {
   return undefined;
 }
 
-/** A presence frame's blob field (validated later), or undefined when it is not presence. */
-function parsePresence(message: string): { blob: unknown } | undefined {
+/** A presence frame's fields (validated later), or undefined when it is not presence. */
+function parsePresence(message: string): PresenceFrame | undefined {
   try {
     const value: unknown = JSON.parse(message);
     if (typeof value !== "object" || value === null) return undefined;
-    const { type, blob } = value as Record<string, unknown>;
-    return type === "presence" ? { blob } : undefined;
+    const { type, blob, ttlMs, actor } = value as Record<string, unknown>;
+    return type === "presence" ? { blob, ttlMs, actor } : undefined;
   } catch {
     return undefined;
   }

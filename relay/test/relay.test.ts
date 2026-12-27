@@ -6,10 +6,15 @@ import {
   EXPIRY_MS,
   MAX_BLOB,
   MAX_PRESENCE,
+  MAX_PRESENCE_TTL,
   MAX_ROOM,
   MAX_SOCKETS,
+  MAX_TTL_PRESENCE,
+  MIN_PRESENCE_TTL,
   RATE_PER_SECOND,
 } from "../src/limits";
+
+const CAPS = ["presence", "parts", "presence-ttl"];
 
 type Frame = {
   type: string;
@@ -19,6 +24,7 @@ type Frame = {
   code?: string;
   from?: string;
   caps?: string[];
+  ttlMs?: number;
 };
 
 const ORIGIN = "https://brett.cloud";
@@ -142,7 +148,7 @@ describe("log", () => {
     late.send({ type: "hello", after: 1 });
     expect(await late.take(3)).toEqual([
       ...expected.slice(1),
-      { type: "synced", head: 3, caps: ["presence", "parts"] },
+      { type: "synced", head: 3, caps: CAPS },
     ]);
     expect(a.frames).toEqual([]);
   });
@@ -337,7 +343,7 @@ describe("lifecycle", () => {
 
     const b = await connect(room);
     b.send({ type: "hello", after: 2 });
-    expect(await b.take(1)).toEqual([{ type: "synced", head: 0, caps: ["presence", "parts"] }]);
+    expect(await b.take(1)).toEqual([{ type: "synced", head: 0, caps: CAPS }]);
     expect(await rows(room)).toEqual([]);
   });
 
@@ -448,7 +454,7 @@ describe("presence", () => {
     const late = await connect(room);
     late.send({ type: "hello", after: 0 });
     const [synced, ...replay] = await late.take(3);
-    expect(synced).toEqual({ type: "synced", head: 0, caps: ["presence", "parts"] });
+    expect(synced).toEqual({ type: "synced", head: 0, caps: CAPS });
     expect(new Map(replay.map((f) => [f.from, f.blob]))).toEqual(
       new Map([
         [from, b64(bytes(10, 2))],
@@ -477,7 +483,7 @@ describe("presence", () => {
     const late = await connect(room);
     late.send({ type: "hello", after: 0 });
     expect(await late.take(2)).toEqual([
-      { type: "synced", head: 0, caps: ["presence", "parts"] },
+      { type: "synced", head: 0, caps: CAPS },
       { type: "presence", from, blob: b64(bytes(16, 5)) },
     ]);
     const stored = await runInDurableObject(stub(room), async (_, state) => ({
@@ -543,5 +549,86 @@ describe("presence", () => {
     while (frame.blob !== b64(bytes(3, 9))) frame = await b.next();
     expect(frame).toMatchObject({ type: "presence" });
     expect(c.frames).toEqual([]);
+  });
+
+  describe("with ttlMs", () => {
+    const ttl = (client: Client, blob: unknown, ttlMs: unknown, actor?: unknown) =>
+      client.send({ type: "presence", blob, ttlMs, actor });
+
+    it("outlives its socket, replays the time left, and shares a slot per actor", async () => {
+      const room = roomName();
+      const [a, b] = await Promise.all([connect(room), connect(room)]);
+      ttl(a, b64(bytes(8, 1)), 45_000, "bot-1");
+      expect(await b.next()).toEqual({
+        type: "presence",
+        from: "ttl:bot-1",
+        blob: b64(bytes(8, 1)),
+        ttlMs: 45_000,
+      });
+      a.ws.close(1000);
+      await a.waitClosed();
+
+      // The same actor on a new socket replaces the slot instead of adding one.
+      const a2 = await connect(room);
+      ttl(a2, b64(bytes(8, 2)), 45_000, "bot-1");
+      expect(await b.next()).toMatchObject({ from: "ttl:bot-1", blob: b64(bytes(8, 2)) });
+      a2.ws.close(1000);
+      await a2.waitClosed();
+      expect(await append(b, bytes(1))).toBe(1);
+      expect(b.frames).toEqual([]);
+
+      const late = await connect(room);
+      late.send({ type: "hello", after: 1 });
+      const [synced, replay] = await late.take(2);
+      expect(synced).toEqual({ type: "synced", head: 1, caps: CAPS });
+      expect(replay).toMatchObject({ type: "presence", from: "ttl:bot-1", blob: b64(bytes(8, 2)) });
+      expect(replay?.ttlMs).toBeGreaterThan(40_000);
+      expect(replay?.ttlMs).toBeLessThanOrEqual(45_000);
+
+      const stored = await runInDurableObject(stub(room), async (_, state) => ({
+        rows: state.storage.sql.exec("SELECT * FROM entries").toArray().length,
+        kv: (await state.storage.list()).size,
+      }));
+      expect(stored).toEqual({ rows: 1, kv: 0 });
+    });
+
+    it("clamps ttlMs, drops invalid frames, expires, and caps the slots", async () => {
+      const room = roomName();
+      const [a, b] = await Promise.all([connect(room), connect(room)]);
+      ttl(a, b64(bytes(2, 1)), 10 * MAX_PRESENCE_TTL, "long");
+      ttl(a, b64(bytes(2, 2)), 1, "short");
+      ttl(a, b64(bytes(2, 3)), "soon", "bad-ttl");
+      ttl(a, b64(bytes(2, 4)), 5000, "not ok!");
+      ttl(a, b64(bytes(2, 5)), 5000, "x".repeat(33));
+      expect(await append(a, bytes(1))).toBe(1);
+      expect(await through(b, "entry")).toEqual([
+        { type: "presence", from: "ttl:long", blob: b64(bytes(2, 1)), ttlMs: MAX_PRESENCE_TTL },
+        { type: "presence", from: "ttl:short", blob: b64(bytes(2, 2)), ttlMs: MIN_PRESENCE_TTL },
+        { type: "entry", seq: 1, blob: b64(bytes(1)) },
+      ]);
+
+      await new Promise((resolve) => setTimeout(resolve, MIN_PRESENCE_TTL + 100));
+      const late = await connect(room);
+      late.send({ type: "hello", after: 1 });
+      expect(await late.take(2)).toEqual([
+        { type: "synced", head: 1, caps: CAPS },
+        { type: "presence", from: "ttl:long", blob: b64(bytes(2, 1)), ttlMs: expect.any(Number) },
+      ]);
+
+      // One slot is taken; fill the rest from fresh sockets (5 frames each), then one more.
+      const senders = await Promise.all([1, 2, 3, 4].map(() => connect(room)));
+      let n = 1;
+      const seen: Frame[] = [];
+      for (const sender of senders) {
+        for (let i = 0; i < 4; i++, n++) ttl(sender, b64(bytes(1)), 5000, `slot-${n}`);
+        sender.send({ type: "append", blob: b64(bytes(1)) });
+        await through(sender, "ack");
+        seen.push(...(await through(late, "entry")).filter((f) => f.type === "presence"));
+      }
+      expect(n - 1).toBe(MAX_TTL_PRESENCE);
+      expect(seen.map((f) => f.from)).toEqual(
+        Array.from({ length: MAX_TTL_PRESENCE - 1 }, (_, i) => `ttl:slot-${i + 1}`),
+      );
+    });
   });
 });

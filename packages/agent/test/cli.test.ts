@@ -115,16 +115,43 @@ describe("paint CLI over the relay", () => {
     expect(await logHead(relay, id)).toBe(head + 1);
   });
 
-  test("one-shot commands and watch publish no presence", async () => {
-    const id = idOf(json(await paint(relay, ["new", "--ops", "-"], { stdin: "[]" })).url);
+  test("one-shot commands show the agent for a TTL, in one entry across commands", async () => {
+    const id = newRoomId();
     const presence = await watchPresence(relay, id);
-    expect((await paint(relay, ["apply", id], { stdin: JSON.stringify([box(0)]) })).code).toBe(0);
-    expect((await paint(relay, ["inspect", id])).code).toBe(0);
+    const env = { PAINT_AGENT_NAME: "Claude", PAINT_AGENT_COLOR: "teal" };
+    const claude = { name: "Claude", color: 5, agent: true as const };
+
+    const applied = await paint(relay, ["apply", id], { stdin: JSON.stringify([box(0)]), env });
+    expect(applied.code).toBe(0);
+    const { x0, y0, x1, y1 } = json(applied).affectedBounds;
+    const at: [number, number] = [(x0 + x1) / 2, (y0 + y1) / 2];
+    await presence.until(([p]) => p?.chat === "Updated board");
+    expect([...presence.people.values()]).toEqual([
+      { ...claude, cursor: at, view: at, chat: "Updated board" },
+    ]);
+
+    // Read-only commands show no cursor. The process exited, so its socket is gone, but the
+    // entry stays and is replaced in place.
+    expect((await paint(relay, ["inspect", id], { env })).code).toBe(0);
+    await presence.until(([p]) => p?.chat === "Inspecting");
+    const png = join(tempDir(), "r.png");
+    expect((await paint(relay, ["render", id, "--out", png], { env })).code).toBe(0);
+    await presence.until(([p]) => p?.chat === "Rendered");
+    expect([...presence.people.values()]).toEqual([{ ...claude, chat: "Rendered" }]);
+    expect(new Set(presence.frames.map((f) => f.from)).size).toBe(1);
+    expect(presence.frames.every((f) => f.presence && f.ttlMs === 45_000)).toBe(true);
+
+    // Another agent gets its own entry; watch and an opted-out command publish nothing.
+    const other = { PAINT_AGENT_NAME: "Codex", PAINT_AGENT_ID: "codex-1" };
+    expect((await paint(relay, ["inspect", id], { env: other })).code).toBe(0);
+    await presence.until((people) => people.length === 2);
+    const count = presence.frames.length;
     await watching(id, async () => {});
-    // A presence frame would have reached this socket before the relay forwarded the next entry.
-    expect((await paint(relay, ["apply", id], { stdin: JSON.stringify([box(9)]) })).code).toBe(0);
-    await Bun.sleep(200);
-    expect(presence.frames).toEqual([]);
+    const quiet = { ...env, PAINT_AGENT_PRESENCE: "0" };
+    const ops = JSON.stringify([box(9)]);
+    expect((await paint(relay, ["apply", id], { stdin: ops, env: quiet })).code).toBe(0);
+    await Bun.sleep(500);
+    expect(presence.frames.length).toBe(count);
     presence.close();
   });
 
