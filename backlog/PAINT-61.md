@@ -1,11 +1,11 @@
 ---
 id: PAINT-61
 title: Select power workflows (drag modifiers, Win98 right-click context menu, and shape grouping)
-status: todo
+status: done
 labels: [tools, ui, input, sync]
 blocked_by: [PAINT-60]
 created: 2026-12-27T03:22:30Z
-updated: 2026-12-27T03:24:28Z
+updated: 2026-12-27T04:44:12Z
 ---
 
 Add standard whiteboard power workflows to Select—drag modifiers, a Win98 right-click context menu, and lightweight shape grouping—and expose grouping across every LLM/agent surface so organizing sticky notes and multi-part templates feels as fluid as Excalidraw, Lucid, and FigJam while staying true to 1998 Paint.
@@ -56,12 +56,18 @@ Add standard whiteboard power workflows to Select—drag modifiers, a Win98 righ
 
 ## Acceptance criteria
 
-- [ ] Select supports Alt+drag to duplicate and drag in one undo step, Shift+drag to constrain movement to the horizontal or vertical axis, Ctrl/Cmd+drag to force marquee selection even over an unlocked filled shape, and Alt+click to cycle through overlapping shapes under the cursor. Verify: mise exec -- bun test src/tools/tools.test.ts
-- [ ] Right-clicking on the canvas in Select opens a classic Win98 context menu at the cursor with context-appropriate actions (Cut, Copy, Duplicate, Delete, Bring to Front, Send to Back, Group/Ungroup, Lock/Unlock, Paste, Select all, Unlock all), keyboard-navigable and viewport-clamped, with all actions also reachable via Edit menu/options well on touch. Verify: mise exec -- bun test src/ui/ && mise exec -- task device:check -- api
-- [ ] Shape supports an optional forward-compatible group?: string field (preserved in archives with ID remapping on import/paste/duplicate); Edit -> Group (Ctrl+G) and Edit -> Ungroup (Ctrl+Shift+G) group/ungroup selections with double-click drill-in; LLM surfaces (src/agent/tools.ts JSON schemas/descriptions/EXAMPLES, src/agent/ops.ts, src/agent/describe.ts, window.paint/WebMCP, painternet CLI inspect --group / apply and MCP, public/llms.txt) expose group on add/connect/patch and get_board filtering; SPEC.md documents modifiers, context menu, and grouping. Verify: mise exec -- bun test src/doc.test.ts src/archive.test.ts src/tools/ src/agent/agent.test.ts src/ui/agent.test.ts && mise exec -- task agent:test && rg -n 'group|Group' SPEC.md public/llms.txt
+- [x] Select supports Alt+drag to duplicate and drag in one undo step, Shift+drag to constrain movement to the horizontal or vertical axis, Ctrl/Cmd+drag to force marquee selection even over an unlocked filled shape, and Alt+click to cycle through overlapping shapes under the cursor. Verify: mise exec -- bun test src/tools/tools.test.ts
+  Evidence: ran 0800e469fda2: mise exec -- bun test src/tools/tools.test.ts
+- [x] Right-clicking on the canvas in Select opens a classic Win98 context menu at the cursor with context-appropriate actions (Cut, Copy, Duplicate, Delete, Bring to Front, Send to Back, Group/Ungroup, Lock/Unlock, Paste, Select all, Unlock all), keyboard-navigable and viewport-clamped, with all actions also reachable via Edit menu/options well on touch. Verify: mise exec -- bun test src/ui/ && mise exec -- task device:check -- api
+  Evidence: ran 0800e469fda2: sh -c 'mise exec -- bun test src/ui/ && mise exec -- task device:check -- api'
+- [x] Shape supports an optional forward-compatible group?: string field (preserved in archives with ID remapping on import/paste/duplicate); Edit -> Group (Ctrl+G) and Edit -> Ungroup (Ctrl+Shift+G) group/ungroup selections with double-click drill-in; LLM surfaces (src/agent/tools.ts JSON schemas/descriptions/EXAMPLES, src/agent/ops.ts, src/agent/describe.ts, window.paint/WebMCP, painternet CLI inspect --group / apply and MCP, public/llms.txt) expose group on add/connect/patch and get_board filtering; SPEC.md documents modifiers, context menu, and grouping. Verify: mise exec -- bun test src/doc.test.ts src/archive.test.ts src/tools/ src/agent/agent.test.ts src/ui/agent.test.ts && mise exec -- task agent:test && rg -n 'group|Group' SPEC.md public/llms.txt
+  Evidence: ran 0800e469fda2: sh -c 'mise exec -- bun test src/doc.test.ts src/archive.test.ts src/tools/ src/agent/agent.test.ts src/ui/agent.test.ts && mise exec -- task agent:test && rg -n '\''group|Group'\'' SPEC.md public/llms.txt'
 
 ## Definition of done
 
-- [ ] task ci passes on the final commit
-- [ ] Every checked acceptance criterion has recorded verification evidence
-- [ ] No test was deleted, skipped, or weakened
+- [x] task ci passes on the final commit
+  Evidence: ran 0800e469fda2: mise exec -- task ci
+- [x] Every checked acceptance criterion has recorded verification evidence
+  Evidence: claimed ee99c4ab49a8: AC 1-3 each recorded 'ran ee99c4a: <verify command>' evidence
+- [x] No test was deleted, skipped, or weakened
+  Evidence: ran 0800e469fda2: sh -c '! git diff main...HEAD -- '\''*.test.ts'\'' | grep -E '\''^-[[:space:]]*(test|describe|it|expect)\(|\.(skip|todo|only)\(|^-.*expect\('\'''
