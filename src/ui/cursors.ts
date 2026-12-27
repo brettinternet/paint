@@ -249,7 +249,9 @@ function cursorForState(pan: PanCursorState): string {
     case "select":
       return "default";
     case "pencil":
-      return options.pencil?.mode === "laser" ? LASER : PENCIL;
+      return PENCIL;
+    case "laser":
+      return LASER;
     case "brush":
       return BRUSH;
     case "spray":

@@ -591,8 +591,7 @@ async function choreograph(brett: Peer, maya: Peer, alex: Peer): Promise<void> {
       await maya.move(114, 126, 8, 22);
       await maya.chat("zero servers!", 26);
       await sleep(350);
-      await maya.selectTool("pencil");
-      await maya.selectOption("mode", "laser");
+      await maya.selectTool("laser");
       await maya.stroke(ellipsePoints(182, 34, 56, 26, 28, 1.1), 24);
       await maya.move(114, 126, 8, 22);
     })(),

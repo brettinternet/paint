@@ -154,7 +154,7 @@ Pointer Events only. The canvas has `touch-action: none`, uses pointer capture, 
 | Tool                | Key  | Behavior                                                                                                                                                                                         |
 | ------------------- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Select              | V    | Tap or marquee to select, Shift adds. Drag to move. Delete removes.                                                                                                                              |
-| Pencil              | P    | 1px freehand path. Laser option: a stroke that fades and is never stored (M7).                                                                                                                   |
+| Pencil              | P    | 1px freehand path.                                                                                                                                                                               |
 | Brush               | B    | Freehand path with Paint's tip shapes and sizes                                                                                                                                                  |
 | Spray can           | A    | Seeded dots along the pointer path; dwelling adds more                                                                                                                                           |
 | Line                | L    | Straight line, width 1–5. Constrain snaps to 45°. Optional arrowheads (M7).                                                                                                                      |
@@ -163,6 +163,7 @@ Pointer Events only. The canvas has `touch-action: none`, uses pointer capture, 
 | Eraser              | E    | Deletes the shapes it touches. To paint over part of something, use the brush in white.                                                                                                          |
 | Text                | T    | Tap to place and type. Classic bitmap font (default) or smooth system Sans, Serif, and Mono at 1–4× size. Tap existing text to edit it. A card color makes it a sticky note with word wrap (M7). |
 | Stamp               | S    | Tap to stick an emoji or an animated sticker, or to send a reaction that floats away (M7).                                                                                                       |
+| Laser               | K    | Ephemeral pointer stroke in your presence color; fades out and is never stored (M7).                                                                                                             |
 
 The acting color is primary for the left button, touch, and pen tip, and secondary for the right button and pen barrel button.
 
@@ -207,7 +208,7 @@ Phone portrait:
 ```
 
 - **Chrome:** `#c0c0c0` face, 2px outset and inset bevels, navy title bar, classic Windows sans-serif UI font (`Tahoma` / `MS Sans Serif` / `Segoe UI` / `Arial`).
-- **Phone budget:** total chrome is at most 220 CSS px tall in portrait. The tool strip is one row with every tool visible at 360 px width. The status bar is hidden; connection state moves to the title bar.
+- **Phone budget:** total chrome is at most 220 CSS px tall in portrait. The tool strip is one horizontally scrollable row so touch targets stay full size as tools grow. The status bar is hidden; connection state moves to the title bar.
 - **Targets on coarse pointers:** tools and commands at least 32×44 CSS px, palette cells at least 36×28. Safe-area insets are padded. The app root is `100dvh` with `overscroll-behavior: none`.
 - **Tool registry:** each tool supplies its id, label, 16×16 icon, shortcut, and options panel. The toolbox renders from the registry.
 - **Command registry:** one table of `{id, label, shortcut, enabled, run}` feeds the menus, keyboard shortcuts, toolbar buttons, and tooltips, so they cannot drift apart.
@@ -228,14 +229,14 @@ Phone portrait:
 
 ## Whiteboard extras (M7)
 
-Modern whiteboard features, each shaped so Paint could have shipped it. There is no "modern mode"; they are options on existing tools plus one new tool.
+Modern whiteboard features, each shaped so Paint could have shipped it. There is no "modern mode"; they are options on existing tools plus dedicated Stamp and Laser tools.
 
 - **Sticky notes** are Paint's opaque text. A `text` shape with a card color (`fill`) and a wrap width (`w`) draws a filled card with a hard shadow and word-wrapped text. Wrapping is a pure function of text, width, and scale in the rasterizer, so every peer breaks lines identically. Height is derived, never stored. A build without notes shows the same shape as plain text.
 - **Arrowheads** are an option on the line tool (`arrow`), drawn as filled triangles sized from the line width.
 - **Emoji** render natively with the system color emoji font inside fixed 12×12 world-pixel cells so layout, wrapping, carets, and bounds stay identical across peers while emoji stay crisp at every zoom. Text layout segments by grapheme cluster, so the OS emoji keyboard is the picker.
-- **Stamp tool** (the eleventh tool; the phone strip still fits one row at 360 px) has separate Emoji (native) and Classic (animated pixel sticker) pickers. Stick commits a one-emoji `text` shape, so there is no stamp shape type. React sends the emoji on the `live` action; it floats up and fades on every client and is never stored.
+- **Stamp tool** has separate Emoji (native) and Classic (animated pixel sticker) pickers. Stick commits a one-emoji `text` shape, so there is no stamp shape type. React sends the emoji on the `live` action; it floats up and fades on every client and is never stored.
 - **Animated stickers** are the answer to GIFs: 24 bundled pixel loops, stored as a `sticker` shape holding only an id. Visible stickers animate on the draft layer on one shared 3 fps clock, so committed tiles are never re-rasterized for animation; the cost is that stickers always draw above other shapes. Reduced-motion and export use the first frame.
-- **Laser pointer** (a pencil option) and **cursor chat** (`/`) are ephemeral: drawn on the overlay in the sender's presence color, sent on `live`, rendered as text only, gone seconds later.
+- **Laser pointer** (`K`) and **cursor chat** (`/`) are ephemeral: drawn on the overlay in the sender's presence color, sent on `live`, rendered as text only, gone seconds later.
 - **Real GIFs and linked media are out.** Unbounded media would dominate the document and the relay's room cap, and hotlinking leaks every viewer's IP address to a third party.
 - **Pasted and dropped pictures** land as full-color inline `image` shapes (Paste, canvas drag-and-drop, and File → Insert picture…). At insert, a worker downscales the bitmap to at most 1024 px on its long side (world box ≤ 512 world px) and encodes WebP (JPEG fallback) to at most 192 KB; original bytes and metadata never leave the device. Rendered in exact stacking order with higher-z shapes composited above, refused when a room is near the relay cap, and deleted on arrival in the public lobby.
 

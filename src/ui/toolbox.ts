@@ -27,6 +27,7 @@ export function createToolbox(): { toolbox: HTMLElement; options: HTMLElement } 
 
   let open = false;
   let renderedTool: string | undefined;
+  let shownTool: string | undefined;
   let optionGroups: { option: ToolOption; group: HTMLElement }[] = [];
 
   const actions = new Map(
@@ -168,6 +169,10 @@ export function createToolbox(): { toolbox: HTMLElement; options: HTMLElement } 
     }
     options.classList.toggle("open", open);
     renderOptions();
+    if (current && current.tool.id !== shownTool) {
+      shownTool = current.tool.id;
+      if (phone.matches) current.button.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    }
   }
 
   subscribe(render);

@@ -979,7 +979,7 @@ button[aria-disabled="true"] .icon {
 /* A landscape phone is short: lay the toolbox out in two rows and drop the status bar. */
 @media (pointer: coarse) and (max-height: 600px) {
   .toolbox {
-    grid-template-columns: repeat(5, var(--tool-w));
+    grid-template-columns: repeat(6, var(--tool-w));
   }
 }
 
@@ -1038,14 +1038,30 @@ button[aria-disabled="true"] .icon {
 
   .toolbox {
     display: flex;
-    justify-content: space-between;
+    justify-content: flex-start;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    touch-action: pan-x;
+    scrollbar-width: none;
+  }
+
+  .toolbox::-webkit-scrollbar {
+    display: none;
   }
 
   .tool {
-    flex: 1 1 0;
-    min-width: 32px;
-    max-width: 44px;
+    flex: 0 0 var(--tool-w);
     height: var(--tool-h);
+    touch-action: pan-x;
+  }
+
+  .tool:first-child {
+    margin-left: auto;
+  }
+
+  .tool:last-child {
+    margin-right: auto;
   }
 
   .options {
@@ -1109,11 +1125,5 @@ button[aria-disabled="true"] .icon {
 
   .palette {
     justify-content: center;
-  }
-}
-
-@media (orientation: portrait) and (max-width: 379.98px) {
-  .tool {
-    --icon: 16px;
   }
 }

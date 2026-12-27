@@ -7,11 +7,13 @@ import type { Bounds } from "../raster/shape";
 import { TileIndex } from "../render/tiles";
 import { getState, setState, setToolOption } from "../ui/store";
 import { brushTool } from "./brush";
+import type { DrawHost } from "./draw";
 import { eraserTool } from "./eraser";
 import { fillTool } from "./fill";
 import { hitTest } from "./hit";
+import { type LaserHost, laserTool } from "./laser";
 import { lineTool } from "./line";
-import { type PencilHost, pencilTool } from "./pencil";
+import { pencilTool } from "./pencil";
 import {
   getActiveTool,
   getTools,
@@ -28,7 +30,7 @@ import { type TextEdit, textTool } from "./text";
 
 function setup() {
   const doc = new PaintDoc();
-  const host: PencilHost & { drafts: readonly Shape[]; lasers: [Point[], boolean][] } = {
+  const host: DrawHost & LaserHost & { drafts: readonly Shape[]; lasers: [Point[], boolean][] } = {
     doc,
     drafts: [],
     lasers: [],
@@ -69,7 +71,7 @@ beforeEach(() => {
 });
 
 describe("commit", () => {
-  const cases: [string, (h: PencilHost) => Tool, Point[], NewShape][] = [
+  const cases: [string, (h: DrawHost) => Tool, Point[], NewShape][] = [
     [
       "pencil",
       pencilTool,
@@ -165,8 +167,7 @@ describe("commit", () => {
 
   test("a laser stroke streams its points and commits nothing", () => {
     const { doc, host } = setup();
-    setToolOption("pencil", "mode", "laser");
-    drag(pencilTool(host), [
+    drag(laserTool(host), [
       [3, 4],
       [5, 6],
       [7, 8],
