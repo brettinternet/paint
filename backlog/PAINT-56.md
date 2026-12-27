@@ -1,11 +1,11 @@
 ---
 id: PAINT-56
 title: Remote-edit spatial highlight and status-bar notice
-status: todo
+status: done
 labels: [ui, render, sync]
 milestone: m-8
 created: 2026-12-27T03:10:51Z
-updated: 2026-12-27T03:10:51Z
+updated: 2026-12-27T04:02:38Z
 ---
 
 Give humans immediate visual feedback when a headless agent or remote peer adds or modifies shapes on the board, without adding any persisted data or permanent UI chrome.
@@ -35,12 +35,18 @@ When a CLI or MCP agent runs apply_ops (or another peer edits off-center), shape
 
 ## Acceptance criteria
 
-- [ ] Live remote shape additions and edits briefly highlight the union bounding box of changed shapes on the canvas overlay (~1.5s fade) without dirtying cached raster tiles, and never fire for local edits or initial room sync. Verify: mise exec -- bun test src/render/ src/ui/
-- [ ] Live remote batches show a concise transient status-bar message via showMessage (e.g. 'Added 5 shapes', or '<Name> added 5 shapes' when author metadata is present) and do not fire on initial hydration. Verify: mise exec -- task device:check -- headless
-- [ ] SPEC.md documents remote-edit feedback. Verify: rg -n 'highlight|remote' SPEC.md
+- [x] Live remote shape additions and edits briefly highlight the union bounding box of changed shapes on the canvas overlay (~1.5s fade) without dirtying cached raster tiles, and never fire for local edits or initial room sync. Verify: mise exec -- bun test src/render/ src/ui/
+  Evidence: ran 661e896153c8: mise exec -- bun test src/render/ src/ui/
+- [x] Live remote batches show a concise transient status-bar message via showMessage (e.g. 'Added 5 shapes', or '<Name> added 5 shapes' when author metadata is present) and do not fire on initial hydration. Verify: mise exec -- task device:check -- headless
+  Evidence: ran 661e896153c8: mise exec -- task device:check -- headless
+- [x] SPEC.md documents remote-edit feedback. Verify: rg -n 'highlight|remote' SPEC.md
+  Evidence: ran 661e896153c8: rg -n 'highlight|remote' SPEC.md
 
 ## Definition of done
 
-- [ ] task ci passes on the final commit
-- [ ] Every checked acceptance criterion has recorded verification evidence
-- [ ] No test was deleted, skipped, or weakened
+- [x] task ci passes on the final commit
+  Evidence: ran 661e896153c8: mise exec -- task ci
+- [x] Every checked acceptance criterion has recorded verification evidence
+  Evidence: claimed b76da62a60a2: AC 1-3 each record a ran b76da62 command
+- [x] No test was deleted, skipped, or weakened
+  Evidence: claimed b76da62a60a2: git diff main..b76da62 only adds assertions/tests (activity.test.ts, renderer.test.ts) and extends device-check headless leg; nothing removed or skipped
