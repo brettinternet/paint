@@ -1,6 +1,7 @@
 import { commandsChanged, registerCommand } from "../commands/registry";
 import type { PaintDoc, Shape } from "../doc";
 import { type Bounds, shapeBounds, unionBounds } from "../raster/shape";
+import type { OverlayRect } from "../render/renderer";
 import { mirror, pixelIcon } from "../ui/icon";
 import { getState, setState, subscribe } from "../ui/store";
 import { type DrawHost, option } from "./draw";
@@ -14,8 +15,8 @@ export type SelectHost = DrawHost & {
   query(b: Bounds): Shape[];
   /** Committed shapes to leave out while drafts stand in for them. */
   setHidden(ids: ReadonlySet<string>): void;
-  /** World rectangles to outline with the dashed marquee. */
-  setOverlay(rects: readonly Bounds[]): void;
+  /** World rectangles to outline with the dashed marquee; locked shapes' drawn muted. */
+  setOverlay(rects: readonly OverlayRect[]): void;
   /** The world point at the center of the viewport, where pastes land. */
   center(): Point;
   /** Optional OS clipboard image paste handler; returns whether an image was found and inserted. */
@@ -162,6 +163,25 @@ const nudgeRight = [
 ];
 const nudgeDown = nudgeRight.map((_, y) => nudgeRight.map((row) => row[y]).join(""));
 
+const lockIcon = pixelIcon([
+  blank,
+  "......kkkk......",
+  ".....k....k.....",
+  "....k......k....",
+  "....k......k....",
+  "....k......k....",
+  "...kkkkkkkkkk...",
+  "...kyyyyyyyyk...",
+  "...kyyyyyyyyk...",
+  "...kyyyykyyyk...",
+  "...kyyykkkyyk...",
+  "...kyyyykyyyk...",
+  "...kyyyykyyyk...",
+  "...kyyyyyyyyk...",
+  "...kkkkkkkkkk...",
+  blank,
+]);
+
 /** Pixels a duplicate, a repeated paste, or a large nudge moves. */
 const STEP = 8;
 
@@ -203,7 +223,9 @@ const DOUBLE_TAP_MS = 500;
  * Tap selects the topmost shape under the pointer, Shift+tap toggles it, a drag from empty canvas
  * selects every shape the marquee touches, and a drag from a shape moves the selection. Nothing
  * changes until the pointer lifts, so a cancelled gesture leaves the selection and document alone.
- * A double-tap on text passes it to `editText`.
+ * A double-tap on text passes it to `editText`. Locked shapes never move: a drag from one is a
+ * marquee, the marquee and Select all skip them, and a tap selects one only to inspect or unlock.
+ * Edits that change the selection (move, nudge, cut, delete, duplicate) apply to its unlocked part.
  */
 export function selectTool(
   host: SelectHost,
@@ -233,11 +255,11 @@ export function selectTool(
         : g?.mode === "marquee" && !g.shift
           ? []
           : getState().selection;
-    const rects: Bounds[] = [];
+    const rects: OverlayRect[] = [];
     for (const id of ids) {
       const shape = host.doc.get(id);
       const b = shape && shapeBounds(shape);
-      if (b) rects.push(offset(b, dx, dy));
+      if (b) rects.push(shape.locked ? { ...b, locked: true } : offset(b, dx, dy));
     }
     if (g?.mode === "marquee") rects.push(span(g.start, g.end));
     if (!rects.length && !shown) return;
@@ -252,7 +274,7 @@ export function selectTool(
     if (g.mode === "press") {
       const [dx, dy] = delta(g);
       if (Math.hypot(dx, dy) < g.radius) return;
-      if (g.hit) {
+      if (g.hit && !g.hit.locked) {
         const { selection } = getState();
         const ids = selection.includes(g.hit.id)
           ? selection
@@ -260,7 +282,9 @@ export function selectTool(
             ? [...selection, g.hit.id]
             : [g.hit.id];
         const set = new Set(ids);
-        g.moving = host.doc.shapes().filter((s) => set.has(s.id));
+        g.moving = host.doc.shapes().filter((s) => set.has(s.id) && !s.locked);
+        set.clear();
+        for (const s of g.moving) set.add(s.id);
         g.mode = "move";
         host.setHidden(set);
       } else {
@@ -300,6 +324,7 @@ export function selectTool(
       { command: "edit.nudge-up", icon: pixelIcon([...nudgeDown].reverse()) },
       { command: "edit.nudge-down", icon: pixelIcon(nudgeDown) },
       { command: "edit.nudge-right", icon: pixelIcon(nudgeRight) },
+      { command: "edit.lock", icon: lockIcon },
     ],
     icon: pixelIcon([
       blank,
@@ -364,7 +389,7 @@ export function selectTool(
         const b = span(g.start, g.end);
         const hits = host
           .query(b)
-          .filter((s) => intersects(s, b))
+          .filter((s) => !s.locked && intersects(s, b))
           .map((s) => s.id);
         select(g.shift ? [...new Set([...selection, ...hits])] : hits);
       } else if (g.hit) {
@@ -372,7 +397,7 @@ export function selectTool(
         const now = performance.now();
         const double = previous?.id === id && now - previous.time < DOUBLE_TAP_MS;
         if (!double) lastTap = { id, time: now };
-        if (double && !g.shift && g.hit.type === "text" && editText) {
+        if (double && !g.shift && g.hit.type === "text" && !g.hit.locked && editText) {
           editText(g.hit);
           return;
         }
@@ -397,6 +422,10 @@ export function selectTool(
     const ids = new Set(getState().selection);
     return host.doc.shapes().filter((s) => ids.has(s.id));
   };
+  /** The selected shapes edits may change: the unlocked ones. */
+  const editableShapes = () => selectedShapes().filter((s) => !s.locked);
+  const editable = () => !gesture && editableShapes().length > 0;
+  const lockedSelected = () => selectedShapes().some((s) => s.locked);
 
   /** Copied shapes in stacking order; kept across rooms for the life of the tab. */
   let clipboard: Shape[] = [];
@@ -418,8 +447,8 @@ export function selectTool(
     });
     setState({ tool: tool.id, selection: ids });
   };
-  const copy = () => {
-    clipboard = selectedShapes();
+  const copy = (shapes = selectedShapes()) => {
+    clipboard = shapes;
     pastes = 0;
     preferShapes = true;
     commandsChanged();
@@ -440,7 +469,7 @@ export function selectTool(
   const remove = () => {
     const { doc } = host;
     doc.batch(() => {
-      for (const id of getState().selection) doc.remove(id);
+      for (const s of editableShapes()) doc.remove(s.id);
     });
   };
   const nudge = (dx: number, dy: number) => {
@@ -451,7 +480,7 @@ export function selectTool(
       lastNudge.step === doc.undoManager.undoStack.at(-1) &&
       now - lastNudge.time < NUDGE_BURST_MS;
     doc.batch(() => {
-      for (const s of selectedShapes()) doc.patch(s.id, { x: s.x + dx, y: s.y + dy });
+      for (const s of editableShapes()) doc.patch(s.id, { x: s.x + dx, y: s.y + dy });
     }, join);
     lastNudge = { step: doc.undoManager.undoStack.at(-1), time: now };
   };
@@ -509,9 +538,9 @@ export function selectTool(
         menu: "Edit",
         separator: true,
         shortcut: "Ctrl+X",
-        enabled: selected,
+        enabled: editable,
         run: () => {
-          copy();
+          copy(editableShapes());
           remove();
         },
       });
@@ -559,8 +588,8 @@ export function selectTool(
         hint: "Copies the selection in place, slightly offset.",
         menu: "Edit",
         shortcut: "Ctrl+D",
-        enabled: selected,
-        run: () => place(selectedShapes(), STEP, STEP),
+        enabled: editable,
+        run: () => place(editableShapes(), STEP, STEP),
       });
       registerCommand({
         id: "edit.delete",
@@ -568,7 +597,7 @@ export function selectTool(
         hint: "Deletes the selection.",
         menu: "Edit",
         shortcut: ["Delete", "Backspace"],
-        enabled: selected,
+        enabled: editable,
         run: remove,
       });
       registerCommand({
@@ -578,8 +607,15 @@ export function selectTool(
         menu: "Edit",
         separator: true,
         shortcut: "Ctrl+A",
-        enabled: () => !gesture && host.doc.shapes().length > 0,
-        run: () => setState({ tool: tool.id, selection: host.doc.shapes().map((s) => s.id) }),
+        enabled: () => !gesture && host.doc.shapes().some((s) => !s.locked),
+        run: () =>
+          setState({
+            tool: tool.id,
+            selection: host.doc
+              .shapes()
+              .filter((s) => !s.locked)
+              .map((s) => s.id),
+          }),
       });
       registerCommand({
         id: "edit.bring-to-front",
@@ -609,7 +645,7 @@ export function selectTool(
           label: `Nudge ${name}`,
           hint: `Moves the selection 1px ${name}, or ${STEP}px with the ${STEP}px toggle.`,
           shortcut: key,
-          enabled: selected,
+          enabled: editable,
           run: () => {
             const step = option(tool.id, nudgeStep) === STEP ? STEP : 1;
             nudge(dx * step, dy * step);
@@ -620,10 +656,45 @@ export function selectTool(
           label: `Nudge ${name} ${STEP}px`,
           hint: `Moves the selection ${STEP}px ${name}.`,
           shortcut: `Shift+${key}`,
-          enabled: selected,
+          enabled: editable,
           run: () => nudge(dx * STEP, dy * STEP),
         });
       }
+      registerCommand({
+        id: "edit.lock",
+        get label() {
+          return lockedSelected() ? "Unlock" : "Lock";
+        },
+        get hint() {
+          return lockedSelected()
+            ? "Unlocks the selection so it can be moved and erased again."
+            : "Locks the selection so it cannot be moved or erased.";
+        },
+        menu: "Edit",
+        separator: true,
+        shortcut: "Ctrl+Shift+L",
+        enabled: selected,
+        run: () => {
+          const locked = lockedSelected();
+          const { doc } = host;
+          doc.batch(() => {
+            for (const s of selectedShapes()) doc.patch(s.id, { locked: !locked });
+          });
+        },
+      });
+      registerCommand({
+        id: "edit.unlock-all",
+        label: "Unlock all",
+        hint: "Unlocks every locked shape.",
+        menu: "Edit",
+        enabled: () => !gesture && host.doc.shapes().some((s) => s.locked),
+        run: () => {
+          const { doc } = host;
+          doc.batch(() => {
+            for (const s of doc.shapes()) if (s.locked) doc.patch(s.id, { locked: false });
+          });
+        },
+      });
       registerCommand({
         id: "edit.deselect",
         label: "Deselect",

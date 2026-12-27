@@ -89,7 +89,7 @@ export const SESSION_TOOLS: readonly Tool[] = [
     name: "set_selection",
     readOnly: false,
     description:
-      "Select shapes by id (unknown ids are dropped) with the select tool; an empty list clears the selection. Returns { ids }.",
+      "Select shapes by id (unknown ids are dropped) with the select tool; an empty list clears the selection. A locked shape is selected in its locked state: it cannot be dragged until unlocked. Returns { ids }.",
     inputSchema: {
       type: "object",
       properties: { ids: { type: "array", items: { type: "string" } } },

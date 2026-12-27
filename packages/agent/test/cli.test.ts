@@ -51,7 +51,8 @@ describe("paint CLI over the relay", () => {
 
     // A link, a bare id, and PAINT_ROOM all name the room.
     const opsFile = join(dir, "ops.json");
-    writeFileSync(opsFile, JSON.stringify({ ops: [box(40)] }));
+    const locked = { op: "add", shape: { ...box(40).shape, locked: true } };
+    writeFileSync(opsFile, JSON.stringify({ ops: [locked] }));
     const applied = await paint(relay, ["apply", url, "--ops", opsFile]);
     expect(applied.code).toBe(0);
     expect(json(applied).results).toHaveLength(1);
@@ -63,6 +64,10 @@ describe("paint CLI over the relay", () => {
       env: { PAINT_ROOM: id },
     });
     expect(json(viaEnv).shapes).toHaveLength(1);
+    const xs = async (flag: string) =>
+      json(await paint(relay, ["inspect", id, flag])).shapes.map((s: { x: number }) => s.x);
+    expect([await xs("--locked"), await xs("--unlocked")]).toEqual([[40], [0]]);
+    expect((await paint(relay, ["inspect", id, "--locked", "--unlocked"])).code).toBe(2);
 
     const png = join(dir, "board.png");
     const rendered = await paint(relay, ["render", id, "--out", png, "--scale", "1"]);
@@ -84,7 +89,7 @@ describe("paint CLI over the relay", () => {
     expect(imported.code).toBe(0);
     expect(json(imported).count).toBe(2);
     const copy = json(await paint(relay, ["inspect", other]));
-    expect(copy.shapes).toHaveLength(2);
+    expect(copy.shapes.map((s: { locked?: true }) => s.locked)).toEqual([undefined, true]);
     expect((await paint(relay, ["import", other, jsonFile])).code).toBe(0);
     expect(json(await paint(relay, ["inspect", other])).shapes).toHaveLength(4);
   });

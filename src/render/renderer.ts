@@ -58,6 +58,9 @@ export type RemoteCursor = {
 /** A person's laser strokes in their CSS color; each point fades out over LASER_MS. */
 export type Laser = { color: string; strokes: readonly Readonly<LaserStroke>[] };
 
+/** A world rectangle on the overlay; a locked shape's is drawn muted. */
+export type OverlayRect = Bounds & { locked?: boolean };
+
 /** A reaction on the overlay: an emoji at a world point, from `start` (performance.now() ms). */
 type ShownReaction = { emoji: string; x: number; y: number; start: number };
 
@@ -193,7 +196,7 @@ export class Renderer {
   private readonly drafts = new Map<string, readonly Shape[]>();
   private cursors: readonly RemoteCursor[] = [];
   private lasers: readonly Laser[] = [];
-  private overlay: readonly Bounds[] = [];
+  private overlay: readonly OverlayRect[] = [];
   private reactions: ShownReaction[] = [];
   private readonly reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   /** Each sticker frame as a canvas of its own pixels, made on first use. */
@@ -331,7 +334,7 @@ export class Renderer {
   }
 
   /** World rectangles outlined with Paint's dashed marquee on the screen-space overlay. */
-  setOverlay(rects: readonly Bounds[]): void {
+  setOverlay(rects: readonly OverlayRect[]): void {
     this.overlay = rects;
     this.invalidate();
   }
@@ -614,7 +617,10 @@ export class Renderer {
     }, delay);
   }
 
-  /** Each overlay rectangle as a black-on-white dashed line a little outside its pixels. */
+  /**
+   * Each overlay rectangle as a black-on-white dashed line a little outside its pixels; a locked
+   * shape's as a finer gray one.
+   */
   private drawOverlay(dx: (wx: number) => number, dy: (wy: number) => number): void {
     if (!this.overlay.length) return;
     const { ctx } = this;
@@ -622,18 +628,21 @@ export class Renderer {
     // A gap from the pixels, and centered on whole device pixels so the line stays crisp.
     const inset = 2 * line + line / 2;
     ctx.lineWidth = line;
-    ctx.beginPath();
-    for (const b of this.overlay) {
-      const x0 = dx(b.x0) - inset;
-      const y0 = dy(b.y0) - inset;
-      ctx.rect(x0, y0, dx(b.x1) + inset - x0, dy(b.y1) + inset - y0);
+    for (const locked of [false, true]) {
+      ctx.beginPath();
+      for (const b of this.overlay) {
+        if (Boolean(b.locked) !== locked) continue;
+        const x0 = dx(b.x0) - inset;
+        const y0 = dy(b.y0) - inset;
+        ctx.rect(x0, y0, dx(b.x1) + inset - x0, dy(b.y1) + inset - y0);
+      }
+      ctx.setLineDash([]);
+      ctx.strokeStyle = "#ffffff";
+      ctx.stroke();
+      ctx.setLineDash(locked ? [line, 2 * line] : [4 * line, 4 * line]);
+      ctx.strokeStyle = locked ? "#808080" : "#000000";
+      ctx.stroke();
     }
-    ctx.setLineDash([]);
-    ctx.strokeStyle = "#ffffff";
-    ctx.stroke();
-    ctx.setLineDash([4 * line, 4 * line]);
-    ctx.strokeStyle = "#000000";
-    ctx.stroke();
     ctx.setLineDash([]);
   }
 

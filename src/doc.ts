@@ -81,6 +81,8 @@ export type Shape = {
   image?: Uint8Array;
   /** Who drew it, written once at commit; never in a bounded document. */
   by?: Author;
+  /** Immune to canvas gestures (drag, marquee, eraser); stored only when true. */
+  locked?: true;
 };
 
 /** Fields supplied when adding a shape; `id` defaults to a random UUID and `z` to max + 1. */
@@ -89,13 +91,14 @@ export type NewShape = Omit<Shape, "id" | "z"> & { id?: string };
 /**
  * Fields a patch may change; one set to `undefined` is removed, as a note's `fill` and `w` are when
  * it becomes plain text. `points`, `spans`, `image`, and `by` are written once at commit.
+ * `locked: false` removes the key like `undefined`.
  */
 export type ShapePatch = Partial<Pick<Shape, "z" | "x" | "y">> & {
   [K in Exclude<
     keyof Shape,
-    "id" | "type" | "z" | "x" | "y" | "points" | "spans" | "image" | "by"
+    "id" | "type" | "z" | "x" | "y" | "points" | "spans" | "image" | "by" | "locked"
   >]?: Shape[K] | undefined;
-};
+} & { locked?: boolean | undefined };
 
 export type ShapeChange = {
   added: string[];
@@ -130,6 +133,7 @@ export const SHAPE_KEYS = [
   "sticker",
   "image",
   "by",
+  "locked",
 ] as const;
 const INTEGER_KEYS: ReadonlySet<string> = new Set(["z", "x", "y", "w", "h"]);
 const KNOWN_SHAPE_FIELDS: ReadonlySet<string> = new Set(["type", ...SHAPE_KEYS]);
@@ -231,7 +235,9 @@ export class PaintDoc {
       for (const key of SHAPE_KEYS) {
         if (key === "z") continue;
         const value = key === "by" ? this.byline(shape.by) : shape[key];
-        if (value !== undefined) map.set(key, normalize(key, value));
+        if (value !== undefined && (key !== "locked" || value === true)) {
+          map.set(key, normalize(key, value));
+        }
       }
       this.shapesMap.set(id, map);
     });
@@ -246,7 +252,7 @@ export class PaintDoc {
       for (const key of SHAPE_KEYS) {
         if (!(key in fields)) continue;
         const value = fields[key as keyof ShapePatch];
-        if (value === undefined) map.delete(key);
+        if (value === undefined || (key === "locked" && value !== true)) map.delete(key);
         else if (map.get(key) !== value) map.set(key, normalize(key, value));
       }
     });
@@ -490,7 +496,9 @@ function readShape(id: string, map: ShapeMap): Shape {
   const shape: Record<string, unknown> = { id, type: map.get("type") };
   for (const key of SHAPE_KEYS) {
     const value = key === "by" ? parseAuthor(map.get(key)) : map.get(key);
-    if (value !== undefined) shape[key] = value;
+    if (key === "locked") {
+      if (value === true) shape.locked = true;
+    } else if (value !== undefined) shape[key] = value;
   }
   return shape as Shape;
 }
@@ -522,6 +530,11 @@ export function validateShape(raw: Record<string, unknown>): NewShape | undefine
       // Attribution never invalidates a shape: a malformed one is dropped.
       const by = parseAuthor(value);
       if (by) out.by = by;
+      continue;
+    }
+    if (key === "locked") {
+      // Like attribution, a malformed lock is dropped rather than invalidating the shape.
+      if (value === true) out.locked = true;
       continue;
     }
     if (!fieldFits(key, value, type)) return undefined;

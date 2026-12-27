@@ -202,6 +202,26 @@ describe("authors", () => {
   });
 });
 
+describe("locking", () => {
+  test("locked is stored only as true and read only when literally true", () => {
+    const doc = new PaintDoc();
+    const stored = (id: string) => doc.ydoc.getMap<Y.Map<unknown>>("shapes").get(id)?.get("locked");
+    doc.add({ ...rect("a"), locked: true });
+    doc.add({ ...rect("b"), locked: false as never });
+    expect([stored("a"), doc.get("b")?.locked, stored("b")]).toEqual([true, undefined, undefined]);
+    doc.patch("a", { locked: false });
+    expect(doc.get("a")).toEqual({ ...rect("a"), z: 1 });
+    doc.patch("a", { locked: true });
+    expect(doc.get("a")?.locked).toBe(true);
+
+    // A peer's non-true value reads as unlocked; archives drop it without dropping the shape.
+    doc.ydoc.getMap<Y.Map<unknown>>("shapes").get("b")?.set("locked", "yes");
+    expect(doc.get("b")).toEqual({ ...rect("b"), z: 2 });
+    expect(validateShape({ ...rect(""), locked: 1 })?.locked).toBeUndefined();
+    expect(validateShape({ ...rect(""), locked: true })?.locked).toBe(true);
+  });
+});
+
 describe("change events", () => {
   test("subscribers get added, changed, and removed ids per transaction", () => {
     const doc = new PaintDoc();

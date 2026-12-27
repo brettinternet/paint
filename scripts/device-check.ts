@@ -792,6 +792,79 @@ async function apiActivityCheck(browser: Browser, origin: string): Promise<strin
 }
 
 /**
+ * Shape locking with a real mouse: a drag that starts on a locked filled rect marquees the note
+ * on it instead of moving the rect, a tap selects the rect in its locked state, Ctrl+Shift+L
+ * unlocks it, and then the same drag moves it.
+ */
+async function apiLockingCheck(browser: Browser, origin: string): Promise<string> {
+  const context = await browser.newContext({ viewport: { width: 1024, height: 768 } });
+  try {
+    const { page, client } = await openClient(context, "locking", roomUrl(origin).url());
+    const applied = await agentCall<{ results: { id: string }[]; error?: string }>(
+      client,
+      "apply_ops",
+      {
+        ops: [
+          { op: "add", shape: { type: "rect", x: 0, y: 0, w: 200, h: 200, fill: 9, locked: true } },
+          { op: "add", shape: { type: "rect", x: 120, y: 120, w: 20, h: 20, fill: 11 } },
+        ],
+      },
+    );
+    assert(!applied.error, `apply_ops: ${applied.error}`);
+    const [frame, note] = applied.results.map((r) => r.id) as [string, string];
+    await agentCall(client, "set_view", { center: [100, 100], zoom: 2 });
+    await page.keyboard.press("v");
+
+    const camera = await client.eval<{ x: number; y: number; zoom: number }>(
+      "window.paint.renderer.getCamera()",
+    );
+    const box = await page.locator("canvas").first().boundingBox();
+    assert(box, "canvas box");
+    const screen = (wx: number, wy: number) => ({
+      x: box.x + (wx - camera.x) * camera.zoom,
+      y: box.y + (wy - camera.y) * camera.zoom,
+    });
+    const drag = async (from: [number, number], to: [number, number]) => {
+      const a = screen(...from);
+      const b = screen(...to);
+      await page.mouse.move(a.x, a.y);
+      await page.mouse.down();
+      await page.mouse.move(b.x, b.y, { steps: 8 });
+      await page.mouse.up();
+    };
+    const frameShape = () =>
+      client.eval<{ x: number; locked?: true }>(`window.paint.doc.get(${JSON.stringify(frame)})`);
+    const selection = async () => (await agentCall<{ ids: string[] }>(client, "get_selection")).ids;
+
+    await drag([40, 40], [160, 160]);
+    const marqueed = await selection();
+    assert(
+      (await frameShape()).x === 0 && JSON.stringify(marqueed) === JSON.stringify([note]),
+      `drag over locked: frame x ${(await frameShape()).x}, selection ${JSON.stringify(marqueed)}`,
+    );
+
+    const tap = screen(40, 40);
+    await page.mouse.click(tap.x, tap.y);
+    await until(
+      "the locked rect to be selected",
+      async () => JSON.stringify(await selection()) === JSON.stringify([frame]),
+    );
+    const hint = await page.locator(".hint").textContent();
+    assert(hint?.startsWith("Locked"), `status hint: ${hint}`);
+    const shot = join(tmpdir(), `paint-device-check-locked-${Date.now()}.png`);
+    await page.screenshot({ path: shot });
+
+    await page.keyboard.press("Control+Shift+L");
+    await until("Ctrl+Shift+L to unlock", async () => (await frameShape()).locked === undefined);
+    await drag([40, 40], [60, 40]);
+    await until("the unlocked rect to move", async () => (await frameShape()).x === 20);
+    return `drag on a locked rect marqueed the note; tap selected it with the Locked hint; Ctrl+Shift+L unlocked it and a drag moved it 20px; screenshot ${shot}`;
+  } finally {
+    await context.close();
+  }
+}
+
+/**
  * Help → Connect agent: the room link in both snippets and on the clipboard, fresh after a room
  * switch; on the Public Canvas a notice whose button opens a new private room.
  */
@@ -1805,6 +1878,9 @@ try {
       );
       await run("api shortcuts", async () =>
         apiShortcutsCheck(await launch("chromium"), server.origin),
+      );
+      await run("api locking", async () =>
+        apiLockingCheck(await launch("chromium"), server.origin),
       );
     }
     if (leg === "headless") await run(leg, async () => headlessLeg(await launch("chromium")));

@@ -167,6 +167,14 @@ describe("WebMCP", () => {
     expect(JSON.parse((await byName.get("get_board")?.execute({})) ?? "")).toMatchObject({
       total: 3,
     });
+    const frame = state.doc.shapes()[0]?.id;
+    await byName.get("apply_ops")?.execute({
+      ops: [{ op: "patch", target: frame, set: { locked: true } }],
+    });
+    expect(
+      JSON.parse((await byName.get("get_board")?.execute({ locked: true })) ?? ""),
+    ).toMatchObject({ total: 1, shapes: [{ id: frame, locked: true }] });
+    expect(await paint.call("set_selection", { ids: [frame] })).toEqual({ ids: [frame] });
     await expect(byName.get("get_view")?.execute({ nope: 1 }) as Promise<string>).rejects.toThrow(
       'unknown field "nope"',
     );

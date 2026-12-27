@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import * as Y from "yjs";
-import { runCommand } from "../commands/registry";
+import { getCommand, runCommand } from "../commands/registry";
 import { MAX_POINTS, type NewShape, PaintDoc, type Shape } from "../doc";
 import { Input, type RawPointer } from "../input/input";
 import type { Bounds } from "../raster/shape";
@@ -513,6 +513,49 @@ describe("select", () => {
     expect(marquee([45, 45], [40, 40], { shift: true })).toEqual([rect, dot]);
   });
 
+  test("locked shapes: a drag over one marquees, a tap inspects it, and only unlocking frees it", () => {
+    const { doc, select, tap } = selectSetup();
+    const frame = doc.add({ type: "rect", x: 0, y: 0, w: 100, h: 100, fill: 1, locked: true });
+    const note = doc.add({ type: "rect", x: 40, y: 40, w: 10, h: 10, fill: 2 });
+    const before = doc.shapes();
+
+    // A drag that starts on the locked frame is a marquee: it selects the note, moves nothing.
+    drag(select.tool, [
+      [10, 10],
+      [60, 60],
+    ]);
+    expect(getState().selection).toEqual([note]);
+    expect(doc.shapes()).toEqual(before);
+    expect(runCommand("edit.select-all")).toBe(true);
+    expect(getState().selection).toEqual([note]);
+
+    // A tap selects it in the locked state: edits are disabled and the command reads Unlock.
+    expect(tap(10, 10)).toEqual([frame]);
+    expect(getCommand("edit.lock")?.label).toBe("Unlock");
+    for (const id of ["edit.delete", "edit.cut", "edit.duplicate", "edit.nudge-right"]) {
+      expect(runCommand(id)).toBe(false);
+    }
+    expect(doc.shapes()).toEqual(before);
+
+    // Ctrl+Shift+L unlocks it in one undo step, and then a drag moves it.
+    const steps = doc.undoManager.undoStack.length;
+    expect(runCommand("edit.lock")).toBe(true);
+    expect(doc.get(frame)?.locked).toBeUndefined();
+    expect(doc.undoManager.undoStack).toHaveLength(steps + 1);
+    drag(select.tool, [
+      [10, 10],
+      [15, 10],
+    ]);
+    expect(doc.get(frame)?.x).toBe(5);
+
+    // Lock again, then Unlock all frees every locked shape at once.
+    expect(runCommand("edit.lock")).toBe(true);
+    doc.patch(note, { locked: true });
+    expect(runCommand("edit.unlock-all")).toBe(true);
+    expect(doc.shapes().some((s) => s.locked)).toBe(false);
+    expect(runCommand("edit.unlock-all")).toBe(false);
+  });
+
   test("dragging a selection moves it as a draft, then commits one step that one undo reverts", () => {
     const { doc, host, select, tap } = selectSetup();
     const a = doc.add({ type: "rect", x: 0, y: 0, w: 10, h: 10, fill: 1 });
@@ -852,6 +895,19 @@ describe("eraser", () => {
     expect(ids()).toEqual([outline]);
     drag(tool, [[30, 30]]);
     expect(ids()).toEqual([outline]);
+  });
+
+  test("locked shapes survive taps and drags", () => {
+    const { doc, tool, ids } = eraserSetup();
+    const frame = doc.add({ type: "rect", x: 0, y: 0, w: 60, h: 60, fill: 1, locked: true });
+    const dot = doc.add({ type: "rect", x: 20, y: 20, w: 4, h: 4, fill: 2 });
+    drag(tool, [[5, 5]]);
+    expect(ids()).toEqual([frame, dot]);
+    drag(tool, [
+      [5, 22],
+      [55, 22],
+    ]);
+    expect(ids()).toEqual([frame]);
   });
 
   test("a pen's eraser end erases while another tool is active", () => {
