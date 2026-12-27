@@ -5,16 +5,16 @@ status: todo
 labels: [tools, ui, input, sync]
 blocked_by: [PAINT-60]
 created: 2026-12-27T03:22:30Z
-updated: 2026-12-27T03:22:30Z
+updated: 2026-12-27T03:24:28Z
 ---
 
-Add standard whiteboard power workflows to Select—drag modifiers, a Win98 right-click context menu, and lightweight shape grouping—so organizing sticky notes and multi-part templates feels as fluid as Excalidraw, Lucid, and FigJam while staying true to 1998 Paint.
+Add standard whiteboard power workflows to Select—drag modifiers, a Win98 right-click context menu, and lightweight shape grouping—and expose grouping across every LLM/agent surface so organizing sticky notes and multi-part templates feels as fluid as Excalidraw, Lucid, and FigJam while staying true to 1998 Paint.
 
 ### Motivation
 
 - Peeling off copies of sticky notes (`Alt+drag`), aligning them cleanly in columns (`Shift+drag`), forcing a marquee over an unlocked filled container (`Ctrl/Cmd+drag`), and cycling stacked shapes (`Alt+click`) are universal muscle memory across modern whiteboards.
 - Right-click in Select currently acts identically to left-click; turning it into a classic Win98 popup menu puts Lock/Unlock, Duplicate, Z-order, Group, and Delete right under the cursor.
-- Multi-shape elements (like a column box + header bar + icon + title) break apart when moved unless grouped.
+- Multi-shape elements (like a column box + header bar + icon + title) break apart when moved unless grouped—both for human users and for LLM agents assembling templates.
 
 ### Design
 
@@ -33,26 +33,32 @@ Add standard whiteboard power workflows to Select—drag modifiers, a Win98 righ
    - Clamp menu coordinates inside the viewport, support ArrowUp/ArrowDown/Enter/Esc keyboard navigation, and close on outside pointerdown, scroll/zoom, tool switch, or room switch.
    - Touch parity: every action remains accessible via the Edit menu and Select options well.
 
-3. Lightweight shape grouping (`src/doc.ts`, `src/archive.ts`, `src/tools/select.ts`, `src/agent/ops.ts`, `src/agent/describe.ts`):
-   - Add optional forward-compatible `group?: string` (short UUID/string id, max 64 chars) to `Shape`, `SHAPE_KEYS`, and `ShapePatch`. Fits the flat `shapes` Y.Map with no tree structure to get out of sync.
-   - Preserve `group` through `.paint.svg` / `.paint.json` archives (remapping group IDs on Import/Paste/Duplicate so copies get a fresh shared group ID rather than merging into the original group!).
-   - Expose `group` in `get_board` and allow setting/clearing it in `apply_ops` (`add`/`patch`).
+3. Lightweight shape grouping (`src/doc.ts`, `src/archive.ts`, `src/tools/select.ts`):
+   - Add optional forward-compatible `group?: string` (non-empty string id, max 64 chars) to `Shape`, `SHAPE_KEYS`, and `ShapePatch`. Fits the flat `shapes` Y.Map with no tree structure to get out of sync.
+   - Preserve `group` through `.paint.svg` / `.paint.json` archives (remapping group IDs on Import/Paste/Duplicate so copies get a fresh shared group ID rather than merging into the original group).
    - Commands: `edit.group` ("Group", `Ctrl+G`, enabled when 2+ unlocked shapes are selected and not already one single group) assigns a fresh `group` ID in one undoable batch; `edit.ungroup` ("Ungroup", `Ctrl+Shift+G`, enabled when selection includes any grouped shape) clears `group` on selected shapes.
    - Selection behavior: clicking a grouped unlocked shape selects all unlocked shapes sharing its `group` ID; double-clicking a grouped shape drills into that single member (selecting just it, or opening text edit if it is a text shape).
 
-4. Documentation (`SPEC.md`):
-   - Document drag/click modifiers, Select right-click context menu, and `group` / Group–Ungroup in `SPEC.md`.
+4. Full LLM & agent interface (`src/agent/ops.ts`, `src/agent/tools.ts`, `src/agent/describe.ts`, `src/ui/agent.ts`, `packages/agent/src/cli.ts`, `packages/agent/src/mcp.ts`, `public/llms.txt`, `SPEC.md`):
+   - Because `window.paint`, WebMCP, `painternet` CLI, and `painternet mcp` all adapt `TOOLS` and `callTool` from `src/agent/tools.ts`, expose grouping cleanly across all surfaces:
+     - `src/agent/ops.ts`: add `"group"` to every shape type in `ADD_FIELDS` and `PATCH_FIELDS` (including `fill` and `image` in `PATCH_FIELDS`), plus optional `group` on `connect`. Validate non-empty string up to 64 chars in `parseField()`; `null` in `patch.set` removes `group`.
+     - `src/agent/tools.ts`: add `group` to `add.shape`, `connect`, and `patch.set` (`string | null`) JSON schemas; add optional `group?: string` filter to `get_board` schema so agents can inspect all shapes in a group in one call; update `apply_ops` and `get_board` descriptions; include a grouped component example in `EXAMPLES`.
+     - `src/agent/describe.ts`: expose `group` on returned shapes in `describeShape` and filter by optional `group` in `describeBoard`.
+     - `packages/agent/src/cli.ts`: add `--group <id>` option to `painternet inspect` forwarding to `get_board`.
+     - `src/ui/agent.ts`: verify `set_selection` interacts predictably with grouped shapes.
+     - `public/llms.txt` (bundled as `painternet --skill`): document `group` in `apply` ops, `inspect --group`, and grouping multi-part components (e.g., column border + header + icon + title).
+     - Document drag/click modifiers, Select right-click context menu, and `group` / Group–Ungroup in `SPEC.md`.
 
 ### Verification
 
-- Unit tests in `src/doc.test.ts`, `src/archive.test.ts`, `src/tools/tools.test.ts`, and `src/agent/agent.test.ts` covering all four modifiers, group ID remapping on copy/duplicate/import, group selection & double-click drill-in, and context menu item selection.
+- Unit tests in `src/doc.test.ts`, `src/archive.test.ts`, `src/tools/tools.test.ts`, `src/agent/agent.test.ts`, `src/ui/agent.test.ts`, and `packages/agent/` (`task agent:test`) covering all four modifiers, group ID remapping on copy/duplicate/import, group selection & double-click drill-in, context menu actions, and `group` across `apply_ops`/`get_board`/CLI/MCP/WebMCP.
 - Browser verification via `task device:check`.
 
 ## Acceptance criteria
 
 - [ ] Select supports Alt+drag to duplicate and drag in one undo step, Shift+drag to constrain movement to the horizontal or vertical axis, Ctrl/Cmd+drag to force marquee selection even over an unlocked filled shape, and Alt+click to cycle through overlapping shapes under the cursor. Verify: mise exec -- bun test src/tools/tools.test.ts
 - [ ] Right-clicking on the canvas in Select opens a classic Win98 context menu at the cursor with context-appropriate actions (Cut, Copy, Duplicate, Delete, Bring to Front, Send to Back, Group/Ungroup, Lock/Unlock, Paste, Select all, Unlock all), keyboard-navigable and viewport-clamped, with all actions also reachable via Edit menu/options well on touch. Verify: mise exec -- bun test src/ui/ && mise exec -- task device:check -- api
-- [ ] Shape supports an optional forward-compatible group?: string field (preserved in archives, get_board, and apply_ops); Edit -> Group (Ctrl+G) and Edit -> Ungroup (Ctrl+Shift+G) group/ungroup selections, clicking any member selects the unlocked group, and double-clicking drills into an individual member. SPEC.md documents the modifiers, context menu, and grouping. Verify: mise exec -- bun test src/doc.test.ts src/archive.test.ts src/tools/ src/agent/agent.test.ts && rg -n 'Group' SPEC.md
+- [ ] Shape supports an optional forward-compatible group?: string field (preserved in archives with ID remapping on import/paste/duplicate); Edit -> Group (Ctrl+G) and Edit -> Ungroup (Ctrl+Shift+G) group/ungroup selections with double-click drill-in; LLM surfaces (src/agent/tools.ts JSON schemas/descriptions/EXAMPLES, src/agent/ops.ts, src/agent/describe.ts, window.paint/WebMCP, painternet CLI inspect --group / apply and MCP, public/llms.txt) expose group on add/connect/patch and get_board filtering; SPEC.md documents modifiers, context menu, and grouping. Verify: mise exec -- bun test src/doc.test.ts src/archive.test.ts src/tools/ src/agent/agent.test.ts src/ui/agent.test.ts && mise exec -- task agent:test && rg -n 'group|Group' SPEC.md public/llms.txt
 
 ## Definition of done
 

@@ -5,7 +5,7 @@ status: todo
 labels: [tools, render, ui, input]
 blocked_by: [PAINT-58]
 created: 2026-12-27T03:22:30Z
-updated: 2026-12-27T03:22:30Z
+updated: 2026-12-27T03:24:28Z
 ---
 
 Eliminate blind grabs and awkward tool-switching when placing and rearranging sticky notes and shapes in Select.
@@ -36,20 +36,21 @@ Eliminate blind grabs and awkward tool-switching when placing and rearranging st
    - When `reopen(shape)` is triggered from Select (double-click), record `returnToSelect = true`. On `commit()` or `cancel()`, restore `tool: "select"` with `selection: [shape.id]` (if the shape still exists).
    - Add a compact toggle option in `textTool` (`keepTool` / "Stay in text", default `false` for sticky notes or a general toggle, also toggleable by double-clicking the Text tool button in the toolbox following Excalidraw's tool-lock convention). When creating a new sticky note (`fill !== undefined`) with `keepTool` off, committing a non-empty note switches to `select` and selects the newly created note ID so the user can immediately drag it into position.
 
-4. Sticky-note minimum height (`src/raster/text.ts`, `SPEC.md`):
+4. Sticky-note minimum height & LLM layout docs (`src/raster/text.ts`, `src/agent/tools.ts`, `public/llms.txt`, `SPEC.md`):
    - In `noteLayout()`, enforce a minimum inner content height of 2 text lines (e.g. `Math.max(lines.length, 2) * GLYPH_HEIGHT * scale`, preserving vertical padding and deterministic layout across peers and archives—height is derived, never stored).
+   - Update `MANUAL` / `apply_ops` description in `src/agent/tools.ts` and the text/sticky-note geometry section of `public/llms.txt` (which also drives `painternet --skill`) to document the 2-line minimum card height so LLMs spacing stacked sticky notes do not overlap them.
    - Update affected raster/archive/agent tests and document any layout change in `SPEC.md`.
 
 ### Verification
 
-- Unit tests in `src/tools/tools.test.ts` and `src/raster/raster.test.ts` for two-pass hit testing, plain-text box hits, hover state updates, return-to-Select after double-click edit and new sticky note commit, stay-in-tool toggle, and minimum sticky note height.
+- Unit tests in `src/tools/tools.test.ts`, `src/raster/raster.test.ts`, and `src/agent/agent.test.ts` for two-pass hit testing, plain-text box hits, hover state updates, return-to-Select after double-click edit and new sticky note commit, stay-in-tool toggle, and minimum sticky note height.
 - Browser check via `task device:check` verifying hover outline, `move` cursor, and post-it create -> drag -> double-click edit -> drag flow.
 
 ## Acceptance criteria
 
 - [ ] hitTest in src/tools/hit.ts checks exact pixel hits (radius = 0) across all candidates before falling back to tolerance slop, and plain text shapes hit-test by their bounding box (matching textTool.textAt). Verify: mise exec -- bun test src/tools/tools.test.ts
 - [ ] Hovering in Select tool (mouse/pen with no buttons pressed) displays a subtle preview outline around the exact shape under the cursor without dirtying raster tiles and sets the cursor to move over unlocked shapes (default over empty space or locked shapes). Verify: mise exec -- bun test src/render/ src/ui/ && mise exec -- task device:check -- api
-- [ ] Double-clicking text or a sticky note from Select always returns to Select (keeping that shape selected) after committing or cancelling; committing a newly created sticky note returns to Select with the new note selected unless the user toggled Stay in text (or double-clicked the Text tool button); sticky notes have a comfortable minimum card height (~2 lines at current scale) for easier dragging on mouse and touch. Verify: mise exec -- bun test src/raster/ src/tools/ && mise exec -- task device:check -- api
+- [ ] Double-clicking text or a sticky note from Select always returns to Select (keeping that shape selected) after committing or cancelling; committing a newly created sticky note returns to Select with the new note selected unless Stay in text is toggled; sticky notes enforce a ~2-line minimum card height documented in SPEC.md, src/agent/tools.ts, and public/llms.txt so LLMs space notes accurately. Verify: mise exec -- bun test src/raster/ src/tools/ src/agent/ && mise exec -- task device:check -- api
 
 ## Definition of done
 
