@@ -20,7 +20,8 @@ ROOM is a room link or id; it defaults to PAINT_ROOM.
   watch [ROOM]                          JSONL of other actors' changes until interrupted
   mcp                                   MCP server over stdio
 
-Environment: PAINT_ROOM, PAINT_RELAY_URL, PAINT_SITE_URL`;
+Environment: PAINT_ROOM, PAINT_RELAY_URL, PAINT_SITE_URL; for mcp, PAINT_AGENT_NAME and
+PAINT_AGENT_COLOR set how people in the room see the agent`;
 
 class Usage extends Error {}
 

@@ -10,6 +10,8 @@ export type ConnectionInputs = {
   relayLog: boolean;
   /** Peers with a live connection. */
   peers: number;
+  /** People present through the relay log (headless agents). */
+  relayPeople: number;
   /** Every relay failed (`relay-failed`) and none has opened since. */
   relayFailed: boolean;
   /** A peer could not be reached (`peer-connect-failed`) and has not connected since. */
@@ -27,7 +29,8 @@ export type ConnectionState =
 export function connectionState(inputs: ConnectionInputs): ConnectionState {
   if (!inputs.online) return { kind: "offline" };
   if (inputs.unreachable) return { kind: "failed", reason: "peer" };
-  if (inputs.peers > 0) return { kind: "connected", count: inputs.peers + 1 };
+  const others = inputs.peers + inputs.relayPeople;
+  if (others > 0) return { kind: "connected", count: others + 1 };
   if (inputs.relays > 0 || inputs.relayLog) return { kind: "alone" };
   if (inputs.relayFailed) return { kind: "failed", reason: "relay" };
   return { kind: "connecting" };

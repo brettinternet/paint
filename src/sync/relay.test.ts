@@ -4,7 +4,8 @@ import { MAX_BLOB } from "../../relay/src/limits";
 import { PaintDoc } from "../doc";
 import type { RoomStore } from "../persist";
 import { base58Encode, deriveBits, deriveName } from "../room";
-import { openRelay, type Relay, type RelayKeys, relayKeys, seal, unseal } from "./relay";
+import type { RelayPresence } from "./presence";
+import { openRelay, type Relay, type RelayKeys, relayKeys, seal, toBase64, unseal } from "./relay";
 
 const WEBP_SAMPLE = new Uint8Array([
   0x52, 0x49, 0x46, 0x46, 0x10, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20,
@@ -23,6 +24,11 @@ class FakeRelay {
   full = false;
   hellos = 0;
   sockets = new Set<FakeSocket>();
+  /** Advertises the presence capability; an older relay refuses presence frames. */
+  caps = true;
+  /** Presence frames received, and each socket's latest blob. */
+  presenceFrames = 0;
+  presences = new Map<FakeSocket, string>();
 
   connect = (_url: string): WebSocket => {
     const socket = new FakeSocket(this);
@@ -54,7 +60,17 @@ class FakeRelay {
         this.served++;
         reply({ type: "entry", seq, blob });
       }
-      return reply({ type: "synced", head: this.head() });
+      reply({ type: "synced", head: this.head(), ...(this.caps ? { caps: ["presence"] } : {}) });
+      for (const [other, blob] of this.presences) {
+        if (other !== from) reply({ type: "presence", from: other.id, blob });
+      }
+      return;
+    }
+    if (frame.type === "presence") {
+      if (!this.caps) return reply({ type: "error", code: "bad_request" });
+      this.presenceFrames++;
+      this.presences.set(from, frame.blob);
+      return this.broadcast(from, { type: "presence", from: from.id, blob: frame.blob });
     }
     if (atob(frame.blob).length > MAX_BLOB) return reply({ type: "error", code: "blob_too_large" });
     if (this.full) return reply({ type: "error", code: "room_full" });
@@ -69,8 +85,18 @@ class FakeRelay {
       return reply({ type: "ack", seq });
     }
     reply({ type: "ack", seq });
-    const entry = JSON.stringify({ type: "entry", seq, blob: frame.blob });
-    for (const other of this.sockets) if (other !== from) other.deliver(entry);
+    this.broadcast(from, { type: "entry", seq, blob: frame.blob });
+  }
+
+  broadcast(from: FakeSocket | undefined, frame: object) {
+    const data = JSON.stringify(frame);
+    for (const other of this.sockets) if (other !== from) other.deliver(data);
+  }
+
+  closed(socket: FakeSocket) {
+    this.sockets.delete(socket);
+    if (this.presences.delete(socket))
+      this.broadcast(socket, { type: "presence", from: socket.id });
   }
 }
 
@@ -79,6 +105,7 @@ class FakeSocket {
   onopen: (() => void) | null = null;
   onmessage: ((event: { data: string }) => void) | null = null;
   onclose: (() => void) | null = null;
+  readonly id = crypto.randomUUID();
   constructor(readonly relay: FakeRelay) {}
 
   send(data: string): void {
@@ -93,7 +120,7 @@ class FakeSocket {
   close(): void {
     if (this.readyState === 3) return;
     this.readyState = 3;
-    this.relay.sockets.delete(this);
+    this.relay.closed(this);
     queueMicrotask(() => this.onclose?.());
   }
 }
@@ -146,6 +173,7 @@ async function client(
     recheckMs?: number;
     compactAt?: number;
     readOnly?: boolean;
+    onPresence?: (from: string, presence: RelayPresence | undefined) => void;
   } = {},
 ) {
   keys ??= await relayKeys("room-under-test");
@@ -159,6 +187,7 @@ async function client(
     recheckMs: options.recheckMs ?? 60_000,
     compactAt: { entries: options.compactAt ?? 1e9, bytes: 1e12 },
     readOnly: options.readOnly ?? false,
+    onPresence: options.onPresence,
   });
   relays.push(handle);
   await until(() => handle.up);
@@ -630,5 +659,123 @@ describe("relay flush", () => {
     a.relay.resume();
     await flushed;
     expect(ids(await joiner(relay))).toEqual(["later"]);
+  });
+});
+
+describe("relay presence", () => {
+  const agent: RelayPresence = { name: "Agent", color: 5, agent: true, cursor: [1, 2] };
+
+  /** A client that records the presence it is told about, by `from`. */
+  async function watcher(relay: FakeRelay) {
+    const seen = new Map<string, RelayPresence>();
+    const events: [string, RelayPresence | undefined][] = [];
+    const handle = await client(relay, {
+      onPresence: (from, presence) => {
+        events.push([from, presence]);
+        if (presence) seen.set(from, presence);
+        else seen.delete(from);
+      },
+    });
+    return { ...handle, seen, events };
+  }
+
+  const sealed = async (value: unknown, purpose: "log" | "presence") =>
+    toBase64(await seal(keys, new TextEncoder().encode(JSON.stringify(value)), purpose));
+
+  test("log and presence blobs never open as each other", async () => {
+    keys ??= await relayKeys("room-under-test");
+    const text = new TextEncoder().encode(JSON.stringify(agent));
+    const presence = await seal(keys, text, "presence");
+    expect(await unseal(keys, presence, "presence")).toEqual(text);
+    expect(unseal(keys, presence)).rejects.toThrow();
+    expect(unseal(keys, await seal(keys, text), "presence")).rejects.toThrow();
+
+    // Through the relay: a log blob sent as presence is ignored, presence in the log is skipped.
+    const relay = new FakeRelay();
+    const b = await watcher(relay);
+    const a = await client(relay);
+    a.doc.add(rect("real"));
+    await settle();
+    relay.broadcast(undefined, { type: "presence", from: "x", blob: relay.log[0]?.blob });
+    relay.log.push({ seq: ++relay.last, blob: toBase64(presence) });
+    const late = await joiner(relay);
+    expect(ids(late)).toEqual(["real"]);
+    await Bun.sleep(20);
+    expect(b.events).toEqual([]);
+  });
+
+  test("reaches the others, is replayed to a joiner, and is resent after a reconnect", async () => {
+    const relay = new FakeRelay();
+    const b = await watcher(relay);
+    const a = await client(relay);
+    a.relay.setPresence(agent);
+    await until(() => b.seen.size === 1);
+    expect([...b.seen.values()]).toEqual([agent]);
+
+    // At most one a second; the latest wins.
+    a.relay.setPresence({ ...agent, cursor: [3, 4] });
+    a.relay.setPresence({ ...agent, cursor: [5, 6], chat: "hi" });
+    await Bun.sleep(300);
+    expect(relay.presenceFrames).toBe(1);
+    await until(() => [...b.seen.values()][0]?.chat === "hi");
+    expect(relay.presenceFrames).toBe(2);
+    expect([...b.seen.values()]).toEqual([{ ...agent, cursor: [5, 6], chat: "hi" }]);
+
+    const c = await watcher(relay);
+    await until(() => c.seen.size === 1);
+    expect([...c.seen.values()]).toEqual([{ ...agent, cursor: [5, 6], chat: "hi" }]);
+
+    // A's socket drops: the others hear it is gone, then see it again from its new socket.
+    const [before] = b.seen.keys();
+    a.relay.kill();
+    await until(() => b.seen.size === 0);
+    expect(b.events.at(-1)).toEqual([before as string, undefined]);
+    await until(() => b.seen.size === 1, 5000);
+    expect([...b.seen.keys()]).not.toEqual([before]);
+  });
+
+  test("a dropped socket reports everyone gone, and the next hello replays them", async () => {
+    const relay = new FakeRelay();
+    const a = await client(relay);
+    a.relay.setPresence(agent);
+    const b = await watcher(relay);
+    await until(() => b.seen.size === 1);
+    const [from] = b.seen.keys();
+    b.relay.kill();
+    await until(() => b.seen.size === 0);
+    expect(b.events.at(-1)).toEqual([from as string, undefined]);
+    await until(() => b.seen.size === 1, 5000);
+    expect([...b.seen.keys()]).toEqual([from as string]);
+  });
+
+  test("nothing is sent to a relay without the capability", async () => {
+    const relay = new FakeRelay();
+    relay.caps = false;
+    const a = await client(relay);
+    a.relay.setPresence(agent);
+    a.doc.add(rect("still-acked"));
+    await a.relay.flush(2000);
+    await Bun.sleep(50);
+    expect(relay.presenceFrames).toBe(0);
+    expect(ids(await joiner(relay))).toEqual(["still-acked"]);
+  });
+
+  test("payloads that fail to open or validate are ignored", async () => {
+    const relay = new FakeRelay();
+    const b = await watcher(relay);
+    const inject = (blob: unknown) =>
+      relay.broadcast(undefined, { type: "presence", from: "x", blob });
+    inject(await sealed({ name: "Agent", color: 1 }, "presence"));
+    inject(await sealed({ name: " ", color: 5 }, "presence"));
+    inject(await sealed({ ...agent, cursor: [0, 1e9] }, "presence"));
+    inject(await sealed({ ...agent, chat: 5 }, "presence"));
+    inject(toBase64(await seal(keys, new TextEncoder().encode("{not json"), "presence")));
+    inject("%%%");
+    inject(42);
+    relay.broadcast(undefined, { type: "presence", from: "x" });
+    inject(await sealed(agent, "presence"));
+    await until(() => b.events.length > 0);
+    await Bun.sleep(20);
+    expect(b.events).toEqual([["x", agent]]);
   });
 });

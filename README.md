@@ -89,7 +89,7 @@ As an MCP server, with the room in configuration rather than in the conversation
 }
 ```
 
-It serves `get_board`, `render_board`, `apply_ops`, `import_archive`, `export_archive`, `undo`, and `redo`, each with an optional `room`, plus `create_room` and `wait_for_change`. The link is the room's only key: giving it to an agent gives the room to the agent and to its model provider. The Public Canvas is peer to peer only and not reachable this way.
+It serves `get_board`, `render_board`, `apply_ops`, `import_archive`, `export_archive`, `undo`, and `redo`, each with an optional `room`, plus `create_room`, `wait_for_change`, and `set_presence`. People in the room see the agent in their People list with a bot icon, and its cursor at its last edit; set `PAINT_AGENT_NAME` (default "Agent") and `PAINT_AGENT_COLOR` (a color name such as `Teal`, or its palette index; default random) in `env`, and call `set_presence({ name?, color?, cursor?, status? })` to point somewhere or show a status beside the cursor for 5 seconds. The link is the room's only key: giving it to an agent gives the room to the agent and to its model provider. The Public Canvas is peer to peer only and not reachable this way.
 
 To release the package, bump `version` in `packages/agent/package.json`, merge to `main`, then push a matching tag: `git tag agent-v0.1.0 && git push origin agent-v0.1.0`. The Agent workflow tests, builds, and publishes it with npm trusted publishing.
 

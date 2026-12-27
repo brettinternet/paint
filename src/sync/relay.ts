@@ -1,7 +1,8 @@
 import * as Y from "yjs";
-import { MAX_BLOB, MAX_ROOM } from "../../relay/src/limits";
+import { MAX_BLOB, MAX_PRESENCE, MAX_ROOM } from "../../relay/src/limits";
 import type { RoomStore } from "../persist";
 import { deriveBits, deriveName } from "../room";
+import { identityOf, point, type RelayPresence } from "./presence";
 
 // The relay's encrypted room log (SPEC "Relay"), loaded only when the build sets VITE_RELAY_URL.
 // The Worker sees a derived room name and AES-256-GCM blobs, never the room id or a drawing.
@@ -11,6 +12,9 @@ import { deriveBits, deriveName } from "../room";
 // then the data. A document update or snapshot too large for one blob travels as several parts
 // of one group. A snapshot's last part rides the `snapshot` frame, so the log only drops entries
 // once every part is stored; a `compacted` message then tells live clients the tail restarted.
+//
+// Presence (a headless agent's name, cursor, and status) is a separate frame the relay holds per
+// socket: one sealed JSON payload with its own additional data, so neither kind opens as the other.
 
 const UPDATE = 0;
 const SNAPSHOT = 1;
@@ -28,6 +32,8 @@ const SEND_GAP_MS = 100;
 const RATE_LIMITED_RETRY_MS = 1000;
 /** How long a multi-part message may wait for its missing parts. */
 const GROUP_TIMEOUT_MS = 60_000;
+/** The relay forwards at most one presence frame a second per socket (burst 5). */
+const PRESENCE_GAP_MS = 1000;
 const BACKOFF_MIN_MS = 1000;
 const BACKOFF_MAX_MS = 60_000;
 const COMPACT_ENTRIES = 200;
@@ -48,16 +54,24 @@ export async function relayKeys(id: string): Promise<RelayKeys> {
   return { name, key };
 }
 
-const aad = (keys: RelayKeys) => new TextEncoder().encode(keys.name);
+/** What a sealed blob is: a log entry, or presence. */
+export type Purpose = "log" | "presence";
 
-/** A random 96-bit nonce, then the ciphertext and tag; the room name is additional data. */
+const aad = (keys: RelayKeys, purpose: Purpose) =>
+  new TextEncoder().encode(purpose === "log" ? keys.name : `${keys.name}:${purpose}`);
+
+/**
+ * A random 96-bit nonce, then the ciphertext and tag. The room name is additional data, with
+ * `:presence` appended for presence.
+ */
 export async function seal(
   keys: RelayKeys,
   plaintext: Uint8Array<ArrayBuffer>,
+  purpose: Purpose = "log",
 ): Promise<Uint8Array<ArrayBuffer>> {
   const iv = crypto.getRandomValues(new Uint8Array(NONCE_BYTES));
   const sealed = await crypto.subtle.encrypt(
-    { name: "AES-GCM", iv, additionalData: aad(keys) },
+    { name: "AES-GCM", iv, additionalData: aad(keys, purpose) },
     keys.key,
     plaintext,
   );
@@ -67,13 +81,14 @@ export async function seal(
   return out;
 }
 
-/** Rejects a blob sealed for another room, under another key, or altered in any byte. */
+/** Rejects a blob sealed for another room or purpose, under another key, or altered in any byte. */
 export async function unseal(
   keys: RelayKeys,
   blob: Uint8Array<ArrayBuffer>,
+  purpose: Purpose = "log",
 ): Promise<Uint8Array<ArrayBuffer>> {
   const plaintext = await crypto.subtle.decrypt(
-    { name: "AES-GCM", iv: blob.subarray(0, NONCE_BYTES), additionalData: aad(keys) },
+    { name: "AES-GCM", iv: blob.subarray(0, NONCE_BYTES), additionalData: aad(keys, purpose) },
     keys.key,
     blob.subarray(NONCE_BYTES),
   );
@@ -215,9 +230,34 @@ export class RelayError extends Error {}
 
 type Frame =
   | { type: "entry"; seq: number; blob: string }
-  | { type: "synced"; head: number }
+  | { type: "synced"; head: number; caps?: unknown }
   | { type: "ack"; seq: number }
-  | { type: "error"; code: string };
+  | { type: "error"; code: string }
+  | { type: "presence"; from: unknown; blob?: unknown };
+
+/** `value` as a presence payload, or undefined when any field is invalid. */
+export function presenceOf(value: unknown): RelayPresence | undefined {
+  const identity = identityOf(value);
+  if (!identity) return undefined;
+  const { cursor, view, chat } = value as Record<string, unknown>;
+  const out: RelayPresence = { ...identity };
+  if (cursor === null) out.cursor = null;
+  else if (cursor !== undefined) {
+    const at = point(cursor);
+    if (!at) return undefined;
+    out.cursor = at;
+  }
+  if (view !== undefined) {
+    const at = point(view);
+    if (!at) return undefined;
+    out.view = at;
+  }
+  if (chat !== undefined) {
+    if (typeof chat !== "string") return undefined;
+    out.chat = chat;
+  }
+  return out;
+}
 
 export type RelayOptions = {
   /** The room's WebSocket URL. */
@@ -229,6 +269,11 @@ export type RelayOptions = {
   changed?: () => void;
   /** Called when the relay rejects an update because the room hit its byte cap. */
   onRoomFull?: (() => void) | undefined;
+  /**
+   * Another socket's presence, new or changed, or `undefined` when it is gone. When this socket
+   * drops, every known one is reported gone; the next `hello` replays those still here.
+   */
+  onPresence?: ((from: string, presence: RelayPresence | undefined) => void) | undefined;
   connect?: (url: string) => WebSocket;
   recheckMs?: number;
   /** Tail size that triggers compaction. Defaults vary per client so one usually goes first. */
@@ -248,6 +293,11 @@ export type Relay = {
   readonly ready: Promise<void>;
   /** Lifts `readOnly` and re-checks the log at once. */
   enableWrites(): void;
+  /**
+   * Publishes this client's presence once synced, if the relay advertised the capability: at
+   * most once a second (the latest wins), and again on every new socket.
+   */
+  setPresence(presence: RelayPresence): void;
   /**
    * Resolves once the relay acknowledged appends covering what the document holds now, riding
    * through reconnects. Does not wait for compaction. Rejects with `RelayError("room_full")`,
@@ -303,6 +353,13 @@ export async function openRelay(options: RelayOptions): Promise<Relay> {
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let pingTimer: ReturnType<typeof setTimeout> | undefined;
   let writable = !options.readOnly;
+  let presence: RelayPresence | undefined;
+  /** This socket's relay understands presence frames. */
+  let presenceCap = false;
+  let presenceAt = Number.NEGATIVE_INFINITY;
+  let presenceTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Sockets whose presence was reported, by `from`. */
+  const present = new Set<string>();
   let markReady = ignore;
   let failReady: (error: Error) => void = ignore;
   const ready = new Promise<void>((resolve, reject) => {
@@ -526,6 +583,47 @@ export async function openRelay(options: RelayOptions): Promise<Relay> {
     apply(concat(group.parts));
   };
 
+  const publish = () => {
+    const socket = ws;
+    if (!presence || !synced || !presenceCap || !socket || presenceTimer) return;
+    const wait = presenceAt + PRESENCE_GAP_MS - Date.now();
+    if (wait > 0) {
+      presenceTimer = setTimeout(() => {
+        presenceTimer = undefined;
+        publish();
+      }, wait);
+      return;
+    }
+    presenceAt = Date.now();
+    const plaintext = new TextEncoder().encode(JSON.stringify(presence));
+    seal(keys, plaintext, "presence")
+      .then((sealed) => {
+        // The relay would drop a larger blob, or take its longer frame for a request and answer it.
+        if (ws !== socket || socket.readyState !== OPEN || sealed.length > MAX_PRESENCE) return;
+        socket.send(JSON.stringify({ type: "presence", blob: toBase64(sealed) }));
+      })
+      .catch(ignore);
+  };
+
+  const receivePresence = async (from: unknown, blob: unknown) => {
+    if (typeof from !== "string") return;
+    if (blob === undefined) {
+      if (present.delete(from)) options.onPresence?.(from, undefined);
+      return;
+    }
+    if (typeof blob !== "string") return;
+    let value: RelayPresence | undefined;
+    try {
+      const plaintext = await unseal(keys, fromBase64(blob), "presence");
+      value = presenceOf(JSON.parse(new TextDecoder().decode(plaintext)));
+    } catch {
+      // Not ours, tampered with, or not JSON: ignore it.
+    }
+    if (!value) return;
+    present.add(from);
+    options.onPresence?.(from, value);
+  };
+
   const onFrame = async (data: string) => {
     if (data === "pong") {
       clearTimeout(pingTimer);
@@ -538,7 +636,9 @@ export async function openRelay(options: RelayOptions): Promise<Relay> {
     } catch {
       return;
     }
-    if (frame.type === "entry") {
+    if (frame.type === "presence") {
+      await receivePresence(frame.from, frame.blob);
+    } else if (frame.type === "entry") {
       await entry(frame.seq, frame.blob);
       if (synced) void pump();
     } else if (frame.type === "ack") {
@@ -564,9 +664,11 @@ export async function openRelay(options: RelayOptions): Promise<Relay> {
       synced = true;
       retryMs = BACKOFF_MIN_MS;
       recheck = true;
+      presenceCap = Array.isArray(frame.caps) && frame.caps.includes("presence");
       markReady();
       options.changed?.();
       void pump();
+      publish();
     }
   };
 
@@ -578,6 +680,13 @@ export async function openRelay(options: RelayOptions): Promise<Relay> {
     local.length = 0;
     clearTimeout(pingTimer);
     pingTimer = undefined;
+    // A new socket is a new `from` with a fresh allowance.
+    clearTimeout(presenceTimer);
+    presenceTimer = undefined;
+    presenceAt = Number.NEGATIVE_INFINITY;
+    presenceCap = false;
+    for (const from of present) options.onPresence?.(from, undefined);
+    present.clear();
     for (const request of pending.splice(0)) request.reject(new Error("closed"));
     try {
       socket.close();
@@ -661,6 +770,10 @@ export async function openRelay(options: RelayOptions): Promise<Relay> {
       return synced;
     },
     ready,
+    setPresence(next) {
+      presence = next;
+      publish();
+    },
     enableWrites() {
       if (writable) return;
       writable = true;

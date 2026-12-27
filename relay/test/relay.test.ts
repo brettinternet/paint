@@ -2,9 +2,24 @@ import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from "c
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import type { Room } from "../src/index";
-import { EXPIRY_MS, MAX_BLOB, MAX_ROOM, MAX_SOCKETS } from "../src/limits";
+import {
+  EXPIRY_MS,
+  MAX_BLOB,
+  MAX_PRESENCE,
+  MAX_ROOM,
+  MAX_SOCKETS,
+  RATE_PER_SECOND,
+} from "../src/limits";
 
-type Frame = { type: string; seq?: number; head?: number; blob?: string; code?: string };
+type Frame = {
+  type: string;
+  seq?: number;
+  head?: number;
+  blob?: string;
+  code?: string;
+  from?: string;
+  caps?: string[];
+};
 
 const ORIGIN = "https://brett.cloud";
 
@@ -117,7 +132,10 @@ describe("log", () => {
 
     const late = await connect(room);
     late.send({ type: "hello", after: 1 });
-    expect(await late.take(3)).toEqual([...expected.slice(1), { type: "synced", head: 3 }]);
+    expect(await late.take(3)).toEqual([
+      ...expected.slice(1),
+      { type: "synced", head: 3, caps: ["presence"] },
+    ]);
     expect(a.frames).toEqual([]);
   });
 
@@ -232,7 +250,7 @@ describe("lifecycle", () => {
 
     const b = await connect(room);
     b.send({ type: "hello", after: 2 });
-    expect(await b.take(1)).toEqual([{ type: "synced", head: 0 }]);
+    expect(await b.take(1)).toEqual([{ type: "synced", head: 0, caps: ["presence"] }]);
     expect(await rows(room)).toEqual([]);
   });
 
@@ -304,5 +322,130 @@ describe("lifecycle", () => {
     expect(row?.seq).toBe(1);
     expect(row?.ts).toBeGreaterThanOrEqual(before);
     expect(new Uint8Array(row?.blob as ArrayBuffer)).toEqual(blob);
+  });
+});
+
+describe("presence", () => {
+  const presence = (client: Client, blob: unknown) => client.send({ type: "presence", blob });
+
+  /** Every frame up to and including the first of `type`. */
+  async function through(client: Client, type: string): Promise<Frame[]> {
+    const out: Frame[] = [];
+    while (out.at(-1)?.type !== type) out.push(await client.next());
+    return out;
+  }
+
+  it("forwards with from, replays to a joiner after synced, and says gone on close", async () => {
+    const room = roomName();
+    const [a, b] = await Promise.all([connect(room), connect(room)]);
+    presence(a, b64(bytes(10, 1)));
+    const first = await b.next();
+    expect(first).toMatchObject({ type: "presence", blob: b64(bytes(10, 1)) });
+    const from = first.from as string;
+    expect(from).toEqual(expect.any(String));
+    presence(a, b64(bytes(10, 2)));
+    expect(await b.next()).toEqual({ type: "presence", from, blob: b64(bytes(10, 2)) });
+    presence(b, b64(bytes(4, 3)));
+    const other = (await a.next()).from as string;
+    expect(other).not.toBe(from);
+
+    const late = await connect(room);
+    late.send({ type: "hello", after: 0 });
+    const [synced, ...replay] = await late.take(3);
+    expect(synced).toEqual({ type: "synced", head: 0, caps: ["presence"] });
+    expect(new Map(replay.map((f) => [f.from, f.blob]))).toEqual(
+      new Map([
+        [from, b64(bytes(10, 2))],
+        [other, b64(bytes(4, 3))],
+      ]),
+    );
+
+    a.ws.close(1000);
+    expect(await b.next()).toEqual({ type: "presence", from });
+    expect(await late.next()).toEqual({ type: "presence", from });
+    // A socket without presence leaves silently.
+    late.ws.close(1000);
+    await late.waitClosed();
+    expect(await append(b, bytes(1))).toBe(1);
+    expect(b.frames).toEqual([]);
+  });
+
+  it("keeps presence across hibernation and never touches storage", async () => {
+    const room = roomName();
+    const [a, b] = await Promise.all([connect(room), connect(room)]);
+    presence(a, b64(bytes(16, 5)));
+    const { from } = await b.next();
+
+    await evictDurableObject(stub(room));
+
+    const late = await connect(room);
+    late.send({ type: "hello", after: 0 });
+    expect(await late.take(2)).toEqual([
+      { type: "synced", head: 0, caps: ["presence"] },
+      { type: "presence", from, blob: b64(bytes(16, 5)) },
+    ]);
+    const stored = await runInDurableObject(stub(room), async (_, state) => ({
+      rows: state.storage.sql.exec("SELECT * FROM entries").toArray().length,
+      kv: (await state.storage.list()).size,
+      alarm: await state.storage.getAlarm(),
+    }));
+    expect(stored).toEqual({ rows: 0, kv: 0, alarm: null });
+    expect(await append(b, bytes(1))).toBe(1);
+
+    a.ws.close(1000);
+    expect(await late.next()).toMatchObject({ type: "entry", seq: 1 });
+    expect(await late.next()).toEqual({ type: "presence", from });
+  });
+
+  it("drops oversized, invalid, and over-rate frames without a reply", async () => {
+    const room = roomName();
+    const [a, b] = await Promise.all([connect(room), connect(room)]);
+    presence(a, b64(bytes(MAX_PRESENCE + 1)));
+    presence(a, "not base64!");
+    presence(a, 42);
+    presence(a, b64(bytes(MAX_PRESENCE, 1)));
+    expect(await append(a, bytes(1))).toBe(1);
+    expect(await through(b, "entry")).toEqual([
+      { type: "presence", from: expect.any(String), blob: b64(bytes(MAX_PRESENCE, 1)) },
+      { type: "entry", seq: 1, blob: b64(bytes(1)) },
+    ]);
+
+    // A fresh socket's burst is 5 frames, then 1 a second.
+    const c = await connect(room);
+    for (let i = 0; i < 20; i++) presence(c, b64(bytes(2, i)));
+    expect(await append(c, bytes(1))).toBe(2);
+    const forwarded = (await through(b, "entry")).filter((f) => f.type === "presence");
+    expect(forwarded.length).toBeGreaterThanOrEqual(5);
+    expect(forwarded.length).toBeLessThanOrEqual(6);
+    expect(c.frames).toEqual([]);
+  });
+
+  it("a presence frame between two appends leaves both acks in order", async () => {
+    const a = await connect(roomName());
+    a.send({ type: "append", blob: b64(bytes(1, 1)) });
+    presence(a, b64(bytes(8)));
+    a.send({ type: "append", blob: b64(bytes(1, 2)) });
+    expect(await a.take(2)).toEqual([
+      { type: "ack", seq: 1 },
+      { type: "ack", seq: 2 },
+    ]);
+  });
+
+  it("does not spend the shared rate bucket, and is not blocked by an empty one", async () => {
+    const room = roomName();
+    const [a, b] = await Promise.all([connect(room), connect(room)]);
+    for (let i = 0; i < 5; i++) presence(a, b64(bytes(2, i)));
+    for (let i = 0; i < RATE_PER_SECOND; i++) a.send({ type: "append", blob: b64(bytes(1, i)) });
+    const replies = await a.take(RATE_PER_SECOND);
+    expect(replies.every((f) => f.type === "ack")).toBe(true);
+
+    const c = await connect(room);
+    for (let i = 0; i < 40; i++) c.send({ type: "append", blob: b64(bytes(1, i)) });
+    expect((await c.take(40)).some((f) => f.code === "rate_limited")).toBe(true);
+    presence(c, b64(bytes(3, 9)));
+    let frame = await b.next();
+    while (frame.blob !== b64(bytes(3, 9))) frame = await b.next();
+    expect(frame).toMatchObject({ type: "presence" });
+    expect(c.frames).toEqual([]);
   });
 });

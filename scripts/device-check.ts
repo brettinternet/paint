@@ -19,7 +19,9 @@
 //              and Room menu, and Set name plus a reload restores no agent flag
 //   headless   the `paint` CLI and a Chromium tab (`?p2p=off`) on one room through a local relay
 //              (`--var DEV:true`): shapes the CLI applies appear in the tab, and a stroke drawn
-//              in the tab appears in `paint inspect`. Needs `task agent:build` and no internet.
+//              in the tab appears in `paint inspect`; then `paint mcp` in the room counts as a
+//              second person, with the bot icon in the People list and its cursor at its last
+//              edit, and is gone when the process ends. Needs `task agent:build` and no internet.
 //
 // The core flow: open a room, draw a stroke, undo, redo, open a second client on the same link,
 // and confirm both count two people and hold the same shapes. Runs against the dev server because
@@ -1319,6 +1321,57 @@ async function startLocalRelay(): Promise<{ url: string; stop(): void }> {
   return { url: `ws://127.0.0.1:${port}/paint-relay`, stop };
 }
 
+/** `paint mcp` over stdio, with a bare JSON-RPC client. */
+function startMcp(env: Record<string, string>) {
+  const child = spawn(process.execPath, ["packages/agent/dist/paint.js", "mcp"], {
+    env: { ...process.env, ...env },
+    stdio: ["pipe", "pipe", "inherit"],
+  });
+  const waiting = new Map<number, (message: { result?: unknown; error?: unknown }) => void>();
+  let buffer = "";
+  child.stdout?.setEncoding("utf8").on("data", (chunk: string) => {
+    buffer += chunk;
+    for (let newline = buffer.indexOf("\n"); newline >= 0; newline = buffer.indexOf("\n")) {
+      const message = JSON.parse(buffer.slice(0, newline));
+      buffer = buffer.slice(newline + 1);
+      waiting.get(message.id)?.(message);
+    }
+  });
+  const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+  let id = 0;
+  const send = (message: object) => child.stdin?.write(`${JSON.stringify(message)}\n`);
+  const request = (method: string, params: object) =>
+    new Promise<unknown>((resolve, reject) => {
+      const current = ++id;
+      waiting.set(current, ({ result, error }) =>
+        error ? reject(new Check(JSON.stringify(error))) : resolve(result),
+      );
+      send({ jsonrpc: "2.0", id: current, method, params });
+    });
+  return {
+    async initialize() {
+      await request("initialize", {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "device-check", version: "0" },
+      });
+      send({ jsonrpc: "2.0", method: "notifications/initialized" });
+    },
+    async call(name: string, args: object): Promise<Record<string, unknown>> {
+      type Result = { content: { text: string }[]; isError?: boolean };
+      const result = (await request("tools/call", { name, arguments: args })) as Result;
+      const text = result.content.at(-1)?.text ?? "";
+      if (result.isError) throw new Check(`paint mcp ${name}: ${text}`);
+      return JSON.parse(text);
+    },
+    async stop() {
+      child.stdin?.end();
+      await Promise.race([exited, sleep(STEP_MS)]);
+      child.kill();
+    },
+  };
+}
+
 async function headlessLeg(browser: Browser): Promise<string> {
   const relay = await startLocalRelay();
   let dev: { origin: string; stop(): void };
@@ -1354,7 +1407,45 @@ async function headlessLeg(browser: Browser): Promise<string> {
       const board = JSON.parse(await paint(["inspect", room]));
       return board.shapes.some((shape: { type: string }) => shape.type === "path");
     });
-    return "CLI shapes reach the tab and the tab's stroke reaches paint inspect";
+
+    const mcp = startMcp({
+      PAINT_RELAY_URL: relay.url,
+      PAINT_ROOM: room,
+      PAINT_AGENT_NAME: "Claude",
+    });
+    try {
+      await mcp.initialize();
+      const applied = await mcp.call("apply_ops", { ops: [box(200)] });
+      const b = applied.affectedBounds as { x0: number; y0: number; x1: number; y1: number };
+      const edit = [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2];
+      await expectShapes(tab.client, 4, "the shape paint mcp applied");
+      await until("the tab to count paint mcp as a second person", async () => {
+        return (await peopleCount(tab.client)) === 2;
+      });
+      const cursor = () =>
+        tab.client.eval<number[] | null>(
+          "window.paint.presence.people().find((p) => p.agent && p.name === 'Claude')?.cursor ?? null",
+        );
+      await until(
+        "the agent's cursor at its last edit",
+        async () => JSON.stringify(await cursor()) === JSON.stringify(edit),
+        STEP_MS,
+        cursor,
+      );
+      await tab.page.locator(".titlebar .people").click();
+      const botRow = ".people-menu .menu-item:has(img.icon)";
+      await until("the bot icon beside the agent in the People list", async () =>
+        (await tab.page.locator(botRow).textContent())?.includes("Claude"),
+      );
+      await tab.page.keyboard.press("Escape");
+    } finally {
+      await mcp.stop();
+    }
+    await until("the agent to leave when its process ends", async () => {
+      const people = await tab.client.eval<number>("window.paint.presence.people().length");
+      return people === 0 && (await peopleCount(tab.client)) === 1;
+    });
+    return "CLI shapes reach the tab and the tab's stroke reaches paint inspect; paint mcp shows as a second person with the bot icon and its cursor at its last edit, and leaves on exit";
   } finally {
     await context.close();
     dev.stop();

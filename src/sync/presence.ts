@@ -95,13 +95,14 @@ export const MAX_LASER = 512;
 /** Chat closes this long after the last keystroke (ms); text past MAX_CHAT is cut off. */
 export const CHAT_MS = 5000;
 export const MAX_CHAT = 80;
-/** Keeps a malicious draft from stalling the rasterizer with a huge line. */
-const MAX_COORD = 1 << 20;
+/** The largest coordinate accepted from a peer: keeps a malicious draft from stalling the rasterizer. */
+export const MAX_COORD = 1 << 20;
 
 const coord = (v: unknown): v is number =>
   typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= MAX_COORD;
 
-function point(v: unknown): [number, number] | undefined {
+/** A world point within MAX_COORD, or undefined. */
+export function point(v: unknown): [number, number] | undefined {
   return Array.isArray(v) && v.length === 2 && coord(v[0]) && coord(v[1])
     ? [v[0], v[1]]
     : undefined;
@@ -675,4 +676,74 @@ export class Presence {
   private changedLocal(): void {
     for (const schedule of this.flushes) schedule();
   }
+}
+
+/** A participant on the relay: who, where it works, and an optional status beside its cursor. */
+export type RelayPresence = Identity & {
+  /** World px, or null when hidden. */
+  cursor?: [number, number] | null;
+  /** Viewport center in world px. */
+  view?: [number, number];
+  chat?: string;
+};
+
+/**
+ * People the relay carries (headless agents), fed into `presence` as one more transport with
+ * peer ids `relay:<from>`. Browsers only listen: they never publish to the relay, so nobody is
+ * listed twice.
+ *
+ * The relay replays a socket's stored payload to every joiner, so a status passes on only when
+ * it differs from that socket's previous payload; the publisher removes it after CHAT_MS.
+ */
+export function relayPeople(
+  presence: Presence,
+  doc: PaintDoc,
+): {
+  update(from: string, person: RelayPresence | undefined): void;
+  count(): number;
+  stop(): void;
+} {
+  type Handler<A extends unknown[]> = (...args: A) => void;
+  let onMessage: Handler<[unknown, string, string]> = () => {};
+  let onJoin: Handler<[string, string]> = () => {};
+  let onLeave: Handler<[string]> = () => {};
+  const connection = presence.connect(doc, {
+    send: () => {},
+    onMessage: (fn) => {
+      onMessage = fn;
+    },
+    onPeerJoin: (fn) => {
+      onJoin = fn;
+    },
+    onPeerLeave: (fn) => {
+      onLeave = fn;
+    },
+  });
+  /** Each known peer's last status. */
+  const chats = new Map<string, string | undefined>();
+
+  return {
+    update(from, person) {
+      const peer = `relay:${from}`;
+      if (!person) {
+        if (!chats.delete(peer)) return;
+        onLeave(peer);
+        connection.identify(peer, undefined);
+        return;
+      }
+      const known = chats.has(peer);
+      const message: Live = { c: person.cursor ? [...person.cursor] : null };
+      if (person.view) message.v = [...person.view];
+      if (person.chat !== (known ? chats.get(peer) : undefined)) message.t = person.chat ?? "";
+      chats.set(peer, person.chat);
+      connection.identify(peer, person);
+      if (!known) onJoin(peer, peer);
+      onMessage(message, peer, peer);
+    },
+    count: () => chats.size,
+    stop: () => {
+      chats.clear();
+      connection.stop();
+    },
+  };
 }

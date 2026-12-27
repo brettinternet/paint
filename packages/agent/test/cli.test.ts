@@ -11,6 +11,7 @@ import {
   spawnPaint,
   startRelay,
   tempDir,
+  watchPresence,
 } from "./helpers";
 
 let relay: LocalRelay;
@@ -107,6 +108,19 @@ describe("paint CLI over the relay", () => {
     const head = await logHead(relay, id);
     expect((await paint(relay, ["apply", id], { stdin: JSON.stringify([box(9)]) })).code).toBe(0);
     expect(await logHead(relay, id)).toBe(head + 1);
+  });
+
+  test("one-shot commands and watch publish no presence", async () => {
+    const id = idOf(json(await paint(relay, ["new", "--ops", "-"], { stdin: "[]" })).url);
+    const presence = await watchPresence(relay, id);
+    expect((await paint(relay, ["apply", id], { stdin: JSON.stringify([box(0)]) })).code).toBe(0);
+    expect((await paint(relay, ["inspect", id])).code).toBe(0);
+    await watching(id, async () => {});
+    // A presence frame would have reached this socket before the relay forwarded the next entry.
+    expect((await paint(relay, ["apply", id], { stdin: JSON.stringify([box(9)]) })).code).toBe(0);
+    await Bun.sleep(200);
+    expect(presence.frames).toEqual([]);
+    presence.close();
   });
 
   test("watch prints another actor's changes as JSONL", async () => {

@@ -29,6 +29,8 @@ MCP client configuration:
 }
 ```
 
+`paint mcp` shows itself to people in the room with a bot icon and a cursor at its last edit. `PAINT_AGENT_NAME` (default "Agent") and `PAINT_AGENT_COLOR` (a color name such as `Teal`, or its palette index; default random) set how it appears; the `set_presence` tool changes its name, color, cursor, or a status shown beside the cursor for 5 seconds.
+
 The link is the room's only key: giving it to an agent gives the room to the agent and to its model provider.
 
 Text rendering uses the Spleen font by Frederic Cambus (BSD 2-Clause, `dist/LICENSE.spleen`).
