@@ -330,21 +330,24 @@ export async function openRelay(options: RelayOptions): Promise<Relay> {
     });
   };
 
+  /** Sends one message and returns its sealed size. */
   const send = async (message: Message, snapshotUpto?: number): Promise<number> => {
     const wait = lastSend + SEND_GAP_MS - Date.now();
     if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
     lastSend = Date.now();
     const sealed = await seal(keys, encodeMessage(message));
     const blob = toBase64(sealed);
-    if (snapshotUpto !== undefined) return request({ type: "snapshot", upto: snapshotUpto, blob });
-    const ack = await request({ type: "append", blob });
-    tail += 1;
-    tailBytes += sealed.length;
-    return ack;
+    if (snapshotUpto !== undefined) await request({ type: "snapshot", upto: snapshotUpto, blob });
+    else await request({ type: "append", blob });
+    return sealed.length;
   };
 
   const append = async (update: Uint8Array) => {
-    for (const message of messages(UPDATE, 0, update)) await send(message);
+    for (const message of messages(UPDATE, 0, update)) {
+      const bytes = await send(message);
+      tail += 1;
+      tailBytes += bytes;
+    }
     coverage = cover(coverage, update);
     save();
   };
@@ -356,13 +359,15 @@ export async function openRelay(options: RelayOptions): Promise<Relay> {
     const parts = messages(SNAPSHOT, upto, Y.encodeStateAsUpdate(doc));
     const last = parts.pop() as Message;
     // Reset first: entries that arrive meanwhile are the new tail, and a failed attempt waits
-    // for the tail to grow again instead of retrying at once.
+    // for the tail to grow again instead of retrying at once. The snapshot's own parts and
+    // marker are not counted, or a snapshot past the threshold would compact again at once.
     tail = 0;
     tailBytes = 0;
     save();
     for (const part of parts) await send(part);
     await send(last, upto);
     await send(messages(COMPACTED, upto, new Uint8Array())[0] as Message);
+    save();
   };
 
   const pump = async () => {

@@ -16,6 +16,8 @@ class FakeRelay {
   last = 0;
   /** Entries sent in reply to `hello`. */
   served = 0;
+  /** Snapshot frames stored: the seq each got and the last seq it covers. */
+  snapshots: { seq: number; upto: number }[] = [];
   up = true;
   sockets = new Set<FakeSocket>();
 
@@ -57,6 +59,7 @@ class FakeRelay {
     const seq = ++this.last;
     this.log.push({ seq, blob: frame.blob });
     if (frame.type === "snapshot") {
+      this.snapshots.push({ seq, upto: frame.upto });
       this.log = this.log.filter((e) => e.seq > frame.upto);
       return reply({ type: "ack", seq });
     }
@@ -366,16 +369,49 @@ describe("relay compaction", () => {
     expect(ids(c)).toEqual(ids(a.doc));
   });
 
-  test("a document larger than one blob compacts in parts and arrives whole", async () => {
+  test("a document larger than one blob compacts in parts once and arrives whole", async () => {
     const relay = new FakeRelay();
     const a = await client(relay, { compactAt: 3 });
     a.doc.add({ ...rect("big"), type: "text", text: "x".repeat(MAX_BLOB * 2) });
-    await until(() => relay.log.length < relay.last, 5000);
+    await until(() => relay.snapshots.length > 0, 5000);
     await settle();
+
+    // The snapshot's own parts and marker, more than the threshold, do not trigger another.
+    await Bun.sleep(1000);
+    expect(relay.snapshots).toHaveLength(1);
+    const [snapshot] = relay.snapshots as [{ seq: number; upto: number }];
+    expect(relay.log.map((e) => e.seq)).toEqual(
+      Array.from({ length: relay.last - snapshot.upto }, (_, i) => snapshot.upto + 1 + i),
+    );
+    expect(relay.last).toBe(snapshot.seq + 1);
+    // Its parts alone reach the threshold.
+    expect(relay.log.length - 1).toBeGreaterThanOrEqual(3);
 
     const b = await joiner(relay);
     expect(ids(b)).toEqual(["big"]);
     expect(b.get("big")?.text).toHaveLength(MAX_BLOB * 2);
+  });
+
+  test("entries from other clients after a compaction count toward the next", async () => {
+    const relay = new FakeRelay();
+    const a = await client(relay, { compactAt: 3 });
+    const b = await client(relay);
+    a.doc.add({ ...rect("big"), type: "text", text: "x".repeat(MAX_BLOB * 2) });
+    await until(() => relay.snapshots.length > 0, 5000);
+    await settle();
+    expect(relay.snapshots).toHaveLength(1);
+
+    for (const id of ["b1", "b2", "b3"]) {
+      b.doc.add(rect(id));
+      await Bun.sleep(110);
+    }
+    await until(() => relay.snapshots.length > 1, 5000);
+    await Bun.sleep(1000);
+    expect(relay.snapshots).toHaveLength(2);
+
+    const c = await joiner(relay);
+    expect(ids(c)).toEqual(["b1", "b2", "b3", "big"]);
+    expect(c.get("big")?.text).toHaveLength(MAX_BLOB * 2);
   });
 
   test("an image shape syncs through the relay intact and room_full triggers onRoomFull", async () => {
