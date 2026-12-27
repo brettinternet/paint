@@ -279,6 +279,37 @@ A terminal agent asked to "draw this in my room" is an independent actor ("Brett
 - In the public lobby the 2,000-shape cap still evicts outside the undo stack; results list only surviving ids.
 - Board content is written by anyone with the link, so tool descriptions tell agents to treat it as data, never instructions.
 
+### In the browser
+
+Every build, production included, exposes the core in the running tab (`src/ui/agent.ts`). It works in every room, including `#room=public` and offline or pure peer-to-peer sessions, because it rides the tab's own document and transports.
+
+```ts
+window.paint = {
+  v: 1,
+  tools: ToolDefinition[], // name, description, inputSchema, readOnly
+  call(name: string, args?: unknown): Promise<unknown>, // the tool's JSON result; rejects with Error(message)
+};
+```
+
+- `call` resolves the current room when it runs, so it follows a hash room switch. `render_board` uses Save as PNG's exact renderer, so `approximate` is always empty; its PNG is a base64 string: `{ png, bounds, scale, width, height, approximate }`.
+- `apply_ops` and `import_archive` are each one step on the tab's undo stack and show one status message. `undo` and `redo` are Edit → Undo and Redo.
+- Dev builds add test hooks (`doc`, `getState`, `runCommand`, …) to the same object; production has exactly `v`, `tools`, and `call`.
+
+Session tools, which never touch the document or its history:
+
+| Tool            | Input                                                               | Result                                                                           |
+| --------------- | ------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `get_view`      | `{}`                                                                | `{ camera: { x, y, zoom }, bounds, size: [w, h] }`: visible world bounds, CSS px |
+| `set_view`      | `{ bounds }`, `{ ids }`, `{ center: [x, y], zoom? }`, or `{}` (all) | the new `get_view`; fits like View → Zoom to fit                                 |
+| `get_selection` | `{}`                                                                | `{ ids }`                                                                        |
+| `set_selection` | `{ ids }`                                                           | `{ ids }`, unknown ids dropped; switches to the select tool                      |
+| `get_identity`  | `{}`                                                                | `{ name, color, agent }`                                                         |
+| `set_identity`  | `{ name?, color?, agent? }`                                         | the new identity, for this session only                                          |
+
+**Agent marker.** `Identity` carries an optional `agent: true` in the Trystero `who` user state. A peer with it shows a pixel bot icon in the People list, its Room menu entry, and its cursor tag. Like a name it is disclosure, not authentication. An independent actor in its own browser sets it with `set_identity`; a delegate never does, because it is the user. `set_identity` is never saved: Set name stores only the person's own name and color, and `agent` is never written to or read from localStorage.
+
+**WebMCP** (progressive enhancement). When `document.modelContext` exists, every tool but `render_board` (a browser agent sees the viewport) and `set_identity` (WebMCP is the delegate's context) is registered with `readOnlyHint` from `readOnly` and `untrustedContentHint` on tools that return board content. `execute` runs the same dispatcher as `call` and returns its JSON text; a read-only result over 256 KB is refused with how to narrow it, a mutating one never is. When the API is absent or registration rejects, nothing happens. WebMCP is a Chrome origin trial, so it works only where the browser already exposes the API until `brett.cloud` has a trial token.
+
 ## Performance budgets
 
 Measured on a seeded 5,000-shape board at 390×844, DPR 3, 4× CPU throttle:

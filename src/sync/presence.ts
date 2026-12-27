@@ -4,8 +4,8 @@ import { MAX_POINTS, type PaintDoc, SHAPE_TYPES, type Shape, TEXT_FONTS } from "
 // cursor, viewport center, and drafts travel on the ephemeral `live` action, name and color on
 // Trystero user state. Presence is keyed by peer (one tab); names are keyed by user.
 
-/** A name and a palette index. */
-export type Identity = { name: string; color: number };
+/** A name, a palette index, and whether it is an agent: voluntary disclosure, not authentication. */
+export type Identity = { name: string; color: number; agent?: true };
 
 /** Palette indices a person can be: every color but black, the greys, and white. */
 export const PERSON_COLORS: readonly number[] = [2, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14, 15];
@@ -51,6 +51,7 @@ export type Person = {
   readonly peer: string;
   readonly name: string;
   readonly color: number;
+  readonly agent?: true | undefined;
   readonly cursor?: readonly [number, number] | undefined;
   readonly view?: readonly [number, number] | undefined;
   /** Where the cursor last was, kept after it hides: a touch's last contact. */
@@ -200,15 +201,16 @@ function draftShape(v: unknown): Shape | undefined {
   return out as Shape;
 }
 
-/** A user's name and color as shown, whatever they sent. */
+/** A user's name, color, and agent flag as shown, whatever they sent. */
 export function identityOf(v: unknown): Identity | undefined {
   if (!v || typeof v !== "object") return undefined;
-  const { name, color } = v as Record<string, unknown>;
+  const { name, color, agent } = v as Record<string, unknown>;
   if (typeof name !== "string" || typeof color !== "number" || !PERSON_COLORS.includes(color)) {
     return undefined;
   }
   const trimmed = name.trim().slice(0, MAX_NAME);
-  return trimmed ? { name: trimmed, color } : undefined;
+  if (!trimmed) return undefined;
+  return agent === true ? { name: trimmed, color, agent } : { name: trimmed, color };
 }
 
 /**
@@ -411,8 +413,17 @@ export class Presence {
     const out: Person[] = [];
     for (const { remotes, users } of this.connections) {
       for (const [peer, r] of remotes) {
-        const { name, color } = users.get(r.user) ?? fallback;
-        out.push({ peer, name, color, cursor: r.cursor, view: r.view, last: r.last, chat: r.chat });
+        const { name, color, agent } = users.get(r.user) ?? fallback;
+        out.push({
+          peer,
+          name,
+          color,
+          agent,
+          cursor: r.cursor,
+          view: r.view,
+          last: r.last,
+          chat: r.chat,
+        });
       }
     }
     return out;

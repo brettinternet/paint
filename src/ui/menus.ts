@@ -7,6 +7,7 @@ import {
   onCommandsChanged,
   shortcutText,
 } from "../commands/registry";
+import { iconImage } from "./icon";
 
 function wrap(index: number, length: number): number {
   return (index + length) % length;
@@ -67,6 +68,7 @@ export function createMenus(): HTMLElement {
     button.ariaDisabled = String(!isEnabled(command));
     const label = document.createElement("span");
     label.textContent = command.label;
+    if (command.icon) label.prepend(iconImage(command.icon));
     if (command.swatch) {
       const swatch = document.createElement("span");
       swatch.className = "menu-swatch";

@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import * as Y from "yjs";
 import { PaintDoc, type Shape } from "../doc";
 import {
+  identityOf,
   LASER_MS,
   type Live,
   MAX_CHAT,
@@ -279,4 +280,29 @@ test("image move drafts omit binary bytes over live and send a lightweight wiref
   // A malicious peer sending an image draft directly is dropped on receipt.
   b.link.deliver({ d: [img] });
   expect(b.presence.remoteDrafts()).toHaveLength(0);
+});
+
+test("the agent flag travels in the user state only as true and reaches the people list", () => {
+  expect(identityOf({ name: " Bot ", color: 4, agent: true })).toEqual({
+    name: "Bot",
+    color: 4,
+    agent: true,
+  });
+  expect(identityOf({ name: "Bot", color: 4, agent: "yes" })).toEqual({ name: "Bot", color: 4 });
+  const presence = new Presence({ name: "me", color: 2 });
+  let join: (peer: string, user: string) => void = () => {};
+  const { identify, stop } = presence.connect(new PaintDoc(), {
+    send: () => {},
+    onMessage: () => {},
+    onPeerJoin: (fn) => {
+      join = fn;
+    },
+    onPeerLeave: () => {},
+  });
+  cleanup.push(stop);
+  join("p", "u");
+  identify("u", { name: "Bot", color: 4, agent: true });
+  expect(presence.people()[0]).toMatchObject({ name: "Bot", agent: true });
+  identify("u", { name: "Bot", color: 4, agent: 1 });
+  expect(presence.people()[0]?.agent).toBeUndefined();
 });

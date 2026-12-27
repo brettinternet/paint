@@ -4,6 +4,7 @@ import {
   bindImagePaste,
   pasteClipboardImage,
   registerExportCommands,
+  renderPlanPng,
 } from "./commands/export";
 import { runCommand } from "./commands/registry";
 import { bindInput } from "./input/dom";
@@ -15,6 +16,7 @@ import { currentRoom, onRoomClose, onRoomOpen, startRooms } from "./room";
 import { registerTools } from "./tools";
 import { getActiveTool, getTools } from "./tools/registry";
 import { registerHelpCommands } from "./ui/about";
+import { createAgent, registerWebMcp } from "./ui/agent";
 import { bindChat } from "./ui/chat";
 import { bindConnection } from "./ui/connection";
 import { bindCursors } from "./ui/cursors";
@@ -90,6 +92,20 @@ tools.fill.registerCommands();
 registerExportCommands(renderer, tools.select.clearShapePreference);
 registerHelpCommands();
 if (viewport) bindArchiveDrop(viewport, renderer);
+// The agent surface (SPEC "Agents"): `window.paint` and, where the browser has it, WebMCP.
+const paint = createAgent({
+  doc: () => currentRoom().doc,
+  view: renderer,
+  getSelection: () => getState().selection,
+  setSelection: (ids) =>
+    setState(ids.length ? { tool: "select", selection: [...ids] } : { selection: [] }),
+  getIdentity: () => presence.identity,
+  setIdentity: (identity) => presence.setIdentity(identity),
+  showMessage,
+  renderPng: renderPlanPng,
+});
+Object.assign(window, { paint });
+registerWebMcp(paint, Reflect.get(document, "modelContext"));
 bindImagePaste(renderer, tools.select);
 bindShortcuts();
 trackView(canvas, renderer);
@@ -118,7 +134,7 @@ requestAnimationFrame(() => {
         const { killConnections } = startSync(presence, showConnection, () =>
           showMessage("Room is full; newer changes stay local"),
         );
-        if (import.meta.env.DEV) Object.assign(Reflect.get(window, "paint"), { killConnections });
+        if (import.meta.env.DEV) Object.assign(paint, { killConnections });
       })
       .catch(() => showConnection({ kind: "failed", reason: "relay" }));
   });
@@ -138,8 +154,10 @@ if (import.meta.env.DEV) {
     const { seedBoard } = await import("./dev/seed");
     seedBoard(currentRoom().doc, seed);
   }
-  Object.assign(window, {
-    paint: {
+  // Dev hooks for scripts/device-check.ts and scripts/demo.ts; a production build has none.
+  Object.defineProperties(
+    paint,
+    Object.getOwnPropertyDescriptors({
       getState,
       setState,
       getTools,
@@ -151,6 +169,6 @@ if (import.meta.env.DEV) {
       input,
       runCommand,
       showMessage,
-    },
-  });
+    }),
+  );
 }
