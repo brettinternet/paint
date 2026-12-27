@@ -19,7 +19,9 @@
 //              and Room menu, and Set name plus a reload restores no agent flag; Room → Activity…
 //              lists the agent's batch, Show frames it, and Select plus Delete removes it;
 //              Help → Connect agent carries the room link in its snippets, and on the Public
-//              Canvas a notice opens a new private room
+//              Canvas a notice opens a new private room; Help → Keyboard shortcuts… and `?` on
+//              desktop and phone: sections, no repeated shortcut, scrolls without clipping,
+//              keys kept from the canvas, and Esc, OK, and backdrop close it
 //   headless   the `paint` CLI and a Chromium tab (`?p2p=off`) on one room through a local relay
 //              (`--var DEV:true`): shapes the CLI applies appear in the tab, and a stroke drawn
 //              in the tab appears in `paint inspect`; then `paint mcp` in the room counts as a
@@ -898,6 +900,121 @@ async function apiConnectCheck(browser: Browser, origin: string): Promise<string
   }
 }
 
+/**
+ * Help → Keyboard shortcuts… and `?` on desktop and phone: every section, no shortcut on two
+ * commands, inside the viewport with the list scrolling to its last row, keys kept from the
+ * canvas while open, and Esc, OK, and a backdrop click each close it.
+ */
+async function apiShortcutsCheck(browser: Browser, origin: string): Promise<string> {
+  const shot = join(tmpdir(), `paint-device-check-shortcuts-${Date.now()}`);
+  mkdirSync(shot, { recursive: true });
+  const notes: string[] = [];
+  for (const [name, options] of [
+    ["desktop", { viewport: { width: 1024, height: 768 } }],
+    ["phone", PHONE],
+  ] as const) {
+    const context = await browser.newContext(options);
+    try {
+      let problems: string[] = [];
+      const { page } = await openClient(
+        context,
+        `shortcuts ${name}`,
+        roomUrl(origin).url(),
+        (tab) => {
+          problems = watchConsole(tab);
+        },
+      );
+      const dialog = page.locator('dialog[aria-label="Keyboard Shortcuts"]');
+      const closed = (how: string) =>
+        until(`${how} to close it`, async () => !(await dialog.isVisible()));
+      const byKey = async () => {
+        await page.keyboard.press("?");
+        await until("? to open the dialog", () => dialog.isVisible());
+      };
+
+      await page.locator(".menu-title", { hasText: "Help" }).click();
+      const item = page.locator('.menu-item[data-command="help.shortcuts"]');
+      assert((await item.textContent())?.endsWith("?"), `menu item: ${await item.textContent()}`);
+      await item.click();
+      await until("the Keyboard Shortcuts dialog", () => dialog.isVisible());
+
+      const headings = await dialog.locator(".shortcuts-heading").allTextContents();
+      assert(
+        JSON.stringify(headings) ===
+          JSON.stringify(["Tools", "Edit & Selection", "File, View & Room", "Canvas & Gestures"]),
+        `sections: ${headings}`,
+      );
+      const chords = await dialog
+        .locator(".shortcuts-section:not(:last-child) .shortcuts-chord")
+        .allTextContents();
+      const repeated = chords.filter((chord, i) => chords.indexOf(chord) !== i);
+      assert(repeated.length === 0, `shortcuts on two commands: ${repeated}`);
+      const labels = await dialog.locator("dt").allTextContents();
+      for (const label of ["Pencil", "Undo", "Zoom to fit", "Keyboard shortcuts", "Pan"]) {
+        assert(labels.includes(label), `no ${label} row: ${labels}`);
+      }
+
+      const viewport = page.viewportSize();
+      const box = await dialog.boundingBox();
+      assert(viewport && box, "dialog box");
+      assert(
+        box.x >= 0 &&
+          box.y >= 0 &&
+          box.x + box.width <= viewport.width &&
+          box.y + box.height <= viewport.height,
+        `dialog ${JSON.stringify(box)} outside ${JSON.stringify(viewport)}`,
+      );
+      const list = dialog.locator(".shortcuts");
+      const overflow = await list.evaluate((node) =>
+        [node, ...node.querySelectorAll("dt, dd")]
+          .filter((cell) => cell.scrollWidth > cell.clientWidth)
+          .map((cell) => cell.textContent),
+      );
+      assert(overflow.length === 0, `clipped: ${overflow.join(" | ")}`);
+      await page.screenshot({ path: join(shot, `${name}.png`) });
+      await list.evaluate((node) => {
+        node.scrollTop = node.scrollHeight;
+      });
+      const last = dialog.locator("dd").last();
+      const [listBox, lastBox, ok] = await Promise.all([
+        list.boundingBox(),
+        last.boundingBox(),
+        dialog.getByRole("button", { name: "OK" }).boundingBox(),
+      ]);
+      assert(
+        listBox && lastBox && ok && lastBox.y + lastBox.height <= listBox.y + listBox.height + 1,
+        `last row clipped: ${JSON.stringify({ listBox, lastBox })}`,
+      );
+      assert(ok.y + ok.height <= viewport.height, `OK below the screen: ${JSON.stringify(ok)}`);
+      const scrolls = await list.evaluate((node) => node.scrollHeight > node.clientHeight);
+      await page.screenshot({ path: join(shot, `${name}-scrolled.png`) });
+
+      const pressed = () => page.locator('.tool[aria-pressed="true"]').getAttribute("data-command");
+      const tool = await pressed();
+      assert(tool && tool !== "tool.eraser", `active tool: ${tool}`);
+      await page.keyboard.press("e");
+      assert((await pressed()) === tool, "E reached the canvas shortcuts");
+      await page.keyboard.press("Escape");
+      await closed("Esc");
+
+      await byKey();
+      await dialog.getByRole("button", { name: "OK" }).click();
+      await closed("OK");
+
+      await byKey();
+      await page.mouse.click(2, viewport.height - 2);
+      await closed("a backdrop click");
+      assert(problems.length === 0, `console: ${problems.join(" | ")}`);
+      notes.push(
+        `${name} ${Math.round(box.width)}×${Math.round(box.height)}${scrolls ? " scrolling" : ""}`,
+      );
+    } finally {
+      await context.close();
+    }
+  }
+  return `menu and ? open it; ${notes.join(", ")}; no repeated shortcut; Esc, OK, and backdrop close it; E stayed out of the canvas; screenshots ${shot}`;
+}
+
 // ---- Mobile Safari in the iOS Simulator ----
 
 /** Exit 0 means remote automation is on; it never prompts with stdin closed. */
@@ -1685,6 +1802,9 @@ try {
       );
       await run("api connect", async () =>
         apiConnectCheck(await launch("chromium"), server.origin),
+      );
+      await run("api shortcuts", async () =>
+        apiShortcutsCheck(await launch("chromium"), server.origin),
       );
     }
     if (leg === "headless") await run(leg, async () => headlessLeg(await launch("chromium")));

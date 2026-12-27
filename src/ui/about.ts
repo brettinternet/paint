@@ -2,6 +2,7 @@ import { registerCommand } from "../commands/registry";
 import { openConnect } from "./connect";
 import { createDialog } from "./dialog";
 import { BOT_ART, pixelIcon } from "./icon";
+import { openShortcuts } from "./shortcuts-dialog";
 
 const REPO_URL = "https://github.com/brettinternet/paint";
 const APP_VERSION = import.meta.env.VITE_APP_VERSION ?? "dev";
@@ -69,6 +70,14 @@ function openAbout(): void {
 }
 
 export function registerHelpCommands(): void {
+  registerCommand({
+    id: "help.shortcuts",
+    label: "Keyboard shortcuts…",
+    hint: "Lists every keyboard shortcut and canvas gesture.",
+    menu: "Help",
+    shortcut: "?",
+    run: openShortcuts,
+  });
   registerCommand({
     id: "help.connect-agent",
     label: "Connect agent…",

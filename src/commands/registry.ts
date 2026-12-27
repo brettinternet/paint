@@ -72,8 +72,7 @@ export function registerCommand(command: Command, before?: string): void {
   const index = before === undefined ? -1 : commands.findIndex((c) => c.id === before);
   if (index < 0) commands.push(command);
   else commands.splice(index, 0, command);
-  const shortcuts = typeof command.shortcut === "string" ? [command.shortcut] : command.shortcut;
-  chords.set(command, (shortcuts ?? []).map(parse));
+  chords.set(command, shortcuts(command).map(parse));
   commandsChanged();
 }
 
@@ -89,13 +88,23 @@ export function getCommand(id: string): Command | undefined {
   return commands.find((c) => c.id === id);
 }
 
+/** Every registered command, in registration order. */
+export function allCommands(): readonly Command[] {
+  return commands;
+}
+
 export function menuCommands(menu: MenuName): Command[] {
   return commands.filter((c) => c.menu === menu);
 }
 
+/** Every shortcut that triggers the command, displayed one first. */
+export function shortcuts(command: Command): readonly string[] {
+  return typeof command.shortcut === "string" ? [command.shortcut] : (command.shortcut ?? []);
+}
+
 /** The displayed shortcut, if any. */
 export function shortcutText(command: Command): string | undefined {
-  return typeof command.shortcut === "string" ? command.shortcut : command.shortcut?.[0];
+  return shortcuts(command)[0];
 }
 
 export function isEnabled(command: Command): boolean {
