@@ -1,12 +1,12 @@
 ---
 id: PAINT-53
 title: Help menu dialog to connect an agent
-status: todo
+status: done
 labels: [ui, docs]
 milestone: m-8
 blocked_by: [PAINT-51]
 created: 2026-12-27T02:12:24Z
-updated: 2026-12-27T02:12:24Z
+updated: 2026-12-27T02:34:55Z
 ---
 
 Add a "Connect agent..." command to the Help menu (before a separator and About) that opens a small Win98 modal dialog (using createDialog) with copyable instructions pre-filled for the current room.
@@ -23,9 +23,12 @@ Add a "Connect agent..." command to the Help menu (before a separator and About)
 
 ## Acceptance criteria
 
-- [ ] Help menu exposes a Connect agent command (with bot icon, above About) that opens a Win98 modal dialog; in a private room it pre-fills the current room URL into copyable MCP JSON (`npx -y @brettinternet/paint mcp`) and CLI (`npx -y @brettinternet/paint inspect`) blocks with working Copy buttons, refreshing after a room switch. Verify: mise exec -- bun test src/ui/ && mise exec -- task device:check -- api
-- [ ] On the Public Canvas (#room=public), the dialog hides headless snippets and shows a private-room notice with a button to open a new private room. Verify: mise exec -- bun test src/ui/ && mise exec -- task device:check -- api
-- [ ] SPEC.md documents the Help menu Connect agent dialog. Verify: rg -n "Connect agent" SPEC.md
+- [x] Help menu exposes a Connect agent command (with bot icon, above About) that opens a Win98 modal dialog; in a private room it pre-fills the current room URL into copyable MCP JSON (`npx -y @brettinternet/paint mcp`) and CLI (`npx -y @brettinternet/paint inspect`) blocks with working Copy buttons, refreshing after a room switch. Verify: mise exec -- bun test src/ui/ && mise exec -- task device:check -- api
+  Evidence: ran b3f1f0bb617e: sh -c 'mise exec -- bun test src/ui/ && mise exec -- task device:check -- api'
+- [x] On the Public Canvas (#room=public), the dialog hides headless snippets and shows a private-room notice with a button to open a new private room. Verify: mise exec -- bun test src/ui/ && mise exec -- task device:check -- api
+  Evidence: ran b3f1f0bb617e: sh -c 'mise exec -- bun test src/ui/ && mise exec -- task device:check -- api'
+- [x] SPEC.md documents the Help menu Connect agent dialog. Verify: rg -n "Connect agent" SPEC.md
+  Evidence: ran b3f1f0bb617e: rg -n 'Connect agent' SPEC.md
 
 ## Definition of done
 
