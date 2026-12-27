@@ -133,7 +133,6 @@ export class PaintDoc {
     this.shapesMap = ydoc.getMap("shapes");
     this.metaMap = ydoc.getMap("meta");
     this.limits = limits;
-    if (this.metaMap.get("v") === undefined) this.metaMap.set("v", SCHEMA_VERSION);
     this.undoManager = new Y.UndoManager([this.shapesMap, this.metaMap], {
       trackedOrigins: new Set([this.origin]),
       captureTimeout: 0,
@@ -189,6 +188,9 @@ export class PaintDoc {
    * step merges into the previous undo step instead.
    */
   batch(fn: () => void, join = false): void {
+    // Written at the first edit rather than on construction, so opening a room sends nothing; its
+    // own untracked transaction keeps undo from removing it.
+    if (!this.metaMap.has("v")) this.ydoc.transact(() => this.metaMap.set("v", SCHEMA_VERSION));
     if (!join) return void this.ydoc.transact(fn, this.origin);
     this.undoManager.captureTimeout = Number.POSITIVE_INFINITY;
     try {

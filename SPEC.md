@@ -79,7 +79,7 @@ It is a blind append-only log, not a Yjs peer:
 
 ```ts
 doc.getMap("shapes"); // Y.Map<id, Y.Map>: one entry per shape
-doc.getMap("meta"); // { v: 1, bg?: number } schema version and optional canvas background palette index (default 8, White)
+doc.getMap("meta"); // { v: 1, bg?: number } schema version (written at the first local edit) and optional canvas background palette index (default 8, White)
 
 type Shape = {
     id: string;
