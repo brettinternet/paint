@@ -1,10 +1,10 @@
 ---
 id: PAINT-58
 title: Shape locking (locked field, Select/Eraser immunity, and agent support)
-status: todo
+status: done
 labels: [tools, ui, sync]
 created: 2026-12-27T03:22:30Z
-updated: 2026-12-27T03:24:28Z
+updated: 2026-12-27T03:58:26Z
 ---
 
 Add soft shape locking (`locked?: true`) so template scaffolding (columns, frames, headers, diagram containers) cannot be accidentally dragged or erased while collaborating on a board, and expose locking across every LLM/agent surface.
@@ -50,12 +50,18 @@ On structured boards (such as a sprint retrospective or kanban layout), large ba
 
 ## Acceptance criteria
 
-- [ ] Shape supports an optional forward-compatible locked?: true field in src/doc.ts (stored only when true, validated strictly on read, preserved through .paint.svg/.paint.json archives and get_board). Verify: mise exec -- bun test src/doc.test.ts src/archive.test.ts src/agent/agent.test.ts
-- [ ] Locked shapes are ignored by Eraser (tap and drag), marquee selection, and Select all; dragging from a locked shape in Select starts a marquee selection instead of moving it, while tapping a locked shape selects it in a non-draggable locked state that can be unlocked via Ctrl+Shift+L, Edit -> Unlock, or the Select options button (and Edit -> Unlock all unlocks all locked shapes). Verify: mise exec -- bun test src/tools/ && mise exec -- task device:check -- api
-- [ ] LLM surfaces (src/agent/tools.ts JSON schemas/descriptions/EXAMPLES, src/agent/ops.ts, src/agent/describe.ts, window.paint/WebMCP, painternet CLI inspect/apply and MCP) expose locked on add/connect/patch and get_board filtering, public/llms.txt (and painternet --skill) documents locking template scaffolding and avoiding redundant background fills, and SPEC.md documents shape locking. Verify: mise exec -- bun test src/agent/agent.test.ts src/ui/agent.test.ts && mise exec -- task agent:test && rg -n 'locked' SPEC.md public/llms.txt
+- [x] Shape supports an optional forward-compatible locked?: true field in src/doc.ts (stored only when true, validated strictly on read, preserved through .paint.svg/.paint.json archives and get_board). Verify: mise exec -- bun test src/doc.test.ts src/archive.test.ts src/agent/agent.test.ts
+  Evidence: ran 969a4b325b6d: mise exec -- bun test src/doc.test.ts src/archive.test.ts src/agent/agent.test.ts
+- [x] Locked shapes are ignored by Eraser (tap and drag), marquee selection, and Select all; dragging from a locked shape in Select starts a marquee selection instead of moving it, while tapping a locked shape selects it in a non-draggable locked state that can be unlocked via Ctrl+Shift+L, Edit -> Unlock, or the Select options button (and Edit -> Unlock all unlocks all locked shapes). Verify: mise exec -- bun test src/tools/ && mise exec -- task device:check -- api
+  Evidence: ran 969a4b325b6d: sh -c 'mise exec -- bun test src/tools/ && mise exec -- task device:check -- api'
+- [x] LLM surfaces (src/agent/tools.ts JSON schemas/descriptions/EXAMPLES, src/agent/ops.ts, src/agent/describe.ts, window.paint/WebMCP, painternet CLI inspect/apply and MCP) expose locked on add/connect/patch and get_board filtering, public/llms.txt (and painternet --skill) documents locking template scaffolding and avoiding redundant background fills, and SPEC.md documents shape locking. Verify: mise exec -- bun test src/agent/agent.test.ts src/ui/agent.test.ts && mise exec -- task agent:test && rg -n 'locked' SPEC.md public/llms.txt
+  Evidence: ran 969a4b325b6d: sh -c 'mise exec -- bun test src/agent/agent.test.ts src/ui/agent.test.ts && mise exec -- task agent:test && rg -n '\''locked'\'' SPEC.md public/llms.txt'
 
 ## Definition of done
 
-- [ ] task ci passes on the final commit
-- [ ] Every checked acceptance criterion has recorded verification evidence
-- [ ] No test was deleted, skipped, or weakened
+- [x] task ci passes on the final commit
+  Evidence: ran 969a4b325b6d: mise exec -- task ci
+- [x] Every checked acceptance criterion has recorded verification evidence
+  Evidence: claimed 969a4b325b6d: AC 1-3 re-recorded with ran-command evidence on rebased 969a4b3
+- [x] No test was deleted, skipped, or weakened
+  Evidence: claimed fd0b27ca0d70: git diff HEAD~1 on tests: only additions; cli.test length check replaced by a stricter per-shape locked assertion; archive fixture rect gains locked:true; no skips
