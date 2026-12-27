@@ -248,6 +248,37 @@ Modern whiteboard features, each shaped so Paint could have shipped it. There is
 - Cursor chat is off in the lobby, so strangers cannot put text on each other's screens (M7).
 - The canvas background is locked to white in the lobby; background overrides are deleted on arrival.
 
+## Agents (M8)
+
+Agents read, edit, and render a board through one pure, DOM-free core, `src/agent/`, over `PaintDoc`. The in-browser API (`window.paint` and WebMCP) and the headless CLI/MCP server only adapt it, so they cannot drift. Neither mode adds a permission: possession of the link is the permission.
+
+|             | Delegate (on behalf of a user)                  | Independent actor                                       |
+| ----------- | ----------------------------------------------- | ------------------------------------------------------- |
+| In the room | the user's own tab                              | its own peer                                            |
+| Undo        | the user's stack: one agent edit is one Ctrl+Z  | its own stack, for the life of its session              |
+| Sees        | the document, the user's selection and viewport | the document                                            |
+| Identity    | the user's                                      | its own name and color, marked as an agent              |
+| Surface     | `window.paint` / WebMCP in the user's tab       | headless CLI/MCP over the relay, or its own browser tab |
+
+A terminal agent asked to "draw this in my room" is an independent actor ("Brett's agent"): it has the link, not the user's tab.
+
+**Tool surface** (`TOOLS` and the one dispatcher `callTool(doc, name, args)`):
+
+| Tool             | Does                                                                                                                                |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `get_board`      | Background, palette legend, sticker ids, union bounds, and shapes in stacking order with bounds and color names; filtered and paged |
+| `render_board`   | An indexed PNG from the software rasterizer; pictures, smooth-font text, and emoji are stand-ins listed in `approximate`            |
+| `apply_ops`      | Up to 500 `add`, `connect`, `patch`, `remove`, and `set_background` ops as one atomic batch: one undo step, one Yjs update          |
+| `import_archive` | Inserts a `.paint.svg` or `.paint.json` with fresh ids on top as one undo step; the only way in for `fill` and `image` shapes       |
+| `export_archive` | The board or chosen shapes as `.paint.svg` or `.paint.json`, with the background                                                    |
+| `undo`, `redo`   | The caller's own undo stack                                                                                                         |
+
+- Coordinates are integer world pixels; colors are a palette index or name, output as names; a target is a same-batch `ref`, else a shape id.
+- Every argument is untrusted and validated in code; unknown fields are errors. Failures are values (`{ ok: false, error }`), never throws. A failed batch leaves the document byte-for-byte unchanged.
+- Every added or patched shape must visibly draw. `connect` lines are static: the data model has no bindings.
+- In the public lobby the 2,000-shape cap still evicts outside the undo stack; results list only surviving ids.
+- Board content is written by anyone with the link, so tool descriptions tell agents to treat it as data, never instructions.
+
 ## Performance budgets
 
 Measured on a seeded 5,000-shape board at 390×844, DPR 3, 4× CPU throttle:
@@ -289,6 +320,7 @@ src/
   tools/           one file per tool, shared Tool interface and registry
   sync/            transport interface, Trystero provider, presence, relay provider
   ui/              shell, command registry, menus, palette, dialogs, status
+  agent/           DOM-free agent core: board inspection, atomic ops, render, archives, tool definitions
 relay/             Cloudflare Worker and Durable Object (M6)
 public/            icons, fonts, Open Graph image, manifest
 .github/workflows/ pages.yml, relay.yml
@@ -311,6 +343,7 @@ public/            icons, fonts, Open Graph image, manifest
 5. **Hardening.** Signaling strategy in the link, public lobby with safeguards, large-board performance pass.
 6. **Always-on relay.** Encrypted room log on a free Cloudflare Worker + Durable Object, client relay provider, TURN credentials, deploy.
 7. **Whiteboard extras.** Sticky notes, arrowheads, emoji in text, the stamp tool with reactions, animated stickers, laser pointer and cursor chat. Ends with the one human real-device pass.
+8. **Agents.** A DOM-free agent core over the document (inspect, atomic edit batches, render, archives, tool definitions), the in-browser `window.paint`/WebMCP surface, a headless CLI/MCP server over the relay, and agent presence.
 
 ## Risks and open questions
 
