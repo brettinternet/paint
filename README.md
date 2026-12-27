@@ -62,7 +62,7 @@ await window.paint.call("undo"); // one apply_ops is one Ctrl+Z
 
 `window.paint.tools` lists every tool with its JSON Schema, including the session tools (`get_view`, `set_view`, `get_selection`, `set_selection`, `get_identity`, `set_identity`). An agent in its own browser can mark itself with `set_identity({ name, agent: true })`; others see a bot icon beside its name. Where Chrome exposes WebMCP (`document.modelContext`), the same tools are registered there. See SPEC.md "Agents".
 
-The `paint` CLI (`packages/agent/`, built with `task agent:build`) lets an agent or a script join a private room through the relay, with no browser. Commands print JSON; `ROOM` is a link or an id and defaults to `PAINT_ROOM`.
+The `paint` CLI (`packages/agent/`, published as `@brettinternet/paint`; `npx -y @brettinternet/paint new`, or `task agent:build` from a checkout) lets an agent or a script join a private room through the relay, with no browser. Commands print JSON; `ROOM` is a link or an id and defaults to `PAINT_ROOM`.
 
 ```sh
 paint new [--ops FILE|-]                     # new room, prints { url }
@@ -81,8 +81,8 @@ As an MCP server, with the room in configuration rather than in the conversation
 {
     "mcpServers": {
         "paint": {
-            "command": "paint",
-            "args": ["mcp"],
+            "command": "npx",
+            "args": ["-y", "@brettinternet/paint", "mcp"],
             "env": { "PAINT_ROOM": "https://brett.cloud/paint/#room=..." }
         }
     }
@@ -90,6 +90,8 @@ As an MCP server, with the room in configuration rather than in the conversation
 ```
 
 It serves `get_board`, `render_board`, `apply_ops`, `import_archive`, `export_archive`, `undo`, and `redo`, each with an optional `room`, plus `create_room` and `wait_for_change`. The link is the room's only key: giving it to an agent gives the room to the agent and to its model provider. The Public Canvas is peer to peer only and not reachable this way.
+
+To release the package, bump `version` in `packages/agent/package.json`, merge to `main`, then push a matching tag: `git tag agent-v0.1.0 && git push origin agent-v0.1.0`. The Agent workflow tests, builds, and publishes it with npm trusted publishing.
 
 ## Development
 

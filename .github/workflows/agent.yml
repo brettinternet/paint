@@ -1,0 +1,57 @@
+---
+name: Agent
+
+on:
+  push:
+    tags: [agent-v*]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Test and publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # npm trusted publishing (OIDC); no token secret.
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install toolchain
+        # The pinned Node ships npm 11.5.1 or later, which trusted publishing needs.
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          install_args: node bun task
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile --ignore-scripts
+
+      - name: Check tag matches version
+        working-directory: packages/agent
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="$(node -p 'require("./package.json").version')"
+          if [ "$TAG" != "agent-v$version" ]; then
+            echo "::error::Tag $TAG does not match agent-v$version"
+            exit 1
+          fi
+
+      - name: Test
+        run: task agent:test
+
+      - name: Build
+        run: task agent:build
+
+      - name: Publish
+        working-directory: packages/agent
+        run: npm publish

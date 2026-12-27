@@ -1,6 +1,6 @@
 # paint
 
-A headless CLI and MCP server for [paint](https://brett.cloud/paint/) rooms. It joins a private room through the end-to-end encrypted relay as its own actor: no browser, no WebRTC. Node 22+ or Bun.
+A headless CLI and MCP server for [paint](https://brett.cloud/paint/) rooms. It joins a private room through the end-to-end encrypted relay as its own actor: no browser, no WebRTC. Node 22+ or Bun: `npx -y @brettinternet/paint new`, or install it for a `paint` command.
 
 ```sh
 paint new [--ops FILE|-]
@@ -21,8 +21,8 @@ MCP client configuration:
 {
     "mcpServers": {
         "paint": {
-            "command": "paint",
-            "args": ["mcp"],
+            "command": "npx",
+            "args": ["-y", "@brettinternet/paint", "mcp"],
             "env": { "PAINT_ROOM": "https://brett.cloud/paint/#room=..." }
         }
     }
