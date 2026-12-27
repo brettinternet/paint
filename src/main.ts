@@ -16,6 +16,7 @@ import { currentRoom, onRoomClose, onRoomOpen, startRooms } from "./room";
 import { registerTools } from "./tools";
 import { getActiveTool, getTools } from "./tools/registry";
 import { registerHelpCommands } from "./ui/about";
+import { bindActivity } from "./ui/activity";
 import { createAgent, registerWebMcp } from "./ui/agent";
 import { bindChat } from "./ui/chat";
 import { bindConnection } from "./ui/connection";
@@ -91,6 +92,8 @@ presence.onIdentity((identity) => {
   currentRoom().doc.author = authorOf(identity);
 });
 startPersistence(renderer);
+// After persistence, so each room it opens already has a stored-state promise to wait on.
+bindActivity(renderer, presence);
 registerCoreCommands(renderer);
 tools.select.registerCommands();
 tools.fill.registerCommands();

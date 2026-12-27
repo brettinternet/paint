@@ -56,7 +56,8 @@
   pointer-events: none;
 }
 
-.titlebar .icon {
+.titlebar .icon,
+.activity-who .icon {
   --icon: 16px;
 }
 
@@ -399,6 +400,42 @@ button[aria-disabled="true"] .icon {
 .connect-links {
   display: flex;
   gap: 12px;
+}
+
+.activity {
+  display: grid;
+  grid-template-columns: auto auto 1fr auto auto;
+  align-items: center;
+  gap: 4px 8px;
+  width: min(420px, calc(100vw - 40px));
+  max-height: 60dvh;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.activity-row {
+  display: contents;
+}
+
+.activity .dialog-note {
+  grid-column: 1 / -1;
+}
+
+.activity-who {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.activity-what {
+  min-width: 0;
+}
+
+.activity-button {
+  min-width: 0;
 }
 
 /* The status bar says it on the wide layout; phones without one show it here. */
