@@ -69,6 +69,26 @@ const REACTION_MS = 2000;
 const REACTION_RISE = 64;
 const REACTION_SCALE = 3;
 
+/** How long a remote-edit highlight fades for (ms), and how many show at once. */
+export const HIGHLIGHT_MS = 1500;
+export const MAX_HIGHLIGHTS = 6;
+
+/** A remote edit's world bounds, outlined from `start` (performance.now() ms). */
+export type Highlight = { bounds: Bounds; start: number };
+
+/** Each highlight showing at `now` that touches `view`, clipped to it, with its opacity. */
+export function shownHighlights(
+  highlights: readonly Highlight[],
+  now: number,
+  view: Bounds,
+): { bounds: Bounds; alpha: number }[] {
+  return highlights.flatMap(({ bounds, start }) => {
+    const t = (now - start) / HIGHLIGHT_MS;
+    const clipped = t >= 0 && t < 1 && clipBounds(bounds, view);
+    return clipped ? [{ bounds: clipped, alpha: 1 - t }] : [];
+  });
+}
+
 /** One tick of the shared sticker clock (ms). */
 const STICKER_MS = 1000 / STICKER_FPS;
 
@@ -197,6 +217,7 @@ export class Renderer {
   private cursors: readonly RemoteCursor[] = [];
   private lasers: readonly Laser[] = [];
   private overlay: readonly OverlayRect[] = [];
+  private highlights: Highlight[] = [];
   private reactions: ShownReaction[] = [];
   private readonly reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   /** Each sticker frame as a canvas of its own pixels, made on first use. */
@@ -252,6 +273,7 @@ export class Renderer {
     this.updateCacheStats();
     this.index = new TileIndex();
     this.drafts.clear();
+    this.highlights = [];
     this.bg = doc.background();
     const detachIndex = this.index.attach(doc);
     const unsubscribe = doc.subscribe(this.invalidate);
@@ -336,6 +358,16 @@ export class Renderer {
   /** World rectangles outlined with Paint's dashed marquee on the screen-space overlay. */
   setOverlay(rects: readonly OverlayRect[]): void {
     this.overlay = rects;
+    this.invalidate();
+  }
+
+  /** Outlines world `bounds` on the overlay, fading out over HIGHLIGHT_MS; the newest few show. */
+  highlight(bounds: Bounds): void {
+    const now = performance.now();
+    this.highlights = [
+      ...this.highlights.filter((h) => now - h.start < HIGHLIGHT_MS),
+      { bounds, start: now },
+    ].slice(-MAX_HIGHLIGHTS);
     this.invalidate();
   }
 
@@ -559,6 +591,7 @@ export class Renderer {
     }
     this.drawDraftNative(drafts, viewBounds, dx, dy, k, tick);
     this.drawOverlay(dx, dy);
+    this.drawHighlights(dx, dy, k);
     this.drawLasers(dx, dy);
     this.drawCursors(dx, dy);
     this.drawReactions(dx, dy);
@@ -622,7 +655,42 @@ export class Renderer {
    * shape's as a finer gray one.
    */
   private drawOverlay(dx: (wx: number) => number, dy: (wy: number) => number): void {
-    if (!this.overlay.length) return;
+    if (this.overlay.length) this.strokeMarquee(this.overlay, "#ffffff", "#000000", dx, dy);
+  }
+
+  /** Each remote-edit highlight as a fading navy-on-aqua marquee; draws frames while any shows. */
+  private drawHighlights(dx: (wx: number) => number, dy: (wy: number) => number, k: number): void {
+    if (!this.highlights.length) return;
+    const now = performance.now();
+    this.highlights = this.highlights.filter((h) => now - h.start < HIGHLIGHT_MS);
+    // The view less the marquee's outset, so an edge past the view still lands on screen.
+    const { x, y } = this.camera;
+    const pad = (4 * Math.max(1, Math.round(this.dpr))) / k;
+    const view = {
+      x0: x + pad,
+      y0: y + pad,
+      x1: x + this.width / k - pad,
+      y1: y + this.height / k - pad,
+    };
+    for (const { bounds, alpha } of shownHighlights(this.highlights, now, view)) {
+      this.ctx.globalAlpha = alpha;
+      this.strokeMarquee([bounds], "#00ffff", "#000080", dx, dy);
+    }
+    this.ctx.globalAlpha = 1;
+    if (this.highlights.length) this.invalidate();
+  }
+
+  /**
+   * Rectangles as `over` dashes on a solid `under` line a little outside their pixels; locked ones
+   * as finer gray dots on white.
+   */
+  private strokeMarquee(
+    rects: readonly OverlayRect[],
+    under: string,
+    over: string,
+    dx: (wx: number) => number,
+    dy: (wy: number) => number,
+  ): void {
     const { ctx } = this;
     const line = Math.max(1, Math.round(this.dpr));
     // A gap from the pixels, and centered on whole device pixels so the line stays crisp.
@@ -630,17 +698,17 @@ export class Renderer {
     ctx.lineWidth = line;
     for (const locked of [false, true]) {
       ctx.beginPath();
-      for (const b of this.overlay) {
+      for (const b of rects) {
         if (Boolean(b.locked) !== locked) continue;
         const x0 = dx(b.x0) - inset;
         const y0 = dy(b.y0) - inset;
         ctx.rect(x0, y0, dx(b.x1) + inset - x0, dy(b.y1) + inset - y0);
       }
       ctx.setLineDash([]);
-      ctx.strokeStyle = "#ffffff";
+      ctx.strokeStyle = locked ? "#ffffff" : under;
       ctx.stroke();
       ctx.setLineDash(locked ? [line, 2 * line] : [4 * line, 4 * line]);
-      ctx.strokeStyle = locked ? "#808080" : "#000000";
+      ctx.strokeStyle = locked ? "#808080" : over;
       ctx.stroke();
     }
     ctx.setLineDash([]);

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import * as Y from "yjs";
 import { PaintDoc } from "../doc";
-import { CATCHUP_MS, createActivity, MAX_ACTIVITY, summary } from "./activity";
+import { CATCHUP_MS, createActivity, MAX_ACTIVITY, notice, summary } from "./activity";
 
 /** A feed on a fake clock with no one else here; `peers` stand in for presence. */
 function setup() {
@@ -55,6 +55,8 @@ describe("activity feed", () => {
     const doc = new PaintDoc();
     let resolve = () => {};
     const stored = new Promise<void>((r) => (resolve = r));
+    const remote: string[] = [];
+    feed.onRemote((entry, bounds) => remote.push(`${notice(entry)} ${JSON.stringify(bounds)}`));
     feed.open(doc, stored);
     // Stored state applies before loading resolves.
     sync(peer, doc);
@@ -65,6 +67,10 @@ describe("activity feed", () => {
     join("p1", "Robo", true);
     sync(peer, doc);
     expect(feed.entries()).toEqual([]);
+    // This tab's own edit is in the feed but is not a remote batch.
+    doc.add(rect(40));
+    expect(feed.entries().length).toBe(1);
+    expect(remote).toEqual([]);
 
     clock.t += CATCHUP_MS;
     peer.batch(() => {
@@ -72,11 +78,12 @@ describe("activity feed", () => {
     });
     sync(peer, doc);
     const [entry] = feed.entries();
-    expect(feed.entries().length).toBe(1);
+    expect(feed.entries().length).toBe(2);
     expect(entry?.local).toBe(false);
     expect(entry?.author).toEqual({ name: "Robo", agent: true });
     expect(entry && summary(entry)).toBe("added 3 shapes");
     expect(entry?.bounds).toEqual({ x0: 100, y0: 0, x1: 150, y1: 10 });
+    expect(remote).toEqual(['Robo added 3 shapes {"x0":100,"y0":0,"x1":150,"y1":10}']);
   });
 
   test("drops catch-up that lands just before the peer's presence", async () => {

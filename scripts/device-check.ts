@@ -1769,7 +1769,10 @@ async function headlessLeg(browser: Browser): Promise<string> {
   const context = await browser.newContext();
   try {
     const { url } = roomUrl(dev.origin, "&p2p=off");
-    const tab = await openClient(context, "chromium tab", url());
+    let problems: string[] = [];
+    const tab = await openClient(context, "chromium tab", url(), (page) => {
+      problems = watchConsole(page);
+    });
     const room = url();
 
     const box = (x: number) => ({ op: "add", shape: { type: "rect", x, y: 0, w: 40, h: 40 } });
@@ -1783,6 +1786,22 @@ async function headlessLeg(browser: Browser): Promise<string> {
       return board.shapes.some((shape: { type: string }) => shape.type === "path");
     });
 
+    // A live CLI edit flashes its bounds and names its author in the status bar. Remote batches
+    // within 2 s of loading are catch-up sync, so the CLI apply above shows neither.
+    await sleep(2000);
+    await paint(["apply", room], JSON.stringify([box(120)]));
+    await expectShapes(tab.client, 4, "a later CLI apply");
+    await until("the remote-edit highlight", () =>
+      tab.client.eval<boolean>("window.paint.renderer.highlights.length > 0"),
+    );
+    const notice = () => tab.client.eval<string>("document.querySelector('.message')?.textContent");
+    await until(
+      "the remote-edit notice",
+      async () => (await notice()) === "Agent added 1 shape",
+      STEP_MS,
+      notice,
+    );
+
     const mcp = startMcp({
       PAINT_RELAY_URL: relay.url,
       PAINT_ROOM: room,
@@ -1793,7 +1812,7 @@ async function headlessLeg(browser: Browser): Promise<string> {
       const applied = await mcp.call("apply_ops", { ops: [box(200)] });
       const b = applied.affectedBounds as { x0: number; y0: number; x1: number; y1: number };
       const edit = [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2];
-      await expectShapes(tab.client, 4, "the shape paint mcp applied");
+      await expectShapes(tab.client, 5, "the shape paint mcp applied");
       await until("the tab to count paint mcp as a second person", async () => {
         return (await peopleCount(tab.client)) === 2;
       });
@@ -1820,7 +1839,8 @@ async function headlessLeg(browser: Browser): Promise<string> {
       const people = await tab.client.eval<number>("window.paint.presence.people().length");
       return people === 0 && (await peopleCount(tab.client)) === 1;
     });
-    return "CLI shapes reach the tab and the tab's stroke reaches paint inspect; paint mcp shows as a second person with the bot icon and its cursor at its last edit, and leaves on exit";
+    assert(problems.length === 0, `console: ${problems.join(" | ")}`);
+    return "CLI shapes reach the tab and the tab's stroke reaches paint inspect; a live CLI edit highlights and shows a status notice; paint mcp shows as a second person with the bot icon and its cursor at its last edit, and leaves on exit";
   } finally {
     await context.close();
     dev.stop();
