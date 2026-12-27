@@ -49,6 +49,7 @@ export function bindInput(canvas: HTMLCanvasElement, input: Input): () => void {
   const onMove = (event: PointerEvent) => input.move(raw(event));
   const onUp = (event: PointerEvent) => input.up(raw(event));
   const onCancel = (event: PointerEvent) => input.cancel(raw(event));
+  const onLeave = () => input.leave();
 
   const onWheel = (event: WheelEvent) => {
     event.preventDefault();
@@ -102,6 +103,7 @@ export function bindInput(canvas: HTMLCanvasElement, input: Input): () => void {
     [canvas, "pointerup", onUp as EventListener],
     [canvas, "pointercancel", onCancel as EventListener],
     [canvas, "lostpointercapture", onCancel as EventListener],
+    [canvas, "pointerleave", onLeave],
     [navTarget, "wheel", onWheel as EventListener],
     [navTarget, "gesturestart", onGestureStart],
     [navTarget, "gesturechange", onGestureChange],

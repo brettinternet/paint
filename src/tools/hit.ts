@@ -5,6 +5,7 @@ import {
   type Bounds,
   drawShape,
   drawsSmoothText,
+  noteOf,
   shapeBounds,
   shapeEmojis,
   smoothTextBoxes,
@@ -28,9 +29,14 @@ function rasterize(shape: Shape, b: Bounds): Raster | undefined {
   if (buffer.length < width * height) buffer = new Uint8Array(width * height);
   const r: Raster = { data: buffer.subarray(0, width * height), x: x0, y: y0, width, height };
   r.data.fill(EMPTY);
-  // A sticker or picture's hit area is its whole frame box; native smooth text and emoji cells
-  // draw outside the 16-color raster, so mark their boxes as hit pixels too.
-  if (shape.type === "sticker" || shape.type === "image") {
+  // A sticker, picture, or plain text label's hit area is its whole box (text as `textTool.textAt`
+  // finds it); a note's smooth text and emoji cells draw outside the 16-color raster, so mark their
+  // boxes as hit pixels too.
+  if (
+    shape.type === "sticker" ||
+    shape.type === "image" ||
+    (shape.type === "text" && !noteOf(shape))
+  ) {
     fillRect(r, s.x0, s.y0, s.x1 - s.x0, s.y1 - s.y0, 0);
   } else {
     drawShape(r, shape);
@@ -131,8 +137,8 @@ export function touches(shape: Shape, a: Point, b: Point, radius: number): boole
 }
 
 /**
- * The topmost of `candidates` (in stacking order) with a drawn pixel within `radius` world px of
- * world point (x, y).
+ * The topmost of `candidates` (in stacking order) drawing a pixel under world point (x, y), else
+ * the topmost with one within `radius` world px, so a nearby edge never steals a direct hit.
  */
 export function hitTest(
   candidates: readonly Shape[],
@@ -141,7 +147,10 @@ export function hitTest(
   radius: number,
 ): Shape | undefined {
   const p: Point = [x, y];
-  return candidates.findLast((shape) => touches(shape, p, p, radius));
+  return (
+    candidates.findLast((shape) => touches(shape, p, p, 0)) ??
+    (radius > 0 ? candidates.findLast((shape) => touches(shape, p, p, radius)) : undefined)
+  );
 }
 
 /** Whether `shape` draws any pixel inside `b`. */

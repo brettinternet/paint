@@ -40,6 +40,7 @@ All commands print JSON to stdout and one-line errors to stderr:
 - Coordinates are integer world pixels (`x` right, `y` down). Bounds are half-open `{ x0, y0, x1, y1 }`.
 - Colors are palette index `0`–`15` or case-insensitive name: `Black`, `Gray`, `Maroon`, `Olive`, `Green`, `Teal`, `Navy`, `Purple`, `White`, `Silver`, `Red`, `Yellow`, `Lime`, `Aqua`, `Blue`, `Fuchsia`.
 - Classic text cell is `6×12` px × `scale` (`1`–`4`); emoji cell is `12×12` px × `scale`.
+- A sticky note's card is `w` wide and `(max(lines, 2) × 12 + 8) × scale` tall, plus a 2 px shadow: even a one-line note is 34 px tall at scale 1, so stack notes at least that far apart.
 - Line `width` is `1`–`5`. `points` is a flat integer array `[x0, y0, x1, y1, ...]` relative to the shape's `(x, y)`.
 
 ## Ops schema (`apply`)

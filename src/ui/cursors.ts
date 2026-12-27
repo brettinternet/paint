@@ -402,13 +402,13 @@ function eraserCursor(size: number): string {
 
 const ERASERS = [eraserCursor(10), eraserCursor(16), eraserCursor(22)] as const;
 
-function cursorForState(pan: PanCursorState): string {
+function cursorForState(pan: PanCursorState, grab: boolean): string {
   if (pan === "panning") return "grabbing";
   if (pan === "ready") return "grab";
   const { tool, options } = getState();
   switch (tool) {
     case "select":
-      return "default";
+      return grab ? "move" : "default";
     case "pencil":
       return PENCIL;
     case "laser":
@@ -436,14 +436,19 @@ function cursorForState(pan: PanCursorState): string {
   }
 }
 
-/** Keeps `canvas`'s CSS cursor synchronized with the active tool, options, and pan state. */
+/**
+ * Keeps `canvas`'s CSS cursor synchronized with the active tool, options, pan state, and whether
+ * Select hovers a shape it can grab.
+ */
 export function bindCursors(canvas: HTMLElement): {
   setPanState(state: PanCursorState): void;
+  setGrab(grab: boolean): void;
   destroy(): void;
 } {
   let pan: PanCursorState = "none";
+  let grab = false;
   const render = () => {
-    canvas.style.cursor = cursorForState(pan);
+    canvas.style.cursor = cursorForState(pan, grab);
   };
   const unsubscribe = subscribe(render);
   render();
@@ -451,6 +456,11 @@ export function bindCursors(canvas: HTMLElement): {
     setPanState(next) {
       if (next === pan) return;
       pan = next;
+      render();
+    },
+    setGrab(next) {
+      if (next === grab) return;
+      grab = next;
       render();
     },
     destroy: unsubscribe,
