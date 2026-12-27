@@ -6,7 +6,7 @@ labels: [ui, deploy]
 milestone: m-8
 blocked_by: [PAINT-43]
 created: 2026-12-26T22:47:36Z
-updated: 2026-12-26T23:02:46Z
+updated: 2026-12-27T00:21:46Z
 ---
 
 WebMCP (`document.modelContext`) is a Chrome origin trial. PAINT-43 registers the agent tools wherever the browser already exposes the API, which today means a flag on the user's machine. A trial token for `https://brett.cloud` turns it on for every Chrome visitor in the trial.
@@ -21,7 +21,8 @@ Only the owner can register the origin: the registration belongs to a Google acc
 
 ## Acceptance criteria
 
-- [ ] Human: Sign in at https://developer.chrome.com/origintrials/#/register_trial/4163014905550602241 and register the WebMCP trial for the web origin https://brett.cloud. Paste the token as this entry's evidence. Expected: the Origin Trials "My registrations" page lists an active WebMCP token for https://brett.cloud with an expiry date.
+- [x] Human: Sign in at https://developer.chrome.com/origintrials/#/register_trial/4163014905550602241 and register the WebMCP trial for the web origin https://brett.cloud. Paste the token as this entry's evidence. Expected: the Origin Trials "My registrations" page lists an active WebMCP token for https://brett.cloud with an expiry date.
+  Evidence: claimed fee69c1502e8: Registered by the owner for https://brett.cloud:443, feature WebMCP; expires 2027-05-25T00:00:00Z (expiry 1811203200). Public origin trial value, betterleaks:allow: Asz1VRdC1V+HYKz22tTdVOSVkK3Isrp11TL5WOC7mE+ucQmd/RwJqHPXpvbADwPETX6IAv9T7kpc+eTcvjlYfwUAAABLeyJvcmlnaW4iOiJodHRwczovL2JyZXR0LmNsb3VkOjQ0MyIsImZlYXR1cmUiOiJXZWJNQ1AiLCJleHBpcnkiOjE4MTEyMDMyMDB9
 - [ ] index.html carries the token in an origin-trial meta tag, and on the deployed site in Chrome stable with no flags set, typeof document.modelContext is "object". Verify: open https://brett.cloud/paint/ in Chrome stable and evaluate typeof document.modelContext in the console.
 - [ ] SPEC.md "Agents" records the token's expiry date. Verify: rg -n "origin trial" SPEC.md
 
