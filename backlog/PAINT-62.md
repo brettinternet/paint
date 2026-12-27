@@ -1,10 +1,10 @@
 ---
 id: PAINT-62
 title: Help -> Keyboard Shortcuts window
-status: todo
+status: done
 labels: [ui, docs]
 created: 2026-12-27T03:22:30Z
-updated: 2026-12-27T03:22:30Z
+updated: 2026-12-27T03:46:04Z
 ---
 
 Add a classic Win98 "Keyboard Shortcuts" window accessible from the Help menu (and via `?`) so users can quickly discover tool keys, editing chords, and canvas/touch gestures without leaving the board.
@@ -41,12 +41,18 @@ Paint has a growing set of tool keys, editing chords, view commands, and pointer
 
 ## Acceptance criteria
 
-- [ ] Help -> Keyboard shortcuts... (shortcut ?) opens a Win98 modal dialog via createDialog listing all registered tool and command shortcuts read dynamically from src/commands/registry.ts plus canvas/pointer/touch gestures, grouped into clear sections. Verify: mise exec -- bun test src/commands/ src/ui/
-- [ ] The shortcuts dialog renders cleanly and scrolls without clipping on both desktop and mobile viewports, closes with Esc/OK/backdrop click, and keeps keys isolated from canvas shortcuts while open. Verify: mise exec -- task device:check -- api
-- [ ] SPEC.md documents Help -> Keyboard shortcuts. Verify: rg -n 'Keyboard shortcuts' SPEC.md
+- [x] Help -> Keyboard shortcuts... (shortcut ?) opens a Win98 modal dialog via createDialog listing all registered tool and command shortcuts read dynamically from src/commands/registry.ts plus canvas/pointer/touch gestures, grouped into clear sections. Verify: mise exec -- bun test src/commands/ src/ui/
+  Evidence: ran b7368981657c: mise exec -- bun test src/commands/ src/ui/
+- [x] The shortcuts dialog renders cleanly and scrolls without clipping on both desktop and mobile viewports, closes with Esc/OK/backdrop click, and keeps keys isolated from canvas shortcuts while open. Verify: mise exec -- task device:check -- api
+  Evidence: ran b7368981657c: mise exec -- task device:check -- api
+- [x] SPEC.md documents Help -> Keyboard shortcuts. Verify: rg -n 'Keyboard shortcuts' SPEC.md
+  Evidence: ran b7368981657c: rg -n 'Keyboard shortcuts' SPEC.md
 
 ## Definition of done
 
-- [ ] task ci passes on the final commit
-- [ ] Every checked acceptance criterion has recorded verification evidence
-- [ ] No test was deleted, skipped, or weakened
+- [x] task ci passes on the final commit
+  Evidence: ran b7368981657c: mise exec -- task ci
+- [x] Every checked acceptance criterion has recorded verification evidence
+  Evidence: claimed b7368981657c: AC 1-3 each recorded with ran b736898 command evidence
+- [x] No test was deleted, skipped, or weakened
+  Evidence: ran b7368981657c: git diff --diff-filter=DM --quiet main...HEAD -- '*.test.ts'
