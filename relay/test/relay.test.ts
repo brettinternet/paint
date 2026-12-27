@@ -257,14 +257,19 @@ describe("lifecycle", () => {
     expect(state).toEqual({ fresh: true, sockets: 2 });
   });
 
-  it("refuses upgrades from other origins", async () => {
+  it("refuses upgrades from other origins and accepts non-browser clients", async () => {
     const room = roomName();
-    for (const origin of ["https://evil.example", "http://localhost:5173", "null", null]) {
+    for (const origin of ["https://evil.example", "http://localhost:5173", "null"]) {
       const res = await upgrade(room, origin);
       expect(res.status).toBe(403);
       expect(res.webSocket).toBeNull();
     }
     expect((await upgrade(room)).status).toBe(101);
+    // No Origin: not a browser, which could send any Origin it liked.
+    const res = await upgrade(room, null);
+    expect(res.status).toBe(101);
+    res.webSocket?.accept();
+    res.webSocket?.close();
   });
 
   it("stores only seq, timestamp, and the client's ciphertext", async () => {

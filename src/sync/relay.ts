@@ -1,7 +1,7 @@
 import * as Y from "yjs";
 import { MAX_BLOB, MAX_ROOM } from "../../relay/src/limits";
-import { type RoomStore, roomStore } from "../persist";
-import { deriveBits, deriveName, LOBBY, onRoomClose, onRoomOpen, type Room } from "../room";
+import type { RoomStore } from "../persist";
+import { deriveBits, deriveName } from "../room";
 
 // The relay's encrypted room log (SPEC "Relay"), loaded only when the build sets VITE_RELAY_URL.
 // The Worker sees a derived room name and AES-256-GCM blobs, never the room id or a drawing.
@@ -175,14 +175,16 @@ function cover(coverage: Coverage, update: Uint8Array): Coverage {
   return Y.createSnapshot(Y.mergeDeleteSets([coverage.ds, Y.decodeUpdate(update).ds]), sv);
 }
 
-/** Whether the log holds everything in `doc`. */
-function covers(coverage: Coverage, doc: Y.Doc): boolean {
-  const current = Y.snapshot(doc);
-  for (const [client, clock] of current.sv) {
+/** Whether the log holds everything in `target`. */
+function holds(coverage: Coverage, target: Y.Snapshot): boolean {
+  for (const [client, clock] of target.sv) {
     if ((coverage.sv.get(client) ?? 0) < clock) return false;
   }
-  return Y.equalDeleteSets(coverage.ds, Y.mergeDeleteSets([coverage.ds, current.ds]));
+  return Y.equalDeleteSets(coverage.ds, Y.mergeDeleteSets([coverage.ds, target.ds]));
 }
+
+/** Whether the log holds everything in `doc`. */
+const covers = (coverage: Coverage, doc: Y.Doc): boolean => holds(coverage, Y.snapshot(doc));
 
 /** Kept in the room's replica database, so it is lost exactly when the replica is. */
 type Saved = { seq: number; coverage: Coverage; tail: number; tailBytes: number };
@@ -208,7 +210,8 @@ async function load(store: RoomStore | undefined): Promise<Saved> {
   }
 }
 
-class RelayError extends Error {}
+/** A refusal from the relay (its error code is the message), or `timeout` from `flush`/`idle`. */
+export class RelayError extends Error {}
 
 type Frame =
   | { type: "entry"; seq: number; blob: string }
@@ -230,17 +233,37 @@ export type RelayOptions = {
   recheckMs?: number;
   /** Tail size that triggers compaction. Defaults vary per client so one usually goes first. */
   compactAt?: { entries: number; bytes: number };
+  /**
+   * Apply the log, never write to it (no append, re-check, or snapshot) until `enableWrites`.
+   * Ordering cannot promise this: the re-check would append whatever the log lacks, such as a
+   * `meta.v` written on an empty log or the delete Yjs derives when two `meta.v` writes meet.
+   */
+  readOnly?: boolean;
 };
 
 export type Relay = {
   /** Connected and caught up with the log. */
   readonly up: boolean;
+  /** Resolves when the client first comes up; rejects if it is closed first. */
+  readonly ready: Promise<void>;
+  /** Lifts `readOnly` and re-checks the log at once. */
+  enableWrites(): void;
+  /**
+   * Resolves once the relay acknowledged appends covering what the document holds now, riding
+   * through reconnects. Does not wait for compaction. Rejects with `RelayError("room_full")`,
+   * or `RelayError("timeout")` after `timeoutMs`.
+   */
+  flush(timeoutMs?: number): Promise<void>;
+  /** Resolves when nothing is left to send, a started compaction included; else `timeout`. */
+  idle(timeoutMs: number): Promise<void>;
   /** Checks a live socket and re-checks the log; reconnects a dead socket, or any with `force`. */
   resume(force?: boolean): void;
   /** Drops the socket as a suspended phone would; it reconnects with backoff. */
   kill(): void;
   close(): void;
 };
+
+type Waiter = { done(): boolean; resolve(): void; reject(error: Error): void };
 
 /**
  * Keeps `doc` and the relay's log of it in step until closed. On connect it asks for the entries
@@ -279,6 +302,44 @@ export async function openRelay(options: RelayOptions): Promise<Relay> {
   let retryMs = BACKOFF_MIN_MS;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let pingTimer: ReturnType<typeof setTimeout> | undefined;
+  let writable = !options.readOnly;
+  let markReady = ignore;
+  let failReady: (error: Error) => void = ignore;
+  const ready = new Promise<void>((resolve, reject) => {
+    markReady = resolve;
+    failReady = reject;
+  });
+  const flushes = new Set<Waiter>();
+  const idles = new Set<Waiter>();
+
+  const needsCompaction = () => tail >= compactAt.entries || tailBytes >= compactAt.bytes;
+  const busy = () => pumping || (writable && (local.length > 0 || recheck || needsCompaction()));
+  /** Settles the `flush` and `idle` calls whose condition now holds. */
+  const notify = () => {
+    for (const waiter of [...flushes, ...idles]) if (waiter.done()) waiter.resolve();
+  };
+  const wait = (set: Set<Waiter>, done: () => boolean, timeoutMs: number): Promise<void> =>
+    new Promise((resolve, reject) => {
+      const waiter: Waiter = {
+        done,
+        resolve() {
+          finish();
+          resolve();
+        },
+        reject(error) {
+          finish();
+          reject(error);
+        },
+      };
+      const timer = setTimeout(() => waiter.reject(new RelayError("timeout")), timeoutMs);
+      const finish = () => {
+        clearTimeout(timer);
+        set.delete(waiter);
+      };
+      if (closed) return waiter.reject(new Error("closed"));
+      set.add(waiter);
+      notify();
+    });
 
   let saving = false;
   let saveAgain = false;
@@ -350,6 +411,7 @@ export async function openRelay(options: RelayOptions): Promise<Relay> {
     }
     coverage = cover(coverage, update);
     save();
+    notify();
   };
 
   // Only a caught-up client that the log fully covers compacts, so its snapshot holds nothing
@@ -374,7 +436,7 @@ export async function openRelay(options: RelayOptions): Promise<Relay> {
     if (pumping) return;
     pumping = true;
     try {
-      while (synced && !closed) {
+      while (synced && !closed && writable) {
         if (local.length > 0) {
           await append(Y.mergeUpdates(local.splice(0)));
         } else if (recheck) {
@@ -382,7 +444,7 @@ export async function openRelay(options: RelayOptions): Promise<Relay> {
           if (!covers(coverage, doc)) {
             await append(Y.encodeStateAsUpdate(doc, Y.encodeStateVector(coverage.sv)));
           }
-        } else if (tail >= compactAt.entries || tailBytes >= compactAt.bytes) {
+        } else if (needsCompaction()) {
           if (!covers(coverage, doc)) recheck = true;
           else await compact();
         } else {
@@ -394,11 +456,13 @@ export async function openRelay(options: RelayOptions): Promise<Relay> {
         recheck = true;
         setTimeout(() => void pump(), RATE_LIMITED_RETRY_MS);
       } else if (error instanceof RelayError && error.message === "room_full") {
+        for (const waiter of flushes) waiter.reject(error);
         options.onRoomFull?.();
       }
       // Anything else (room full, socket closed) waits for the next re-check or reconnect.
     } finally {
       pumping = false;
+      notify();
     }
   };
 
@@ -406,6 +470,7 @@ export async function openRelay(options: RelayOptions): Promise<Relay> {
     try {
       Y.applyUpdate(doc, update, origin);
       coverage = cover(coverage, update);
+      notify();
     } catch {
       // A malformed update from a buggy client must not stop the rest of the log.
     }
@@ -492,6 +557,7 @@ export async function openRelay(options: RelayOptions): Promise<Relay> {
       synced = true;
       retryMs = BACKOFF_MIN_MS;
       recheck = true;
+      markReady();
       options.changed?.();
       void pump();
     }
@@ -568,8 +634,8 @@ export async function openRelay(options: RelayOptions): Promise<Relay> {
   };
 
   const onUpdate = (update: Uint8Array, _origin: unknown, _doc: Y.Doc, tr: Y.Transaction) => {
-    // Edits made while not caught up are found by the re-check after the next sync.
-    if (!tr.local || !synced) return;
+    // Edits made while not caught up or read-only are found by the next re-check.
+    if (!tr.local || !synced || !writable) return;
     local.push(update);
     void pump();
   };
@@ -586,6 +652,23 @@ export async function openRelay(options: RelayOptions): Promise<Relay> {
   return {
     get up() {
       return synced;
+    },
+    ready,
+    enableWrites() {
+      if (writable) return;
+      writable = true;
+      recheck = true;
+      void pump();
+    },
+    flush(timeoutMs = 15_000) {
+      if (!writable) return Promise.reject(new Error("read-only"));
+      const target = Y.snapshot(doc);
+      recheck = true;
+      void pump();
+      return wait(flushes, () => holds(coverage, target), timeoutMs);
+    },
+    idle(timeoutMs) {
+      return wait(idles, () => !busy(), timeoutMs);
     },
     resume(force = false) {
       if (closed) return;
@@ -608,64 +691,9 @@ export async function openRelay(options: RelayOptions): Promise<Relay> {
       clearTimeout(retryTimer);
       doc.off("update", onUpdate);
       if (ws) drop(ws);
+      const error = new Error("closed");
+      failReady(error);
+      for (const waiter of [...flushes, ...idles]) waiter.reject(error);
     },
-  };
-}
-
-/** Connects each room but the lobby to the relay at `baseUrl` once its stored state is applied. */
-export function startRelay(
-  baseUrl: string,
-  changed: () => void,
-  onRoomFull?: () => void,
-): { up(): boolean; kill(): void } {
-  const base = baseUrl.replace(/\/+$/, "");
-  let room: Room | undefined;
-  let relay: Relay | undefined;
-
-  onRoomOpen((opened) => {
-    room = opened;
-    if (opened.id === LOBBY) return;
-    Promise.all([relayKeys(opened.id), roomStore(opened)])
-      .then(async ([keys, store]) => {
-        if (room !== opened) return;
-        const url = `${base}/room/${keys.name}`;
-        const next = await openRelay({
-          url,
-          keys,
-          doc: opened.doc.ydoc,
-          store,
-          changed,
-          onRoomFull,
-        });
-        if (room === opened) relay = next;
-        else next.close();
-      })
-      .catch(ignore);
-  });
-  onRoomClose(() => {
-    relay?.close();
-    relay = undefined;
-    room = undefined;
-    changed();
-  });
-
-  // A new network invalidates the socket; coming back checks it and re-checks the log.
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") relay?.resume();
-  });
-  window.addEventListener("pageshow", (event) => {
-    if (event.persisted) relay?.resume();
-  });
-  window.addEventListener("online", () => relay?.resume(true));
-  window.addEventListener("pagehide", (event) => {
-    if (event.persisted) return;
-    relay?.close();
-    relay = undefined;
-    room = undefined;
-  });
-
-  return {
-    up: () => relay?.up ?? false,
-    kill: () => relay?.kill(),
   };
 }

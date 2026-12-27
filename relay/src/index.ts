@@ -44,7 +44,10 @@ export default {
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
       return new Response("Expected WebSocket", { status: 426 });
     }
-    if (!allowedOrigin(request.headers.get("Origin"), env)) {
+    // Browsers set Origin and pages cannot forge it, so the check keeps other sites off the relay.
+    // A non-browser client could send any Origin, so an absent one is accepted.
+    const origin = request.headers.get("Origin");
+    if (origin !== null && !allowedOrigin(origin, env)) {
       return new Response("Forbidden", { status: 403 });
     }
     return env.ROOM.getByName(name).fetch(request);
