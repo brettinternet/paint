@@ -587,7 +587,7 @@ describe("text", () => {
       expect(hasEmoji(emoji)).toBe(true);
       expect(shapeEmojis(shape(emoji, 1))).toEqual([{ cluster: emoji, x: 0, y: 0, size: 12 }]);
     }
-    expect(STICKERS).toHaveLength(16);
+    expect(STICKERS).toHaveLength(24);
     expect(new Set(STICKERS.map((s) => s.id)).size).toBe(STICKERS.length);
   });
 

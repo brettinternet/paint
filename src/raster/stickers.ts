@@ -8,7 +8,7 @@ import { EMPTY } from "./raster";
 const COLORS = "kgmoetnpwsrylabf";
 
 /** Frames per second of the one clock every sticker shares. */
-export const STICKER_FPS = 6;
+export const STICKER_FPS = 3;
 /** Largest frame side in pixels. */
 const MAX_SIDE = 32;
 
@@ -353,84 +353,302 @@ function trophyFrame(glint: number | undefined, spark?: [number, number]): strin
   );
 }
 
+const constructionOn = [
+  "...y........y...",
+  "....y..kk..y....",
+  "......kyyk......",
+  "..yy..kyyk..yy..",
+  "......kkkk......",
+  ".......kk.......",
+  "kkkkkkkkkkkkkkkk",
+  "kyyykkkyyykkkyyk",
+  "kyykkkyyykkkyyyk",
+  "kykkkyyykkkyyykk",
+  "kkkkyyykkkyyykkk",
+  "kkkkkkkkkkkkkkkk",
+  "..kk........kk..",
+  "..kk........kk..",
+  "..kk........kk..",
+  ".kkkk......kkkk.",
+];
+
+const constructionOff = [
+  blank,
+  ".......kk.......",
+  "......kook......",
+  "......kook......",
+  "......kkkk......",
+  ".......kk.......",
+  "kkkkkkkkkkkkkkkk",
+  "kyyykkkyyykkkyyk",
+  "kyykkkyyykkkyyyk",
+  "kykkkyyykkkyyykk",
+  "kkkkyyykkkyyykkk",
+  "kkkkkkkkkkkkkkkk",
+  "..kk........kk..",
+  "..kk........kk..",
+  "..kk........kk..",
+  ".kkkk......kkkk.",
+];
+
+const newRed = [
+  blank,
+  blank,
+  blank,
+  blank,
+  ".rrrrrrrrrrrrrr.",
+  "rrrrrrrrrrrrrrrr",
+  "ryrryryyyryrrryr",
+  "ryyryryrrryrrryr",
+  "ryryyryyrryryryr",
+  "ryrryryrrryryryr",
+  "ryrryryyyrryryrr",
+  "rrrrrrrrrrrrrrrr",
+  ".rrrrrrrrrrrrrr.",
+  blank,
+  blank,
+  blank,
+];
+
+const newYellow = [
+  blank,
+  blank,
+  blank,
+  blank,
+  ".yyyyyyyyyyyyyy.",
+  "yyyyyyyyyyyyyyyy",
+  "yryyryrrryryyyry",
+  "yrryryryyyryyyry",
+  "yryrryrryyryryry",
+  "yryyryryyyryryry",
+  "yryyryrrryyryryy",
+  "yyyyyyyyyyyyyyyy",
+  ".yyyyyyyyyyyyyy.",
+  blank,
+  blank,
+  blank,
+];
+
+function floppyFrame(slot: string, led: string): string[] {
+  return [
+    blank,
+    ".kkkkkkkkkkkkk..",
+    `.kbk${slot}kbk.`,
+    `.kbk${slot}knk.`,
+    `.kbk${slot}knk.`,
+    `.kbk${slot}knk.`,
+    ".kbkkkkkkkkkknk.",
+    ".kbbbbbbbbbbbnk.",
+    ".kbkkkkkkkkkknk.",
+    ".kbkrrrrrrrrknk.",
+    ".kbkwwwwwwwwknk.",
+    ".kbkwggggggwknk.",
+    `.k${led}kwwwwwwwwknk.`,
+    `.k${led}kwggggwwwknk.`,
+    ".kkkkkkkkkkkkkk.",
+    blank,
+  ];
+}
+
+function computerFrame(cursor: boolean): string[] {
+  const c = cursor ? "ll" : "kk";
+  return [
+    blank,
+    ".kkkkkkkkkkkkkk.",
+    ".kwwwwwwwwwwwgk.",
+    ".kwkkkkkkkkkkgk.",
+    `.kwklkk${c}kkkkgk.`,
+    `.kwkklk${c}kkkkgk.`,
+    `.kwklkk${c}kkkkgk.`,
+    ".kwkkkkkkkkkkgk.",
+    ".kwssssssssglgk.",
+    ".kggggggggggggk.",
+    ".kkkkkkkkkkkkkk.",
+    ".....kggggk.....",
+    "...kkwwwwsskk...",
+    "..kssssssssggk..",
+    "..kkkkkkkkkkkk..",
+    blank,
+  ];
+}
+
+const computerOn = computerFrame(true);
+const computerOff = computerFrame(false);
+
+function cdFrame(phase: number): string[] {
+  const theta = (phase * Math.PI) / 4;
+  return Array.from({ length: 16 }, (_, y) =>
+    Array.from({ length: 16 }, (_, x) => {
+      const dx = x - 7.5;
+      const dy = y - 7.5;
+      const d = Math.hypot(dx, dy);
+      if (d > 7.1 || d <= 1.2) return ".";
+      if (d > 6.1 || d <= 1.9) return "k";
+      if (d <= 2.7) return x + y < 15 ? "w" : "g";
+      let diff = (((Math.atan2(dy, dx) - theta) % Math.PI) + Math.PI) % Math.PI;
+      if (diff > Math.PI / 2) diff -= Math.PI;
+      if (Math.abs(diff) < 0.22) return "w";
+      if (diff >= 0.22 && diff < 0.45) return "a";
+      if (diff >= 0.45 && diff < 0.65) return "l";
+      if (diff <= -0.22 && diff > -0.45) return "f";
+      if (diff <= -0.45 && diff > -0.65) return "y";
+      return x + y > 20 ? "g" : "s";
+    }).join(""),
+  );
+}
+
+const handArt = [
+  "....kkk......",
+  "...kwwk......",
+  "kkkkwwkkkkkk.",
+  "kbbkwwwwwwwwk",
+  "kbbkwwwwwwssk",
+  "kbbkwwkkkkkk.",
+  "kbbkwwkwwwk..",
+  "kbbkwwkkkkk..",
+  "kbnkwwkwwk...",
+  "kbnkwwkkkk...",
+  "kkkksskwk....",
+  "....kkkkk....",
+];
+
+function handFrame(shift: number): string[] {
+  const left = ".".repeat(1 + shift);
+  const right = ".".repeat(2 - shift);
+  return [blank, blank, ...handArt.map((row) => `${left}${row}${right}`), blank, blank];
+}
+
+const eyesBase = [
+  blank,
+  blank,
+  blank,
+  "...kkk....kkk...",
+  "..kwwwk..kwwwk..",
+  ".kwwwwwkkwwwwwk.",
+  ".kwwwwwkkwwwwwk.",
+  ".kwwwwwkkwwwwwk.",
+  ".kwwwwwkkwwwwwk.",
+  ".kwwwwwkkwwwwwk.",
+  ".kwwwwwkkwwwwwk.",
+  "..ksssk..ksssk..",
+  "...kkk....kkk...",
+  blank,
+  blank,
+  blank,
+];
+
+function eyesFrame(offset: number): string[] {
+  const grid = eyesBase.map((row) => Array.from(row));
+  for (const baseX of [2, 9]) {
+    const x0 = baseX + offset;
+    for (let dy = 0; dy < 3; dy++) {
+      const row = grid[6 + dy] as string[];
+      for (let dx = 0; dx < 3; dx++) {
+        row[x0 + dx] = "k";
+      }
+    }
+  }
+  return grid.map((row) => row.join(""));
+}
+
+const coolBase = [
+  blank,
+  ".....kkkkkk.....",
+  "...kkyyyyyykk...",
+  "..kywyyyyyyyyk..",
+  ".kyyyyyyyyyyyyk.",
+  ".kkkkkkkkkkkkkk.",
+  ".kykkkkkkkkkkyk.",
+  ".kykkkkyykkkkyk.",
+  ".kyykkyyyykkyyk.",
+  ".kyyyyyyyyyyyyk.",
+  ".kyykyyyyyykyyk.",
+  ".kyyykkkkkkyyyk.",
+  "..kyyyyyyyyyyk..",
+  "...kkyyyyyykk...",
+  ".....kkkkkk.....",
+  blank,
+];
+
+function coolFrame(glint: number | undefined): string[] {
+  if (glint === undefined) return coolBase;
+  const grid = coolBase.map((row) => Array.from(row));
+  const row6 = grid[6] as string[];
+  const row7 = grid[7] as string[];
+  for (const lensX of [3, 9]) {
+    row6[lensX + 1 + glint] = "w";
+    row7[lensX + glint] = "w";
+  }
+  return grid.map((row) => row.join(""));
+}
+
+function eqFrame(
+  levels: readonly [number, number, number, number],
+  peaks: readonly [number, number, number, number],
+): string[] {
+  const grid = Array.from({ length: 16 }, () => Array.from("kkkkkkkkkkkkkkkk"));
+  grid[0] = Array.from(blank);
+  grid[2] = Array.from("knnnnnnnnnnnnssk");
+  grid[13] = Array.from("kssssssssssssssk");
+  grid[15] = Array.from(blank);
+  const barCols = [1, 5, 9, 13];
+  barCols.forEach((x0, i) => {
+    const level = levels[i] ?? 0;
+    const peak = peaks[i] ?? 0;
+    for (let y = 12; y >= 13 - level && y >= 3; y--) {
+      const c = y >= 10 ? "l" : y >= 7 ? "y" : "r";
+      const row = grid[y] as string[];
+      row[x0] = c;
+      row[x0 + 1] = c;
+    }
+    const peakY = 12 - peak;
+    if (peakY >= 3 && peakY <= 12) {
+      const row = grid[peakY] as string[];
+      row[x0] = "w";
+      row[x0 + 1] = "w";
+    }
+  });
+  return grid.map((row) => row.join(""));
+}
+
+const ufoLights = ["l", "y", "r", "a"];
+
+function ufoFrame(top: number, phase: number): string[] {
+  const light = (i: number) => ufoLights[(i + phase) % 4] ?? "l";
+  const saucer = [
+    ".....kkkkkk.....",
+    "....kwaaaatk....",
+    "...kwwaaaattk...",
+    "..kkwwwwwwwwkk..",
+    ".kssssssssssssk.",
+    `kgg${light(0)}gg${light(1)}gg${light(2)}gg${light(3)}ggk`,
+    ".kggggggggggggk.",
+    "...kksssssskk...",
+    ".....kkkkkk.....",
+  ];
+  const shadow = {
+    2: ".....gggggg.....",
+    3: "....gggggggg....",
+    4: "...gggggggggg...",
+  }[top];
+  return [
+    ...Array.from({ length: top }, () => blank),
+    ...saucer,
+    ...Array.from({ length: 14 - top - saucer.length }, () => blank),
+    shadow ?? blank,
+    blank,
+  ];
+}
+
 export const STICKERS: readonly Sticker[] = [
   sticker("construction", "Under construction", [
-    [
-      "...y........y...",
-      "....y..kk..y....",
-      "......kyyk......",
-      "..yy..kyyk..yy..",
-      "......kkkk......",
-      ".......kk.......",
-      "kkkkkkkkkkkkkkkk",
-      "kyyykkkyyykkkyyk",
-      "kyykkkyyykkkyyyk",
-      "kykkkyyykkkyyykk",
-      "kkkkyyykkkyyykkk",
-      "kkkkkkkkkkkkkkkk",
-      "..kk........kk..",
-      "..kk........kk..",
-      "..kk........kk..",
-      ".kkkk......kkkk.",
-    ],
-    [
-      blank,
-      ".......kk.......",
-      "......kook......",
-      "......kook......",
-      "......kkkk......",
-      ".......kk.......",
-      "kkkkkkkkkkkkkkkk",
-      "kyyykkkyyykkkyyk",
-      "kyykkkyyykkkyyyk",
-      "kykkkyyykkkyyykk",
-      "kkkkyyykkkyyykkk",
-      "kkkkkkkkkkkkkkkk",
-      "..kk........kk..",
-      "..kk........kk..",
-      "..kk........kk..",
-      ".kkkk......kkkk.",
-    ],
+    constructionOn,
+    constructionOn,
+    constructionOff,
+    constructionOff,
   ]),
   sticker("star", "Spinning star", [starFull, starHalf, starEdge, starHalf]),
-  sticker("new", "Blinking NEW", [
-    [
-      blank,
-      blank,
-      blank,
-      blank,
-      ".rrrrrrrrrrrrrr.",
-      "rrrrrrrrrrrrrrrr",
-      "ryrryryyyryrrryr",
-      "ryyryryrrryrrryr",
-      "ryryyryyrryryryr",
-      "ryrryryrrryryryr",
-      "ryrryryyyrryryrr",
-      "rrrrrrrrrrrrrrrr",
-      ".rrrrrrrrrrrrrr.",
-      blank,
-      blank,
-      blank,
-    ],
-    [
-      blank,
-      blank,
-      blank,
-      blank,
-      ".yyyyyyyyyyyyyy.",
-      "yyyyyyyyyyyyyyyy",
-      "yryyryrrryryyyry",
-      "yrryryryyyryyyry",
-      "yryrryrryyryryry",
-      "yryyryryyyryryry",
-      "yryyryrrryyryryy",
-      "yyyyyyyyyyyyyyyy",
-      ".yyyyyyyyyyyyyy.",
-      blank,
-      blank,
-      blank,
-    ],
-  ]),
+  sticker("new", "Blinking NEW", [newRed, newRed, newYellow, newYellow]),
   sticker(
     "arrow",
     "Bouncing arrow",
@@ -584,7 +802,7 @@ export const STICKERS: readonly Sticker[] = [
       ...popperCone,
     ],
   ]),
-  sticker("heart", "Beating heart", [heartBig, heartSmall]),
+  sticker("heart", "Beating heart", [heartBig, heartSmall, heartBig, heartBig]),
   sticker("hourglass", "Hourglass", [
     [
       ".mmmmmmmmmmmmmm.",
@@ -742,6 +960,24 @@ export const STICKERS: readonly Sticker[] = [
     trophyFrame(13, [14, 0]),
     trophyFrame(undefined),
   ]),
+  sticker("floppy", "Floppy disk", [
+    floppyFrame("nnwssksg", "l"),
+    floppyFrame("nwssksgk", "l"),
+    floppyFrame("wssksgkg", "e"),
+    floppyFrame("nwssksgk", "e"),
+  ]),
+  sticker("computer", "CRT monitor", [computerOn, computerOn, computerOff, computerOff]),
+  sticker("cd", "Spinning CD-ROM", [0, 1, 2, 3].map(cdFrame)),
+  sticker("hand", "Pointing hand", [0, 1, 2, 1].map(handFrame)),
+  sticker("eyes", "Glancing eyes", [2, 1, 0, 1].map(eyesFrame)),
+  sticker("cool", "Cool smiley", [0, 1, 2, undefined].map(coolFrame)),
+  sticker("eq", "Equalizer", [
+    eqFrame([5, 8, 4, 6], [6, 9, 6, 7]),
+    eqFrame([7, 6, 7, 4], [8, 8, 8, 6]),
+    eqFrame([4, 7, 8, 5], [7, 8, 9, 6]),
+    eqFrame([6, 5, 6, 8], [7, 7, 8, 9]),
+  ]),
+  sticker("ufo", "Hovering UFO", [ufoFrame(3, 0), ufoFrame(2, 1), ufoFrame(3, 2), ufoFrame(4, 3)]),
 ];
 
 const byId = new Map(STICKERS.map((s) => [s.id, s]));
