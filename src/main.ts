@@ -128,7 +128,7 @@ const paint = createAgent({
 Object.assign(window, { paint });
 registerWebMcp(paint, Reflect.get(document, "modelContext"));
 bindImagePaste(renderer, tools.select);
-bindShortcuts();
+const shortcuts = bindShortcuts({ isMenuOpen: () => !contextMenu.element.hidden });
 trackView(canvas, renderer);
 const input = new Input({
   view: renderer,
@@ -136,6 +136,7 @@ const input = new Input({
   undo: () => runCommand("edit.undo"),
   redo: () => runCommand("edit.redo"),
   onPanState: cursors.setPanState,
+  onGesture: shortcuts.onGesture,
 });
 bindInput(canvas, input);
 let activeTool = getState().tool;

@@ -31,7 +31,7 @@ const MIN_FIELD_FONT = 16;
 /** CSS px kept between the caret and the edge of what is visible. */
 const CARET_MARGIN = 8;
 
-type Session = { input(text: string): void; commit(): void; cancel(): void };
+type Session = { input(text: string): void; commit(): void };
 
 const words = new Intl.Segmenter(undefined, { granularity: "word" });
 
@@ -280,10 +280,10 @@ export function createTextEditor(
     keepCaretVisible();
   });
   area.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      session.cancel();
-    } else if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+    if (
+      !event.isComposing &&
+      (event.key === "Escape" || (event.key === "Enter" && (event.ctrlKey || event.metaKey)))
+    ) {
       event.preventDefault();
       session.commit();
     } else if (edit && !event.isComposing && lineKey(edit, event)) {

@@ -353,6 +353,7 @@ describe("recovery from missed pointerup", () => {
 
   test("reset cancels an active gesture or pan, clears Space, and restores idle", () => {
     const panStates: string[] = [];
+    const gestures: boolean[] = [];
     const { input, log, view } = setup();
     const tracked = new Input({
       view,
@@ -368,6 +369,7 @@ describe("recovery from missed pointerup", () => {
       undo: () => {},
       redo: () => {},
       onPanState: (s) => panStates.push(s),
+      onGesture: (active) => gestures.push(active),
     });
 
     tracked.down(ptr(1, "mouse", 5, 5, 0));
@@ -379,12 +381,14 @@ describe("recovery from missed pointerup", () => {
     tracked.down(ptr(1, "mouse", 15, 15, 10));
     tracked.up(ptr(1, "mouse", 15, 15, 20, { buttons: 0 }));
     expect(log).toEqual(["down", "cancel", "down"]);
+    expect(gestures).toEqual([true, false, true, false]);
     // Also verify reset is safe while idle.
     input.reset();
   });
 
   test("a throwing tool up callback does not wedge Input out of idle", () => {
     let calls = 0;
+    const gestures: boolean[] = [];
     const view = {
       camera: { x: 0, y: 0, zoom: 1 },
       getCamera: () => ({ ...view.camera }),
@@ -409,6 +413,7 @@ describe("recovery from missed pointerup", () => {
       }),
       undo: () => {},
       redo: () => {},
+      onGesture: (active) => gestures.push(active),
     });
 
     input.down(ptr(1, "mouse", 0, 0, 0));
@@ -416,5 +421,6 @@ describe("recovery from missed pointerup", () => {
     input.down(ptr(1, "mouse", 10, 10, 20));
     input.up(ptr(1, "mouse", 10, 10, 30, { buttons: 0 }));
     expect(calls).toBe(2);
+    expect(gestures).toEqual([true, false, true, false]);
   });
 });

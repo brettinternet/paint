@@ -120,7 +120,7 @@ const MAX_EMOJI = 32;
 export const LASER_MS = 1500;
 export const MAX_LASER = 512;
 /** Chat closes this long after the last keystroke (ms); text past MAX_CHAT is cut off. */
-export const CHAT_MS = 5000;
+export const CHAT_MS = 8000;
 export const MAX_CHAT = 80;
 /** The largest coordinate accepted from a peer: keeps a malicious draft from stalling the rasterizer. */
 export const MAX_COORD = 1 << 20;

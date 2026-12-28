@@ -46,6 +46,8 @@ export type InputHost = {
   redo(): void;
   /** Called when Space-pan readiness or an active mouse/pen pan changes. */
   onPanState?(state: PanState): void;
+  /** Called when a tool gesture begins (`true`) or finishes (`false`). */
+  onGesture?(active: boolean): void;
 };
 
 type Tracked = {
@@ -88,6 +90,7 @@ export class Input {
   private penSeen = false;
   private space = false;
   private lastPanState: PanState = "none";
+  private lastGesture = false;
   /** The current multi-touch sequence, a candidate for a tap until something moves. */
   private tap: { start: number; fingers: number; moved: boolean } | undefined;
   private restTimer: ReturnType<typeof setTimeout> | undefined;
@@ -112,6 +115,13 @@ export class Input {
     if (next === this.lastPanState) return;
     this.lastPanState = next;
     this.host.onPanState?.(next);
+  }
+
+  private emitGesture(): void {
+    const active = this.mode.kind === "tool";
+    if (active === this.lastGesture) return;
+    this.lastGesture = active;
+    this.host.onGesture?.(active);
   }
 
   setSpace(held: boolean): void {
@@ -208,7 +218,11 @@ export class Input {
     const t = this.pointers.get(mode.id);
     if (t) t.ignored = true;
     this.mode = IDLE;
-    mode.tool?.cancel?.();
+    try {
+      mode.tool?.cancel?.();
+    } finally {
+      this.emitGesture();
+    }
   }
 
   /** Cancels any gesture, pan, or touch navigation in progress and clears held state (blur/hide). */
@@ -224,6 +238,7 @@ export class Input {
       else if (mode.kind === "pan" || mode.kind === "nav") this.rest();
     } finally {
       this.emitPanState();
+      this.emitGesture();
     }
   }
 
@@ -272,8 +287,12 @@ export class Input {
         p.time - mode.start < ARBITRATION_MS || (first?.travel ?? 0) < ARBITRATION_SLOP;
       if (!cancel) this.tap = undefined;
       this.mode = this.navStart();
-      if (cancel) mode.tool?.cancel?.();
-      else mode.tool?.up?.(this.event(mode, first ?? t, p));
+      try {
+        if (cancel) mode.tool?.cancel?.();
+        else mode.tool?.up?.(this.event(mode, first ?? t, p));
+      } finally {
+        this.emitGesture();
+      }
     } else if (mode.kind === "nav") {
       this.mode = this.navStart();
     } else if (fingers === 1 && !this.penSeen) {
@@ -304,8 +323,12 @@ export class Input {
     const mode = this.mode;
     if (mode.kind === "tool" && mode.id === id) {
       this.mode = IDLE;
-      if (t && !t.ignored) mode.tool?.up?.(this.event(mode, t, p));
-      else mode.tool?.cancel?.();
+      try {
+        if (t && !t.ignored) mode.tool?.up?.(this.event(mode, t, p));
+        else mode.tool?.cancel?.();
+      } finally {
+        this.emitGesture();
+      }
     } else if (mode.kind === "pan" && mode.id === id) {
       this.mode = IDLE;
       this.rest();
@@ -330,11 +353,15 @@ export class Input {
     const mode = this.mode;
     if (mode.kind === "tool" && mode.id === p.id) {
       this.mode = IDLE;
-      if (cancelled) {
-        mode.tool?.cancel?.();
-      } else {
-        this.toolMove(mode, p);
-        mode.tool?.up?.(this.event(mode, t, p));
+      try {
+        if (cancelled) {
+          mode.tool?.cancel?.();
+        } else {
+          this.toolMove(mode, p);
+          mode.tool?.up?.(this.event(mode, t, p));
+        }
+      } finally {
+        this.emitGesture();
       }
     } else if (mode.kind === "pan" && mode.id === p.id) {
       this.mode = IDLE;
@@ -378,6 +405,8 @@ export class Input {
     } catch (error) {
       if (this.mode === mode) this.mode = IDLE;
       throw error;
+    } finally {
+      this.emitGesture();
     }
   }
 
@@ -443,7 +472,11 @@ export class Input {
     for (const t of this.pointers.values()) if (t.type === "touch") t.ignored = true;
     this.tap = undefined;
     this.mode = IDLE;
-    if (mode.kind === "tool") mode.tool?.cancel?.();
+    try {
+      if (mode.kind === "tool") mode.tool?.cancel?.();
+    } finally {
+      this.emitGesture();
+    }
     if (mode.kind === "nav") this.rest();
   }
 
