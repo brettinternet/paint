@@ -211,7 +211,7 @@ Phone portrait:
 │         canvas         │
 │                        │
 ├────────────────────────┤
-│ ▶ ✎ ▮ ░ ╱ ▭ ◯ ◈ ⌫ A    │ tool strip; tap the active tool for its options
+│ ▲│ ▶ ✎ ▮ ░ ╱ ▭ ◯ ◈ ⌫ A │ options toggle + tool strip (also tap active tool or long-press)
 │ [fg/bg] ■■■■■■■■       │ palette
 │         ■■■■■■■■       │
 └────────────────────────┘

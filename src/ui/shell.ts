@@ -93,7 +93,7 @@ export function mountShell(root: HTMLElement): void {
   );
   menubar.ariaLabel = "Menu";
 
-  const { toolbox, options } = createToolbox();
+  const { toolbox, options, optionsToggle } = createToolbox();
   const notice = element("div", "notice", "Anyone can draw and erase here.");
   notice.role = "note";
   const viewport = element("main", "viewport", notice);
@@ -106,7 +106,7 @@ export function mountShell(root: HTMLElement): void {
 
   const status = element("footer", "statusbar", ...cells, slot("people"));
 
-  const frame = element("div", "window", title, menubar, toolbox, options, viewport);
+  const frame = element("div", "window", title, menubar, optionsToggle, toolbox, options, viewport);
   frame.append(createPalette(), status);
   frame.addEventListener("contextmenu", (event) => event.preventDefault());
   root.replaceChildren(frame);

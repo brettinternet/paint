@@ -344,7 +344,11 @@ export function createTextEditor(
   document.addEventListener(
     "pointerdown",
     (event) => {
-      if (edit && event.target instanceof Element && event.target.closest(".options, .palette")) {
+      if (
+        edit &&
+        event.target instanceof Element &&
+        event.target.closest(".options, .options-toggle, .tool[aria-expanded], .palette")
+      ) {
         event.preventDefault();
       }
     },

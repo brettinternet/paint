@@ -1,18 +1,57 @@
 import { getCommand, isEnabled, onCommandsChanged } from "../commands/registry";
 import { getTools, type Tool, type ToolOption, toolCommand } from "../tools/registry";
 import { commandButton } from "./button";
-import { iconImage, swatchIcon } from "./icon";
+import { iconImage, pixelIcon, swatchIcon } from "./icon";
 import { getState, setState, setToolOption, subscribe } from "./store";
 
 /** Must match the phone block in shell.css. */
 export const PHONE_LAYOUT = "(orientation: portrait) and (max-width: 639.98px)";
 
+const LONG_PRESS_MS = 500;
+const LONG_PRESS_SLOP = 8;
+
+const slidersArt = [
+  "................",
+  "................",
+  "....kkk.........",
+  ".kkkkwkkkkkkkkk.",
+  "....kkk.........",
+  "................",
+  ".........kkk....",
+  ".kkkkkkkkkwkkkk.",
+  ".........kkk....",
+  "................",
+  "................",
+];
+
+const optionsUpIcon = pixelIcon([
+  "................",
+  ".......kk.......",
+  "......kkkk......",
+  ".....kkkkkk.....",
+  "....kkkkkkkk....",
+  ...slidersArt,
+]);
+
+const optionsDownIcon = pixelIcon([
+  "................",
+  "....kkkkkkkk....",
+  ".....kkkkkk.....",
+  "......kkkk......",
+  ".......kk.......",
+  ...slidersArt,
+]);
+
 /**
  * The toolbox renders from the tool registry. The options element is the well under the toolbox
- * on the wide layout and a popup above the tool strip on the phone layout, opened by tapping the
- * active tool.
+ * on the wide layout and a popup above the tool strip on the phone layout, opened from the pinned
+ * options toggle, by tapping the active tool again, or by long-pressing a tool.
  */
-export function createToolbox(): { toolbox: HTMLElement; options: HTMLElement } {
+export function createToolbox(): {
+  toolbox: HTMLElement;
+  options: HTMLElement;
+  optionsToggle: HTMLButtonElement;
+} {
   const phone = matchMedia(PHONE_LAYOUT);
 
   const toolbox = document.createElement("div");
@@ -25,7 +64,14 @@ export function createToolbox(): { toolbox: HTMLElement; options: HTMLElement } 
   options.id = "tool-options";
   options.role = "group";
 
+  const optionsToggle = document.createElement("button");
+  optionsToggle.type = "button";
+  optionsToggle.className = "options-toggle";
+  const toggleIcon = iconImage(optionsUpIcon);
+  optionsToggle.append(toggleIcon);
+
   let open = false;
+  let lastOpener: HTMLElement | undefined;
   let renderedTool: string | undefined;
   let shownTool: string | undefined;
   let optionGroups: { option: ToolOption; group: HTMLElement }[] = [];
@@ -52,12 +98,42 @@ export function createToolbox(): { toolbox: HTMLElement; options: HTMLElement } 
     button.ariaLabel = tool.label;
     button.dataset.command = toolCommand(tool.id);
     button.append(iconImage(tool.icon));
-    button.addEventListener("click", () => {
+    let timer = 0;
+    let start = { x: 0, y: 0 };
+    let longPressed = false;
+    const cancelLongPress = () => clearTimeout(timer);
+    button.addEventListener("pointerdown", (event) => {
+      longPressed = false;
+      if (event.pointerType === "mouse" || !phone.matches || !hasContent(tool)) return;
+      start = { x: event.clientX, y: event.clientY };
+      timer = window.setTimeout(() => {
+        if (!phone.matches || !hasContent(tool)) return;
+        longPressed = true;
+        open = true;
+        lastOpener = button;
+        if (getState().tool !== tool.id) setState({ tool: tool.id });
+        else render();
+      }, LONG_PRESS_MS);
+    });
+    button.addEventListener("pointermove", (event) => {
+      if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > LONG_PRESS_SLOP) {
+        cancelLongPress();
+      }
+    });
+    button.addEventListener("pointerup", cancelLongPress);
+    button.addEventListener("pointercancel", cancelLongPress);
+    button.addEventListener("click", (event) => {
+      // A keyboard click (detail 0) never follows a long-press.
+      if (longPressed && event.detail !== 0) {
+        longPressed = false;
+        return;
+      }
       if (getState().tool !== tool.id) {
         open = false;
         setState({ tool: tool.id });
       } else if (phone.matches && hasContent(tool)) {
         open = !open;
+        lastOpener = button;
         render();
       }
     });
@@ -76,6 +152,14 @@ export function createToolbox(): { toolbox: HTMLElement; options: HTMLElement } 
 
   const active = () => buttons.find(({ tool }) => tool.id === getState().tool);
 
+  optionsToggle.addEventListener("click", () => {
+    const current = active();
+    if (!(phone.matches && current && hasContent(current.tool))) return;
+    open = !open;
+    lastOpener = optionsToggle;
+    render();
+  });
+
   const close = () => {
     if (!open) return;
     open = false;
@@ -86,14 +170,21 @@ export function createToolbox(): { toolbox: HTMLElement; options: HTMLElement } 
     "pointerdown",
     (event) => {
       const target = event.target as Node;
-      if (open && !options.contains(target) && !active()?.button.contains(target)) close();
+      if (
+        open &&
+        !options.contains(target) &&
+        !optionsToggle.contains(target) &&
+        !active()?.button.contains(target)
+      ) {
+        close();
+      }
     },
     true,
   );
   document.addEventListener("keydown", (event) => {
     if (open && event.key === "Escape") {
       close();
-      active()?.button.focus();
+      (lastOpener ?? active()?.button)?.focus();
     }
   });
   phone.addEventListener("change", () => {
@@ -164,7 +255,20 @@ export function createToolbox(): { toolbox: HTMLElement; options: HTMLElement } 
 
   function render(): void {
     const current = active();
-    if (open && !(current && hasContent(current.tool))) open = false;
+    const canOpen = Boolean(current && hasContent(current.tool));
+    if (open && !canOpen) open = false;
+    const toggleLabel = current ? `${current.tool.label} options` : "Tool options";
+    optionsToggle.ariaLabel = toggleLabel;
+    optionsToggle.title = toggleLabel;
+    optionsToggle.ariaDisabled = String(!canOpen);
+    if (canOpen) {
+      optionsToggle.setAttribute("aria-controls", options.id);
+      optionsToggle.ariaExpanded = phone.matches ? String(open) : null;
+    } else {
+      optionsToggle.removeAttribute("aria-controls");
+      optionsToggle.ariaExpanded = null;
+    }
+    toggleIcon.src = open ? optionsDownIcon : optionsUpIcon;
     for (const { tool, button } of buttons) {
       const isActive = tool === current?.tool;
       button.ariaPressed = String(isActive);
@@ -187,5 +291,5 @@ export function createToolbox(): { toolbox: HTMLElement; options: HTMLElement } 
   subscribe(render);
   onCommandsChanged(render);
   render();
-  return { toolbox, options };
+  return { toolbox, options, optionsToggle };
 }

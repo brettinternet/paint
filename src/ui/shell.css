@@ -664,6 +664,10 @@ button[aria-disabled="true"] .icon {
   background: var(--dither);
 }
 
+.options-toggle {
+  display: none;
+}
+
 .options {
   grid-area: options;
   align-self: start;
@@ -1114,12 +1118,12 @@ button[aria-disabled="true"] .icon {
 @media (orientation: portrait) and (max-width: 639.98px) {
   .window {
     grid-template:
-      "title" auto
-      "menu" auto
-      "view" minmax(0, 1fr)
-      "tools" auto
-      "palette" auto
-      / minmax(0, 1fr);
+      "title title" auto
+      "menu menu" auto
+      "view view" minmax(0, 1fr)
+      "options-toggle tools" auto
+      "palette palette" auto
+      / auto minmax(0, 1fr);
   }
 
   .document,
@@ -1144,6 +1148,25 @@ button[aria-disabled="true"] .icon {
     display: flex;
   }
 
+  .options-toggle {
+    grid-area: options-toggle;
+    display: grid;
+    align-self: center;
+    width: var(--tool-w);
+    height: var(--tool-h);
+    margin: 2px 0 2px 2px;
+  }
+
+  .options-toggle[aria-expanded="true"] {
+    background: var(--dither);
+    box-shadow: var(--pressed);
+  }
+
+  .options-toggle[aria-expanded="true"] .icon,
+  .options-toggle:active:not(:disabled, [aria-disabled="true"]) .icon {
+    transform: translate(1px, 1px);
+  }
+
   .toolbox {
     display: flex;
     justify-content: flex-start;
@@ -1152,6 +1175,9 @@ button[aria-disabled="true"] .icon {
     overscroll-behavior-x: contain;
     touch-action: pan-x;
     scrollbar-width: none;
+    padding-left: 4px;
+    border-left: 1px solid #808080;
+    box-shadow: inset 1px 0 0 #fff;
   }
 
   .toolbox::-webkit-scrollbar {
@@ -1174,7 +1200,8 @@ button[aria-disabled="true"] .icon {
 
   .options {
     position: absolute;
-    grid-area: tools;
+    grid-row: tools;
+    grid-column: 1 / -1;
     bottom: 100%;
     left: 0;
     z-index: 1;
