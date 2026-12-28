@@ -49,6 +49,8 @@ export type RemoteCursor = {
   color: string;
   chat?: string | undefined;
   arrow?: boolean | undefined;
+  /** Downward anchor offset in CSS px when `arrow` is false (e.g. clear of the local pointer). */
+  offsetY?: number | undefined;
   /** Tool sprite to draw when `arrow` is not false; defaults to `"arrow"`. */
   kind?: CursorKind | undefined;
   /** Draws the bot icon before the name. */
@@ -786,7 +788,9 @@ export class Renderer {
           }
         });
       }
-      const anchorY = showSprite ? y + (sprite.rows.length - sprite.hotY + 1) * s : y;
+      const anchorY = showSprite
+        ? y + (sprite.rows.length - sprite.hotY + 1) * s
+        : y + (cursor.offsetY ?? 0) * s;
       this.drawCursorTag(cursor, x, anchorY, s);
     }
   }

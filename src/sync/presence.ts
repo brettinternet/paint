@@ -86,6 +86,17 @@ export type Person = {
   readonly chat?: string | undefined;
 };
 
+/** This tab's submitted chat bubble as shown locally beside its own cursor or last anchor. */
+export type SelfChat = {
+  readonly name: string;
+  readonly color: number;
+  readonly agent?: true | undefined;
+  readonly at: readonly [number, number];
+  /** True while anchored to an active pointer on the canvas (mouse hover or touch contact). */
+  readonly pointer: boolean;
+  readonly chat: string;
+};
+
 type Remote = {
   user: string;
   cursor?: [number, number] | undefined;
@@ -297,6 +308,7 @@ const fallback: Identity = { name: "Guest", color: 6 };
  */
 export class Presence {
   private cursor: [number, number] | null = null;
+  private last: [number, number] | undefined;
   private cursorKind: CursorKind = "arrow";
   private view: [number, number] | undefined;
   private drafts: readonly Shape[] = [];
@@ -308,6 +320,7 @@ export class Presence {
   private laserBase = 0;
   private chat: string | null = null;
   private chatVersion = 0;
+  private chatShown = false;
   private chatAllowed = true;
   private readonly flushes = new Set<() => void>();
   private readonly sends = new Set<(message: Live) => void>();
@@ -330,6 +343,7 @@ export class Presence {
   setIdentity(identity: Identity): void {
     this.identity = identity;
     for (const fn of this.identityListeners) fn(identity);
+    if (this.chatShown && this.chat) this.changed();
   }
 
   onIdentity(fn: (identity: Identity) => void): () => void {
@@ -340,7 +354,18 @@ export class Presence {
   /** The local cursor in world px, or null when it is hidden. */
   setCursor(cursor: [number, number] | null): void {
     this.cursor = cursor;
+    if (cursor) this.last = cursor;
     this.changedLocal();
+    if (this.chatShown && this.chat) this.changed();
+  }
+
+  /** Clears the local cursor and its remembered last position (e.g. on room switch). */
+  clearCursor(): void {
+    const wasShown = this.chatShown && this.chat !== null;
+    this.cursor = null;
+    this.last = undefined;
+    this.changedLocal();
+    if (wasShown) this.changed();
   }
 
   /** The local tool cursor shown to peers. */
@@ -354,6 +379,7 @@ export class Presence {
   setView(center: [number, number]): void {
     this.view = center;
     this.changedLocal();
+    if (this.chatShown && this.chat && !this.cursor && !this.last) this.changed();
   }
 
   /** The local tool's drafts. They may be mutated in place before the next call. */
@@ -392,9 +418,29 @@ export class Presence {
   setChat(text: string | null, refresh = false): void {
     const next = (this.chatAllowed && chatText(text)) || null;
     if (next === this.chat && (!refresh || !next)) return;
+    const wasShown = this.chatShown && this.chat !== null;
     this.chat = next;
+    if (!next) this.chatShown = false;
     this.chatVersion++;
     this.changedLocal();
+    if (wasShown || (this.chatShown && next !== null)) this.changed();
+  }
+
+  /** Whether to show this tab's active chat locally beside its own cursor (once submitted). */
+  setChatShown(shown: boolean): void {
+    const next = shown && this.chat !== null;
+    if (next === this.chatShown) return;
+    this.chatShown = next;
+    this.changed();
+  }
+
+  /** This tab's submitted chat bubble to show locally, or undefined while typing or closed. */
+  selfChat(): SelfChat | undefined {
+    if (!this.chatShown || !this.chat) return undefined;
+    const at = this.cursor ?? this.last ?? this.view;
+    if (!at) return undefined;
+    const { name, color, agent } = this.identity;
+    return { name, color, agent, at, pointer: this.cursor !== null, chat: this.chat };
   }
 
   /** Turns chat off (the public lobby) or on: off closes this tab's and drops everyone's. */

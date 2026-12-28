@@ -1,4 +1,5 @@
 import { type Command, registerCommand, unregisterCommand } from "../commands/registry";
+import { isEditable } from "../input/dom";
 import { isLobby, onRoomOpen } from "../room";
 import { CHAT_MS, MAX_CHAT, type Presence } from "../sync/presence";
 
@@ -8,8 +9,8 @@ const MARGIN = 4;
 /**
  * Cursor chat: `/` or Room → Say something opens a one-line field docked at the bottom of the
  * canvas, above a phone's keyboard. Its text shows beside this tab's cursor on every peer until
- * CHAT_MS after the last keystroke or Esc. Enter or leaving the field hides it and lets the text run
- * out. Off in the public lobby.
+ * CHAT_MS after the last keystroke or Esc. Enter or leaving the field hides it and shows the
+ * bubble beside this tab's own cursor too until it expires or Esc. Off in the public lobby.
  */
 export function bindChat(canvas: HTMLElement, presence: Presence): void {
   const field = document.createElement("input");
@@ -41,6 +42,7 @@ export function bindChat(canvas: HTMLElement, presence: Presence): void {
     field.hidden = true;
     field.value = "";
     field.blur();
+    presence.setChatShown(true);
     // Undo any scroll the browser made to reveal the field above a keyboard.
     if (window.scrollX || window.scrollY) window.scrollTo(0, 0);
   };
@@ -85,6 +87,12 @@ export function bindChat(canvas: HTMLElement, presence: Presence): void {
     event.preventDefault();
   });
   field.addEventListener("blur", hide);
+  window.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || event.defaultPrevented || isEditable(event.target)) return;
+    if (!presence.selfChat()) return;
+    close();
+    event.preventDefault();
+  });
 
   const command: Command = {
     id: "room.chat",

@@ -3,6 +3,7 @@ import { type Author, MAX_NAME, type Shape } from "../doc";
 import { PALETTE } from "../palette";
 import { type Camera, screenToWorld } from "../render/camera";
 import type { Laser, RemoteCursor } from "../render/renderer";
+import { onRoomClose } from "../room";
 import { type Identity, identityOf, PERSON_COLORS, type Person, Presence } from "../sync/presence";
 import { remoteCursorKind } from "./cursors";
 import { createDialog } from "./dialog";
@@ -146,6 +147,10 @@ export function bindPresence(
   for (const type of ["pointerup", "pointercancel", "pointerleave"] as const) {
     canvas.addEventListener(type, lift);
   }
+  onRoomClose(() => {
+    contacts.clear();
+    presence.clearCursor();
+  });
 
   const sendView = (camera: Camera) => {
     const [w, h] = view.getSize();
@@ -525,8 +530,8 @@ export function bindPresence(
   presence.onChange(() => {
     const people = presence.people();
     view.setDrafts(presence.remoteDrafts(), "remote");
-    view.setCursors(
-      people.flatMap(({ cursor, cursorKind, last, view: peerView, name, color, chat, agent }) => {
+    const cursors: RemoteCursor[] = people.flatMap(
+      ({ cursor, cursorKind, last, view: peerView, name, color, chat, agent }) => {
         const at = cursor ?? (chat ? (last ?? peerView) : undefined);
         return at
           ? [
@@ -542,8 +547,22 @@ export function bindPresence(
               },
             ]
           : [];
-      }),
+      },
     );
+    const self = presence.selfChat();
+    if (self) {
+      cursors.push({
+        x: self.at[0],
+        y: self.at[1],
+        name: self.name,
+        color: hex(self.color),
+        chat: self.chat,
+        arrow: false,
+        offsetY: self.pointer ? 18 : undefined,
+        agent: self.agent,
+      });
+    }
+    view.setCursors(cursors);
     view.setLasers(presence.lasers().map(({ color, strokes }) => ({ color: hex(color), strokes })));
     list(people);
     renderPopup();

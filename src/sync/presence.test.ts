@@ -386,3 +386,60 @@ test("cursor kind streams only on change, travels on peer join, and rejects unkn
   join("p2", "u2");
   expect(hellos).toEqual([{ c: null, u: "fill" }]);
 });
+
+test("selfChat shows submitted chat at cursor, last point, or view and clears on dismiss or lobby", () => {
+  const p = new Presence({ name: "Ada", color: 6 });
+  let changes = 0;
+  p.onChange(() => changes++);
+
+  p.setView([50, 60]);
+  p.setCursor([10, 20]);
+  p.setChat("typing");
+  expect(p.selfChat()).toBeUndefined();
+  expect(changes).toBe(0);
+
+  // Submitting shows the bubble at the active pointer and notifies listeners.
+  p.setChatShown(true);
+  expect(p.selfChat()).toEqual({
+    name: "Ada",
+    color: 6,
+    agent: undefined,
+    at: [10, 20],
+    pointer: true,
+    chat: "typing",
+  });
+  expect(changes).toBe(1);
+
+  // Moving the pointer while shown updates the anchor; lifting falls back to last point.
+  p.setCursor([12, 24]);
+  expect(p.selfChat()).toMatchObject({ at: [12, 24], pointer: true });
+  expect(changes).toBe(2);
+  p.setCursor(null);
+  expect(p.selfChat()).toMatchObject({ at: [12, 24], pointer: false });
+  expect(changes).toBe(3);
+
+  // Clearing cursor (e.g. room switch) falls back to viewport center.
+  p.clearCursor();
+  expect(p.selfChat()).toMatchObject({ at: [50, 60], pointer: false });
+
+  // Identity edits reflect immediately while shown.
+  p.setIdentity({ name: "Grace", color: 10 });
+  expect(p.selfChat()).toMatchObject({ name: "Grace", color: 10 });
+
+  // Clearing chat hides the bubble and stops cursor moves from notifying.
+  p.setChat(null);
+  expect(p.selfChat()).toBeUndefined();
+  const afterClear = changes;
+  p.setCursor([99, 99]);
+  expect(changes).toBe(afterClear);
+
+  // Disabling chat (public lobby) clears any shown bubble and suppresses showing.
+  p.setChat("hi");
+  p.setChatShown(true);
+  expect(p.selfChat()?.chat).toBe("hi");
+  p.setChatAllowed(false);
+  expect(p.selfChat()).toBeUndefined();
+  p.setChat("blocked");
+  p.setChatShown(true);
+  expect(p.selfChat()).toBeUndefined();
+});
