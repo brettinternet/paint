@@ -181,6 +181,10 @@ test("parseArchive rejects non-Paint SVGs, malformed inputs, bad schemas, and ou
       `<svg xmlns="http://www.w3.org/2000/svg"><metadata><paint:doc xmlns:paint="${ARCHIVE_NS}">{"v":1,"shapes":[]}`,
     ],
     ["malformed JSON", `{ "v": 1, "shapes": [`],
+    [
+      "invalid XML numeric codepoint",
+      `<svg xmlns="http://www.w3.org/2000/svg"><metadata><paint:doc xmlns:paint="${ARCHIVE_NS}">&#1114112;</paint:doc></metadata></svg>`,
+    ],
     ["wrong schema version", JSON.stringify({ v: 99, shapes: [] })],
     ["missing schema version", JSON.stringify({ shapes: [] })],
     ["non-array shapes", JSON.stringify({ v: 1, shapes: {} })],

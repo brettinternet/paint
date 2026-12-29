@@ -377,7 +377,14 @@ function unescapeXmlEntities(text: string): string {
           entity[1] === "x"
             ? Number.parseInt(entity.slice(2), 16)
             : Number.parseInt(entity.slice(1), 10);
-        return Number.isFinite(code) ? String.fromCodePoint(code) : "";
+        const validXmlCode =
+          code === 0x09 ||
+          code === 0x0a ||
+          code === 0x0d ||
+          (code >= 0x20 && code <= 0xd7ff) ||
+          (code >= 0xe000 && code <= 0xfffd) ||
+          (code >= 0x10000 && code <= 0x10ffff);
+        return Number.isInteger(code) && validXmlCode ? String.fromCodePoint(code) : "";
       }
     }
   });
